@@ -988,10 +988,12 @@ class IC:
     #:
     #: **Packet 4 is the pattern**, which is where the missing attack row
     #: turned out to be -- so nothing is being replayed from packet 3 any
-    #: more. `_parse_dmm_opponent` prints this body and whether it matches a
-    #: known slot, so the capture that explains what it MEANS is obvious.
+    #: more. `_parse_dmm_opponent` prints this body and whether it matches
+    #: the slot's reading in `MINI_POWER_BY_SLOT` (2026-11-06: every
+    #: raisable 10X and 20X slot), so a capture that does not fit is obvious.
     #:
-    #: Keyed by the index the same packet 1 carries.
+    #: The first two readings, keyed by the index packet 1 carries; kept as
+    #: the record the finding started from.
     OBSERVED_PACKET3_BY_INDEX = {8: 0x0167, 10: 0x0377}
     #: **The attribute is not in this layout.** Packet 3's top two bits are
     #: where the Mini keeps it, and they read 0 on every iC side -- including
@@ -1157,9 +1159,43 @@ class IC:
     #: stage's Digimon sent. An estimate for the Digimon nobody has read;
     #: stage 7 (the hidden Ultimates) is unread and takes stage 6's.
     STRENGTH_BY_STAGE = {1: 0, 2: 3, 3: 6, 4: 10, 5: 12, 6: 16}
-    #: Packet 3's Power, which follows the stage: 5, 22-25, 55-56, 104-114
-    #: and 179 for stages 2-6 (it is the Digimon's Accel/Mini-mode Power).
-    MINI_POWER_BY_STAGE = {1: 0, 2: 5, 3: 22, 4: 55, 5: 112, 6: 179}
+    #: **Packet 3's Power is the slot's Accel/Mini-mode Power** (its 8-bit
+    #: body under the weapon nibble). Every slot read on both wires agrees,
+    #: eleven of them (10X 4, 7, 8, 9, 10, 15, 16, 17, 19; 20X 3, 7, 8, 10,
+    #: 12, 18 on the Mini wire against the same slot's packet 3), so a
+    #: native capture's packet 3 is that Digimon's Mini-mode Power.
+    #:
+    #: Keyed by wire version (0 10X, 1 20X), then the index packet 1 carries.
+    #: Every raisable 10X and 20X slot is a device reading -- the Digimon
+    #: Database's IC captures and `utilities/DIGIROM/battles2.txt` (10X
+    #: ShineGreymon 20 and MirageGaogamon 22, 2026-09-30) -- except the Baby
+    #: I (0; it never battles) and 10X Koromon (5, ASSUMED: every Baby II
+    #: read sends 5; owner, 2026-11-06: "use 10X and 20X data to assume the
+    #: missing ones"). 10X 14 holds no Digimon.
+    #:
+    #: The two lines share one shape: the main lines' Children send 25,
+    #: Adults 56, Perfects 114, Ultimates 179-180; each stage's Reliability
+    #: 11-20 form 1-2 less and its failure form less again (Child 22-23,
+    #: Adult 53-55, Perfect 104-112); and the item-evolution forms send a
+    #: hidden Ultimate's 208/224/240 whatever their stage (20X Agumon
+    #: Expert, a Child, sends 168).
+    MINI_POWER_BY_SLOT = {
+        0: {0: 0, 1: 5, 2: 5, 3: 5,
+            4: 25, 5: 23, 6: 25, 7: 25, 8: 22,
+            9: 56, 10: 55, 11: 56, 12: 56, 13: 53,
+            15: 112, 16: 114, 17: 114, 18: 114, 19: 104,
+            20: 179, 21: 178, 22: 179, 23: 180, 24: 179,
+            25: 240, 26: 224, 27: 208},
+        1: {0: 0, 1: 5, 2: 5, 3: 5,
+            4: 25, 5: 23, 6: 25, 7: 25, 8: 22,
+            9: 56, 10: 55, 11: 56, 12: 56, 13: 53,
+            14: 114, 15: 112, 16: 114, 17: 114, 18: 104,
+            19: 179, 20: 179, 21: 178, 22: 179, 23: 180,
+            24: 240, 25: 224, 26: 208, 27: 168, 28: 224},
+    }
+    #: What a slot nobody has read sends (the Burst, a compatibility pet):
+    #: the main lines' value for the stage, which most forms send.
+    MINI_POWER_BY_STAGE = {1: 0, 2: 5, 3: 25, 4: 56, 5: 114, 6: 179}
     #: Flag clear: the receiver drew a sender whose byte was 25 or less with
     #: sprite 3 and one at 34 or more with the standard one (10, 12, 15, 18
     #: and 25 against 34, 50 and 60). Those are family 0 against family 1,
@@ -1196,6 +1232,18 @@ class IC:
         """*table*'s entry for *stage*, the last one for anything above."""
         stage = int(stage or 0)
         return table.get(stage, table[max(table)] if stage > max(table) else 0)
+
+    @staticmethod
+    def mini_power(wire_version, index, stage) -> int:
+        """Packet 3's Power for the Digimon at *index* on device
+        *wire_version*: the slot's reading, else its stage's."""
+        try:
+            slot = IC.MINI_POWER_BY_SLOT.get(int(wire_version), {}).get(int(index))
+        except (TypeError, ValueError):
+            slot = None
+        if slot is not None:
+            return slot
+        return IC.stage_value(IC.MINI_POWER_BY_STAGE, stage)
 
     @staticmethod
     def is_max_reliability(kind) -> bool:
@@ -2058,6 +2106,10 @@ class TWIN:
     has recorded what a Twin sends, so there is nothing to battle with:
     choosing TWIN in DCom answers with that code and logs every exchange
     the Twin runs, laid out for decoding (`battle/dcom/dcom_capture.py`).
+    The Event's header has since been read (the outcome, the device, the
+    check: TWIN_RESEARCH "Both sides"), and an Event Communication with a
+    real Twin runs on it (`battle/dcom/twin_event.py`, from the Specials
+    hub); the battle's turns are still unread.
 
     What the device does in a battle is documented, and waits here for a
     wire to carry it (nhoko's guide; `utilities/TWIN/TWIN_RESEARCH.md`):
@@ -2262,6 +2314,18 @@ def get_constants(protocol_name: str):
         'DM20': DM20, 'PEN20': PEN20,
         'DMX': DMX, 'PENZ': PENZ, 'DMC': DMC, 'PENC': PENC, 'DMXW': DMXW,
     }.get(canonical_format(protocol_name))
+
+
+def fixed_hp(protocol_name: str) -> int:
+    """The HP every Digimon has in a battle on *protocol_name* (FIXED_HP):
+    the journeys' default for enemies and the party alike
+    (utilities/claude/docs/journeys.md). 0 where each Digimon has its own
+    (DMX) or the module declares no protocol. TWIN has no wire constants to
+    serve through get_constants, but its battles keep their HP."""
+    constants = get_constants(protocol_name) if protocol_name else None
+    if constants is None and canonical_format(protocol_name) == "TWIN":
+        constants = TWIN
+    return int(getattr(constants, "FIXED_HP", None) or 0)
 
 
 def weak_shot_field(module_protocol: str = None, battle_format: str = None) -> str:

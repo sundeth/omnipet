@@ -14,12 +14,16 @@ from scenes.battle_views import (
     ProtocolView,
     VersusBattleView,
     AdventureModuleSelectionView,
+    AdventureJourneySelectionView,
     AdventureAreaSelectionView,
     AdventureBattleView,
     SpecialsView,
     PasswordView,
-    ModuleShopView
+    ModuleShopView,
+    EventCommunicationView,
 )
+# An Event Communication with a real Twin runs through the DCom view.
+from scenes.connect_views.dcom_view import DComView
 
 
 class SceneBattle:
@@ -46,16 +50,19 @@ class SceneBattle:
         
         # Check if this is a random encounter triggered by an event
         if runtime_globals.special_encounter:
-            # A 4th element names the specific enemy (Friend encounters);
-            # older callers pass only module/area/round.
+            # A 4th element names the specific enemy (Friend encounters), a
+            # 5th the journey (models.journey); older callers pass only
+            # module/area/round.
             enc = list(runtime_globals.special_encounter)
             module_name, area, round_num = enc[0], enc[1], enc[2]
             encounter_name = enc[3] if len(enc) > 3 else None
+            journey = enc[4] if len(enc) > 4 else None
             runtime_globals.special_encounter = []
             from utils.module_utils import get_module
             module = get_module(module_name)
             self._change_view("adventure_battle", module=module, area=area, round_num=round_num,
-                              is_special_encounter=True, encounter_name=encounter_name)
+                              is_special_encounter=True, encounter_name=encounter_name,
+                              journey=journey)
         elif runtime_globals.scene_battle_initial_view:
             # Coming back from another scene to the view that opened it
             # (the Specials hub, from the training Bonus list).
@@ -93,11 +100,14 @@ class SceneBattle:
             "protocol": ProtocolView,
             "versus_battle": VersusBattleView,
             "adventure_module_selection": AdventureModuleSelectionView,
+            "adventure_journey_selection": AdventureJourneySelectionView,
             "adventure_area_selection": AdventureAreaSelectionView,
             "adventure_battle": AdventureBattleView,
             "specials": SpecialsView,
             "password": PasswordView,
             "module_shop": ModuleShopView,
+            "event_communication": EventCommunicationView,
+            "event_link": DComView,
         }
         
         view_class = view_map.get(view_name)

@@ -30,7 +30,8 @@ from models.animation import PetFrame  # noqa: E402
 from training import gotcha, ic_minigame, training  # noqa: E402
 from training.gotcha import (  # noqa: E402
     CATCH_HOLD_MS, CENTRE_COL, DECIDE_ROW, FALL_ROW_MS, HANG_ROW, LAND_ROW, LAST_COL,
-    MISS_HOLD_MS, OPENING_SPEED, SPEEDS, TARGETS, TAUNT_MS, Gotcha)
+    MISS_HOLD_MS, OPENING_SPEED, SHIFTING_STAGE, SPEEDS, STAGE3_SHIFT_CHANCE, TARGETS, TAUNT_MS,
+    Gotcha)
 from training.ic_minigame import (  # noqa: E402
     CLEAR_20X_MS, READY_20X_MS, START_20X_MS)
 
@@ -173,6 +174,61 @@ class GotchaTests(unittest.TestCase):
         self.tick(5)
         self.assertEqual((self.game.col, self.game.facing), (LAST_COL, -1))
         self.assertGreater(len(seen), 1, "the speed is picked at random")
+
+    def turn_at_the_left_edge(self):
+        self.game.col, self.game.facing = 0, -1
+        self.game.next_step = self.now + 1
+        self.tick(5)
+        self.assertEqual((self.game.col, self.game.facing), (0, 1))
+
+    def test_in_stage_3_a_turn_always_changes_the_speed(self):
+        """Owner, 2026-11-06: stage 3 changes speed more often."""
+        self.start()
+        self.game.stage = SHIFTING_STAGE
+        for speed in SPEEDS * 10:
+            self.game.step_ms, self.game.arrows = speed
+            self.turn_at_the_left_edge()
+            self.assertIn((self.game.step_ms, self.game.arrows), SPEEDS)
+            self.assertNotEqual((self.game.step_ms, self.game.arrows), speed)
+
+    def test_in_stages_1_and_2_a_turn_may_keep_the_speed(self):
+        self.start()
+        kept = 0
+        for stage in (0, 1):
+            self.game.stage = stage
+            for _ in range(30):
+                self.game.step_ms, self.game.arrows = SPEEDS[1]
+                self.turn_at_the_left_edge()
+                kept += (self.game.step_ms, self.game.arrows) == SPEEDS[1]
+        self.assertGreater(kept, 0, "a filmed turn kept its speed")
+
+    def walk_steps(self, stage, chance):
+        """Chuumon's speeds over steps mid-walk in *stage*, the shift's roll
+        returning *chance*."""
+        self.start()
+        self.game.stage = stage
+        self.game.step_ms, self.game.arrows = SPEEDS[0]
+        self.game.col, self.game.facing = LAST_COL, -1
+        self.game.next_step = self.now
+        speeds = []
+        with mock.patch.object(gotcha.random, "random", return_value=chance):
+            for _ in range(LAST_COL - 1):
+                self.game.take_step()
+                speeds.append((self.game.step_ms, self.game.arrows))
+        self.assertEqual(self.game.col, 1, "every step a column; no turn")
+        return speeds
+
+    def test_in_stage_3_he_may_change_speed_mid_walk(self):
+        self.assertAlmostEqual(STAGE3_SHIFT_CHANCE, 1 / 12)
+        speeds = self.walk_steps(SHIFTING_STAGE, 0.0)
+        for before, after in zip([SPEEDS[0]] + speeds, speeds):
+            self.assertNotEqual(before, after, "a shift takes another speed")
+        self.assertEqual(self.walk_steps(SHIFTING_STAGE, 0.99), [SPEEDS[0]] * (LAST_COL - 1))
+
+    def test_in_stages_1_and_2_he_keeps_his_speed_mid_walk(self):
+        for stage in (0, 1):
+            with self.subTest(stage=stage):
+                self.assertEqual(self.walk_steps(stage, 0.0), [SPEEDS[0]] * (LAST_COL - 1))
 
     def test_the_arrows_show_the_speed(self):
         self.assertEqual([arrows for _, arrows in SPEEDS], [0, 1, 2])

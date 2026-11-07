@@ -468,6 +468,12 @@ class UIManager:
                 old_index = self.focusable_components.index(component)
                 
                 self.focusable_components.remove(component)
+                if was_focused:
+                    # A text field leaving with the focus closes the phone's
+                    # keyboard (Android) instead of leaving it over the next view.
+                    component.focused = False
+                    if hasattr(component, 'on_focus_lost'):
+                        component.on_focus_lost()
                 
                 # Reset focus index if it's now invalid or if we removed the focused component
                 if self.focused_index >= len(self.focusable_components):
@@ -1574,10 +1580,9 @@ class UIManager:
         """
         Load a sprite that uses integer scaling for UI elements.
         
-        Uses pattern: assets/ui/{prefix}_{name}[_{suffix}]_{scale_factor}.png
-        Where scale_factor comes from the current sprite scale.
-        
-        Special handling for 3x UI scale: loads 2x sprite and resizes to 3x.
+        Uses pattern: assets/ui/{prefix}_{name}[_{suffix}].png, or the older
+        {prefix}_{name}[_{suffix}]_1.png when only that exists
+        (asset_utils.ui_sprite_path), scaled by the UI scale.
         
         Args:
             prefix (str): Sprite category (e.g., "Status", "Training", "Battle")
@@ -1587,16 +1592,8 @@ class UIManager:
         Returns:
             pygame.Surface: Loaded sprite surface, or None if file not found
         """
-        # NEW SYSTEM: Always load _1 sprites and scale them
-        sprite_scale = 1  # Always load _1 suffix
-        
-        # Build filename based on pattern
-        if suffix:
-            filename = f"{prefix}_{name}_{suffix}_{sprite_scale}.png"
-        else:
-            filename = f"{prefix}_{name}_{sprite_scale}.png"
-            
-        filepath = f"assets/ui/{filename}"
+        from utils.asset_utils import ui_sprite_path
+        filepath = ui_sprite_path(f"{prefix}_{name}_{suffix}" if suffix else f"{prefix}_{name}")
 
         cache_key = (filepath, self.ui_scale)
         cached = _integer_sprite_cache.get(cache_key)

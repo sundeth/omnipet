@@ -188,8 +188,8 @@
             <tr><td>Count Evolution While Sleeping<br><code>count_evolution_while_sleeping</code></td><td>The evolution timer runs while the pet sleeps.</td><td>Checkbox</td></tr>
             <tr><td>Evolution Win Ratio Chance<br><code>evolution_win_ratio_chance</code></td><td>The chance a route with Win Ratio or Total Win Ratio is taken, from the row with the highest ratio at or below the pet's; below every row, 0%.</td><td>Rows of win ratio from (%) and chance (%); default 0%: 100% ("Always (default)")</td></tr>
             <tr><td>Double Needs After Failed Evolution<br><code>failed_evolution_double_needs</code></td><td>A pet whose evolution failed (its timer ran out with a Win Ratio route unmet) loses hunger and strength and poops twice as fast, and so does a Stage VI+ form after 48 hours.</td><td>Checkbox</td></tr>
-            <tr><td>Event Communication<br><code>event_communication</code></td><td>The Digimon Twin's Event Communication. Not used by the game yet.</td><td>Checkbox</td></tr>
-            <tr><td>Event Outcomes<br><code>event_communication_outcomes</code></td><td>Its outcome table (fill hunger, fill strength, item, egg, nothing, each with a chance). Not used by the game yet.</td><td>Edit Event Outcomes...</td></tr>
+            <tr><td>Event Communication<br><code>event_communication</code></td><td>The Digimon Twin's Event Communication: with two of the module's Digimon in the party, the Battle menu's Specials offers an Event. Each Event costs both Digimon what a battle costs, counts for both and rolls once on the outcome table; a sick Digimon makes the other sick and a Burpmon makes the other one. From Baby II, awake and not injured.</td><td>Checkbox</td></tr>
+            <tr><td>Event Outcomes<br><code>event_communication_outcomes</code></td><td>Its outcome table (fill hunger, fill strength, item, egg, nothing, each with a chance). Rows marked Different devices are for two Digimon from different devices (the Twin's L with R), the others for two from the same device. The item rows are one outcome, the Random Feed: each Digimon then draws its own item. An egg row opens the unlock its Item names, or the special Digitama's.</td><td>Edit Event Outcomes...</td></tr>
           </tbody>
         </table>
 
@@ -680,6 +680,7 @@
             <tr><td>Power<br><code>power</code></td><td>Battle power, weighed against the pet's for the hit rate.</td><td>1-999999</td></tr>
             <tr><td>Sp. Encounter<br><code>special_encounter</code></td><td>A special encounter, outside the round sequence, started by events, items, cards or passwords.</td><td>Checkbox</td></tr>
             <tr><td>Handicap<br><code>handicap</code></td><td>Points taken off the hit rate of whoever attacks this enemy: a higher handicap makes it harder to hit.</td><td>0-999999</td></tr>
+            <tr><td>Experience<br><code>experience</code></td><td>The experience beating it pays, as the device's own table gives it. Only pets whose module shows Experience earn any. Empty: a formula from its stage, power, round and area.</td><td>Empty or 0-999999</td></tr>
             <tr><td>Prize<br><code>prize</code></td><td>Item won. A win draws one prize among the round's enemies (items and packs), then rolls its chance.</td><td>Item or empty</td></tr>
             <tr><td>Main Attack<br><code>atk_main</code></td><td>Regular attack sprite (attack id + 1).</td><td>None, 1...</td></tr>
             <tr><td>Unlock<br><code>unlock</code></td><td>An unlock given when it is beaten: an adventure unlock when its battle clears the area, an encounter unlock for a special encounter or recruit.</td><td>Unlock name</td></tr>

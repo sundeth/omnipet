@@ -1,7 +1,8 @@
 """
 AdventureAreaSelectionView - Area selection for adventure battles
-Shows area selection component and fight/back buttons.
-Supports three adventure_style modes:
+Shows area selection component and fight/back buttons, for one journey of
+the module (models.journey; utilities/claude/docs/journeys.md).
+Supports three adventure_style modes (the journey's `style`):
   - "Area Selection": full area/round picker (default)
   - "Next and Reset": two buttons replace the area selector
   - "Random": should not reach this view (handled in module selection)
@@ -17,7 +18,7 @@ from ui.components.pet_selector import PetSelector
 from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals, game_globals
 from utils.pet_utils import get_battle_targets
-from utils import currency_utils
+from utils import currency_utils, journey_progress
 
 
 def no_money():
@@ -28,12 +29,16 @@ def no_money():
         runtime_globals.FONT_SIZE_SMALL)
 
 
-def pay_entry_or_refuse(module, area, round_num) -> bool:
-    """Charge the entry fee when a battle enters *area* (round 1). False,
-    with "No Money", when the balance does not cover it."""
-    if int(round_num or 1) != 1:
+def pay_entry_or_refuse(module, area, round_num, journey=None) -> bool:
+    """Charge the entry fee when a battle enters *area* of *journey* (its
+    first round). False, with "No Money", when the balance does not cover
+    it."""
+    found = module.resolve_journey(journey)
+    first = found.area_at(area) if found else None
+    first_round = first.rounds[0].round if first and first.rounds else 1
+    if int(round_num or 1) != first_round:
         return True
-    if currency_utils.pay_entry(module, area, get_battle_targets()):
+    if currency_utils.pay_entry(module, area, get_battle_targets(), found):
         return True
     no_money()
     return False
@@ -42,15 +47,20 @@ def pay_entry_or_refuse(module, area, round_num) -> bool:
 class AdventureAreaSelectionView:
     """Adventure area selection view."""
     
-    def __init__(self, ui_manager: UIManager, change_view_callback, module, 
-                 available_area=None, available_round=None, area_round_limits=None):
+    def __init__(self, ui_manager: UIManager, change_view_callback, module,
+                 available_area=None, available_round=None, area_round_limits=None, journey=None):
         self.ui_manager = ui_manager
         self.change_view = change_view_callback
         self.module = module
-        self.available_area = available_area
-        self.available_round = available_round
-        self.area_round_limits = area_round_limits if area_round_limits is not None else {}
-        self.adventure_style = getattr(module, 'adventure_style', 'Area Selection')
+        #: The journey whose areas are fought (the module's first adventure).
+        self.journey = module.resolve_journey(journey)
+        saved_area, saved_round = journey_progress.position(self.journey) if self.journey else (1, 1)
+        self.available_area = available_area if available_area is not None else saved_area
+        self.available_round = available_round if available_round is not None else saved_round
+        if area_round_limits is None:
+            area_round_limits = self.journey.round_counts() if self.journey else {}
+        self.area_round_limits = area_round_limits
+        self.adventure_style = self.journey.style if self.journey else "Area Selection"
 
         # Areas the module gates behind an unlock stay out of the picker until
         # that unlock is earned, so they cannot be selected or advanced into.
@@ -74,14 +84,15 @@ class AdventureAreaSelectionView:
         """Remove areas still locked for every pet heading into the battle."""
         if not limits or not hasattr(self.module, "is_area_unlocked"):
             return limits
-        if not self.module.get_area_locks():
+        has_area_unlocks = self.journey is not None and any(a.unlock for a in self.journey.areas)
+        if not self.module.get_area_locks() and not has_area_unlocks:
             return limits
         versions = {getattr(pet, "version", None) for pet in get_battle_targets()}
         versions.discard(None)
         if not versions:
             versions = {None}
         return {area: rounds for area, rounds in limits.items()
-                if any(self.module.is_area_unlocked(area, v) for v in versions)}
+                if any(self.module.is_area_unlocked(area, v, self.journey) for v in versions)}
 
     def _setup_ui(self):
         """Setup the UI components."""
@@ -102,7 +113,8 @@ class AdventureAreaSelectionView:
             self.module,
             self.available_area,
             self.available_round,
-            self.area_round_limits
+            self.area_round_limits,
+            journey=self.journey
         )
         self.ui_manager.add_component(self.adventure_panel)
         
@@ -141,7 +153,7 @@ class AdventureAreaSelectionView:
     
     def _entry_price(self, area):
         """An area's entry fee as shown ("100P"), or "" when it is free."""
-        currency, cost = currency_utils.entry_cost(self.module, area, get_battle_targets())
+        currency, cost = currency_utils.entry_cost(self.module, area, get_battle_targets(), self.journey)
         if cost <= 0:
             return ""
         unit = currency_utils.currency_unit(self.module.name, currency)
@@ -155,7 +167,8 @@ class AdventureAreaSelectionView:
             on_select=self._on_area_selected,
             available_area=self.available_area,
             available_round=self.available_round,
-            area_round_limits=self.area_round_limits
+            area_round_limits=self.area_round_limits,
+            journey=self.journey
         )
         self.area_selection.set_entry_prices(
             {area: price for area in self.area_round_limits
@@ -185,9 +198,10 @@ class AdventureAreaSelectionView:
         spacing = 4
         
         # The next battle's entry fee, when it enters an area that charges.
-        area = game_globals.battle_area.get(self.module.name, 1)
+        area, round_num = journey_progress.position(self.journey)
+        first = self.journey.area_at(area)
         price = (self._entry_price(area)
-                 if game_globals.battle_round.get(self.module.name, 1) == 1 else "")
+                 if first and first.rounds and round_num == first.rounds[0].round else "")
         self.next_button = Button(
             button_x, area_y, button_width, button_height,
             f"NEXT  {price}" if price else "NEXT", self._on_next,
@@ -224,16 +238,7 @@ class AdventureAreaSelectionView:
             runtime_globals.game_sound.play("cancel")
             return
         
-        area = game_globals.battle_area.get(self.module.name, 1)
-        round_num = game_globals.battle_round.get(self.module.name, 1)
-        
-        # Clamp area to max available in module
-        max_area = max(self.area_round_limits.keys()) if self.area_round_limits else 1
-        if area > max_area:
-            area = max_area
-            round_count = self.area_round_limits.get(area, 1)
-            round_num = min(round_num, round_count)
-        
+        area, round_num = journey_progress.position(self.journey)
         self._start_battle(area, round_num)
     
     def _on_reset(self):
@@ -244,14 +249,16 @@ class AdventureAreaSelectionView:
             return
         
         runtime_globals.game_sound.play("menu")
-        game_globals.battle_area[self.module.name] = 1
-        game_globals.battle_round[self.module.name] = 1
+        first = self.journey.area_at(self.journey.first_area())
+        first_round = first.rounds[0].round if first and first.rounds else 1
+        journey_progress.set_position(self.journey, first.area if first else 1, first_round)
         game_globals.save()
-        
+
         # Refresh the adventure panel to show updated progress
         if self.adventure_panel:
             self.adventure_panel.set_module(
-                self.module, 1, 1, self.area_round_limits
+                self.module, self.journey.first_area(), first_round, self.area_round_limits,
+                journey=self.journey
             )
         
         runtime_globals.game_console.log(f"[AdventureAreaSelectionView] Reset progress for {self.module.name} to Area 1, Round 1")
@@ -259,19 +266,25 @@ class AdventureAreaSelectionView:
     def _start_battle(self, area, round_num):
         """Common method to start a battle. Entering an area that charges
         pays its fee first, or is refused with "No Money"."""
-        if not pay_entry_or_refuse(self.module, area, round_num):
+        if not pay_entry_or_refuse(self.module, area, round_num, self.journey):
             return
         game_globals.last_adventure_module = self.module.name
         game_globals.save()
-        
+
         runtime_globals.game_sound.play("menu")
         runtime_globals.game_console.log(f"[AdventureAreaSelectionView] Starting battle: Area {area}, Round {round_num}")
-        self.change_view("adventure_battle", module=self.module, area=area, round_num=round_num)
+        self.change_view("adventure_battle", module=self.module, area=area, round_num=round_num,
+                         journey=self.journey.id)
     
     def _on_back(self):
         """Handle BACK button press."""
         runtime_globals.game_sound.play("cancel")
-        self.change_view("adventure_module_selection")
+        # Back to the journeys when the module has several to choose from
+        if len(self.module.available_adventure_journeys()) > 1:
+            self.change_view("adventure_journey_selection", module=self.module,
+                             journey=self.journey.id if self.journey else None)
+        else:
+            self.change_view("adventure_module_selection")
     
     def cleanup(self):
         """Remove all UI components."""

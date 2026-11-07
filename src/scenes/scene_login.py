@@ -26,6 +26,7 @@ Uses the standard UI system (UIManager, Button, Label, TextInput, etc.).
 
 import os
 import threading
+import time
 import pygame
 
 from ui.ui_manager import UIManager
@@ -40,7 +41,22 @@ from ui.windows.window_background import WindowBackground
 from core import game_globals, runtime_globals
 from utils.scene_utils import change_scene
 from utils import navigation_utils
-from services.omninet_service import omninet_service
+from services.omninet_service import omninet_service, TIMED_OUT, LOGIN_UNCONFIRMED
+
+#: Omninet answers a login, a registration and a resend only once the code's
+#: e-mail is sent; a late answer means the request got there (2026-10-31:
+#: players far from the server timed out while their code was being sent).
+SLOW_CODE_NOTE = "Omninet is slow: your code may still arrive. If it does not, tap Resend."
+#: A verification that got no answer in time may have spent the code.
+SLOW_VERIFY = "Omninet took too long to answer. If this code is now refused, tap Resend."
+SLOW_PAIRING = "Omninet took too long to answer. If this code is now refused, make a new one."
+UNCONFIRMED_VERIFY = "Signed in, but Omninet did not confirm it in time. Tap Verify to try again."
+UNCONFIRMED_LINK = "Linked, but Omninet did not confirm it in time. Tap Confirm to try again."
+UNREACHABLE = ("Cannot reach Omninet. Check your connection, or use "
+               "'Change to Free Play' to play without an account.")
+NOTE_COLOR = (255, 200, 80)
+ERROR_COLOR = (255, 80, 80)
+STATUS_COLOR = (190, 190, 190)
 
 
 class SceneLogin:
@@ -68,6 +84,19 @@ class SceneLogin:
         self._verify_action = None  # "register" or "login"
         self._loading = False
         self._error_text = ""
+        # Background requests: only the newest one's answer is applied (a
+        # cancel or a new request makes an older answer stale).
+        self._async_token = 0
+        self._async_result = None
+        self._async_callback = None
+        self._async_started = 0.0
+        self._shown_wait = 0
+        # Resend unlocked before the code's timer ran out (a late or refused
+        # verification: the code may be spent).
+        self._resend_open = False
+        self._verify_timed_out = False
+        self._started_logged_in = omninet_service.is_logged_in()
+        self._login_completed = False
 
         # Component references (set per-phase)
         self._components = []  # Track components for cleanup
@@ -92,6 +121,11 @@ class SceneLogin:
 
     def _clear_ui(self):
         """Remove all tracked components and reset the UI manager."""
+        # The focused field closes the phone's keyboard (Android): the menu
+        # has no field, and the next form's field opens it again.
+        idx = self.ui_manager.focused_index
+        if 0 <= idx < len(self.ui_manager.focusable_components):
+            self.ui_manager.focusable_components[idx].on_focus_lost()
         self.ui_manager.components.clear()
         self.ui_manager.focusable_components.clear()
         self.ui_manager.focused_index = 0
@@ -161,9 +195,7 @@ class SceneLogin:
             ok = omninet_service.check_availability()
             if not ok:
                 if hasattr(self, '_conn_label') and self._conn_label:
-                    self._conn_label.set_text(
-                        "No internet connection found. "
-                        "Use 'Change to Free Play' to continue without an account.")
+                    self._conn_label.set_text(UNREACHABLE)
                     self._conn_label.color_override = (255, 140, 80)
             else:
                 if hasattr(self, '_conn_label') and self._conn_label:
@@ -264,8 +296,20 @@ class SceneLogin:
         if success:
             runtime_globals.game_console.log("[SceneLogin] Registration sent, show verify")
             self._build_verify()
+        elif message == TIMED_OUT:
+            self._verify_despite_slow_answer()
         else:
-            self._show_error(message[:40])
+            self._show_error(message)
+
+    def _verify_despite_slow_answer(self):
+        """A code request (login, registration) answered too late: it reached
+        Omninet, which answers once the e-mail is sent, so the code is likely
+        on its way. Go on to the code screen with Resend open."""
+        runtime_globals.game_console.log("[SceneLogin] Code request answered late, show verify")
+        self._build_verify()
+        self._resend_open = True
+        self.resend_button.set_enabled(True)
+        self._show_note(SLOW_CODE_NOTE)
 
     # ── Login phase ───────────────────────────────────────────────────
 
@@ -347,6 +391,8 @@ class SceneLogin:
         if success:
             runtime_globals.game_console.log("[SceneLogin] Login sent, show verify")
             self._build_verify()
+        elif message == TIMED_OUT:
+            self._verify_despite_slow_answer()
         elif self._is_inactive_account_error(message):
             # The account exists but was never activated — the server
             # refuses login until the emailed code is verified.  Instead of
@@ -361,7 +407,7 @@ class SceneLogin:
                 self._on_resend_for_activation,
             )
         else:
-            self._show_error(message[:40])
+            self._show_error(message)
 
     @staticmethod
     def _is_inactive_account_error(message) -> bool:
@@ -380,12 +426,13 @@ class SceneLogin:
         success, message = result
         self._build_verify()
         if success:
-            if hasattr(self, 'error_label') and self.error_label:
-                self.error_label.color_override = (255, 200, 80)
-                self.error_label.set_text("Account not activated. New code sent.")
-                self.ui_manager.master_ui_dirty = True
+            self._show_note("Account not activated. New code sent.")
+        elif message == TIMED_OUT:
+            self._resend_open = True
+            self.resend_button.set_enabled(True)
+            self._show_note(SLOW_CODE_NOTE)
         else:
-            self._show_error(message[:40])
+            self._show_error(message)
 
     # ── Verify phase (shared by register + login) ─────────────────────
 
@@ -451,6 +498,8 @@ class SceneLogin:
         # timer expires.  This keeps the player from hammering the server's
         # resend endpoint, which rate-limits and can stop sending mail entirely.
         self.resend_button.set_enabled(False)
+        self._resend_open = False
+        self._verify_timed_out = False
 
         self.ui_manager.set_focused_component(self.code_entry)
         runtime_globals.game_console.log("[SceneLogin] Verify form built")
@@ -463,6 +512,11 @@ class SceneLogin:
 
     def _on_verify_submit(self):
         """Submit verification code."""
+        if omninet_service.has_unconfirmed_login():
+            # The code already bought a key; only the account's confirmation
+            # is missing, and the code is spent: finish without it.
+            self._async_call(omninet_service.finish_login, self._on_verify_response)
+            return
         code = self.code_entry.get_text()
         if len(code) != 6:
             self._show_error("Enter the 6-digit code")
@@ -485,8 +539,20 @@ class SceneLogin:
             runtime_globals.game_console.log("[SceneLogin] Verification successful")
             runtime_globals.game_sound.play("evolution")
             self._complete_login()
+        elif message == LOGIN_UNCONFIRMED:
+            self._show_error(UNCONFIRMED_VERIFY)
+        elif message == TIMED_OUT:
+            # The code may be spent (Omninet took it, the answer came late):
+            # a new one must not wait for the five-minute timer.
+            self._verify_timed_out = True
+            self._resend_open = True
+            self._show_error(SLOW_VERIFY)
         else:
-            self._show_error(message[:40])
+            # Refused after a late answer: spent, so Resend opens. A plain
+            # wrong code keeps it locked (the resend endpoint rate-limits).
+            if self._verify_timed_out:
+                self._resend_open = True
+            self._show_error(message)
 
     def _on_code_expired(self):
         """Called once the verification code's 5-minute window elapses.
@@ -503,7 +569,8 @@ class SceneLogin:
         self.ui_manager.master_ui_dirty = True
 
     def _on_resend_code(self):
-        """Resend verification code (only allowed once the prior code expired)."""
+        """Resend verification code (once the prior code expired, or could not
+        be used)."""
         if hasattr(self, 'resend_button') and self.resend_button \
                 and not self.resend_button.enabled:
             return
@@ -526,6 +593,7 @@ class SceneLogin:
                 self.code_entry.reset()
             if hasattr(self, 'resend_button') and self.resend_button:
                 self.resend_button.set_enabled(False)
+            self._resend_open = False
             self._show_error("")  # Clear error
             # Force an immediate rebuild of the cached UI so the cleared boxes
             # and reset timer show right away (otherwise they only refresh when
@@ -533,8 +601,10 @@ class SceneLogin:
             self.ui_manager.master_ui_dirty = True
             runtime_globals.game_sound.play("menu")
             # (suppressed) runtime_globals.game_message.add_slide("Code resent!", (0, 231, 58), 90)
+        elif message == TIMED_OUT:
+            self._show_note(SLOW_CODE_NOTE)     # Resend stays open
         else:
-            self._show_error(message[:40])
+            self._show_error(message)
 
     # ── Link Device phase ─────────────────────────────────────────────
 
@@ -585,6 +655,10 @@ class SceneLogin:
 
     def _on_link_submit(self):
         """Validate pairing code."""
+        if omninet_service.has_unconfirmed_login():
+            # The pairing code already bought a key (and is spent).
+            self._async_call(omninet_service.finish_login, self._on_link_response)
+            return
         code = self.code_entry.get_text()
         if len(code) != 4:
             self._show_error("Enter 4-character code")
@@ -610,6 +684,10 @@ class SceneLogin:
             runtime_globals.game_console.log(f"[SceneLogin] Linked as: {username}")
             runtime_globals.game_sound.play("evolution")
             self._complete_login()
+        elif raw_message == LOGIN_UNCONFIRMED:
+            self._show_error(UNCONFIRMED_LINK)
+        elif raw_message == TIMED_OUT:
+            self._show_error(SLOW_PAIRING)
         else:
             # Map any technical error into a single user-friendly message.
             msg = str(raw_message).lower()
@@ -625,24 +703,28 @@ class SceneLogin:
     def _build_loading(self):
         """Show a simple loading indicator over current UI."""
         self._loading = True
-        # Disable all buttons while loading
+        # Disable all buttons while loading (set_enabled redraws them)
         for comp in self._components:
             if isinstance(comp, Button):
-                comp.enabled = False
-        self._show_error("Connecting...")
+                comp.set_enabled(False)
+        self._shown_wait = 0
+        self._show_status("Connecting...", STATUS_COLOR)
 
     def _end_loading(self):
         """Re-enable UI after async operation completes."""
         self._loading = False
+        # set_enabled, not .enabled: assigned directly the buttons kept their
+        # disabled look after an answer, and the screen looked frozen.
         for comp in self._components:
             if isinstance(comp, Button):
-                comp.enabled = True
+                comp.set_enabled(True)
         # The verify Resend button is gated on the code-expiry timer, not on
         # the loading state, so restore its real state after the blanket
         # re-enable above (otherwise a resend would immediately unlock it).
         if self.phase == "verify" and hasattr(self, 'resend_button') \
                 and self.resend_button:
-            self.resend_button.set_enabled(self._verify_seconds == 0)
+            self.resend_button.set_enabled(self._verify_seconds == 0 or self._resend_open)
+        self.ui_manager.master_ui_dirty = True
 
     # ── Async helper ──────────────────────────────────────────────────
 
@@ -650,13 +732,20 @@ class SceneLogin:
         """Run *func* in a background thread, then call *on_complete(result)*
         on the next update cycle.
 
+        Only the newest call's answer is applied: a far player's request can
+        take most of a minute, long enough to cancel and start another, and
+        the old answer used to reach the new request's callback.
+
         Args:
             func:        Callable that returns a result (runs on bg thread).
             on_complete: Callable(result) invoked on the main thread.
         """
         self._build_loading()
+        self._async_token += 1
+        token = self._async_token
         self._async_result = None
         self._async_callback = on_complete
+        self._async_started = time.monotonic()
 
         def _worker():
             try:
@@ -664,7 +753,10 @@ class SceneLogin:
             except Exception as e:
                 runtime_globals.game_console.log(f"[SceneLogin] Async error: {e}")
                 result = (False, str(e))
-            self._async_result = result
+            if token == self._async_token:
+                self._async_result = result
+            else:
+                runtime_globals.game_console.log("[SceneLogin] Stale answer dropped")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -676,7 +768,16 @@ class SceneLogin:
         if self.phase == "menu":
             self._go_back()
         else:
+            self._drop_pending()
             self._build_menu()
+
+    def _drop_pending(self):
+        """Forget a request still on its way: its answer is for a form the
+        player left. (A login it completes is still finished: update().)"""
+        self._async_token += 1
+        self._async_result = None
+        self._async_callback = None
+        self._loading = False
 
     def _go_back(self):
         """Exit the login scene.
@@ -745,6 +846,7 @@ class SceneLogin:
         holds the device key and player_id.
         """
         runtime_globals.game_console.log("[SceneLogin] Completing login")
+        self._login_completed = True
 
         # 1. Sync player_id into game_globals
         player_id = omninet_service.get_player_id()
@@ -803,12 +905,20 @@ class SceneLogin:
     # ── Error display ─────────────────────────────────────────────────
 
     def _show_error(self, text):
-        """Display an error/status message in the current phase."""
+        """Display an error message in the current phase."""
+        self._show_status(text, ERROR_COLOR)
+        if text:
+            runtime_globals.game_sound.play("cancel")
+
+    def _show_note(self, text):
+        """Display a notice (not an error) in the current phase."""
+        self._show_status(text, NOTE_COLOR)
+
+    def _show_status(self, text, color):
         self._error_text = text
         if hasattr(self, 'error_label') and self.error_label:
+            self.error_label.color_override = color
             self.error_label.set_text(text)
-        if text and text != "Connecting...":
-            runtime_globals.game_sound.play("cancel")
         self.ui_manager.master_ui_dirty = True
 
     def _clear_error(self):
@@ -832,16 +942,33 @@ class SceneLogin:
         """Called every frame."""
         self.ui_manager.update()
 
+        # A slow answer: say how long it has been, so a far player waits
+        # instead of taking a still screen for a frozen game.
+        if self._loading:
+            waited = int(time.monotonic() - self._async_started)
+            if waited >= 5 and waited != self._shown_wait:
+                self._shown_wait = waited
+                self._show_status(f"Connecting... {waited}s" if waited < 15 else
+                                  f"Omninet is slow, still waiting... {waited}s", STATUS_COLOR)
+
+        # A login finished by an answer the scene dropped (the player
+        # cancelled while it was on its way): go on as after a verification.
+        if (not self._loading and not self._login_completed and not self._started_logged_in
+                and self._async_result is None and omninet_service.is_logged_in()):
+            runtime_globals.game_console.log("[SceneLogin] Logged in by an earlier request")
+            self._complete_login()
+
         # Process async result if available — always re-enable buttons even
         # if the callback raises, so the user is never left stuck staring at
         # disabled controls.
-        if hasattr(self, '_async_result') and self._async_result is not None:
+        if self._async_result is not None:
             result = self._async_result
             callback = self._async_callback
             self._async_result = None
             self._async_callback = None
             try:
-                callback(result)
+                if callback is not None:
+                    callback(result)
             except Exception as exc:
                 runtime_globals.game_console.log(
                     f"[SceneLogin] async callback raised: {exc}")

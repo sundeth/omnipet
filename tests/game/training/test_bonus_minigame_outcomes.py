@@ -52,7 +52,7 @@ def shuffle_prize(finds):
 
 
 #: Digi Mash: presses -> (grade, prize, success): Puwamon, Falcomon from 16,
-#: Peckmon from 21, LoaderLeomon from 26, the top tier from 31.
+#: Peckmon from 21, Chirinmon from 26, MetalGarurumon (the top tier) from 31.
 DIGI_MASH = {0: (0, 0, False), 15: (0, 0, False), 16: (1, 10, False), 21: (2, 20, False),
              26: (2, 30, False), 31: (3, 50, True), 40: (3, 50, True)}
 
@@ -73,6 +73,12 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
         quests = mock.patch("training.training.update_quest_progress")
         self.quests = quests.start()
         self.addCleanup(quests.stop)
+        # Gotcha!'s stage 3 changes speed mid-walk at random, which no player
+        # can see coming; lands_under walks Chuumon on at one speed.
+        from training import gotcha
+        shifts = mock.patch.object(gotcha, "STAGE3_SHIFT_CHANCE", 0)
+        shifts.start()
+        self.addCleanup(shifts.stop)
         self.input_mode = None
 
     # ------------------------------------------------------------ playing

@@ -128,16 +128,18 @@ def advance_rotation(pets):
 
 # Resolving an event ---------------------------------------------------------------
 
-def _special_encounters(module):
-    import os
-    return [e for e in module._parse_battle_json(os.path.join(module.folder_path, "battle.json"))
-            if e.get("special_encounter")]
+def _event_journey(module, data, area=None, round_=None, name=None):
+    """The special or event journey an event's battle is in: its `journey`,
+    else the one holding *name* or *area*/*round_* (models.journey)."""
+    return module.journey_for_encounter(area if area is not None else data.area,
+                                        round_ if round_ is not None else data.round, name,
+                                        getattr(data, "journey", "") or None)
 
 
-def _battle(data, module_name, name, area, round_):
+def _battle(data, module_name, name, area, round_, journey=""):
     from models.game_event import EventType, GameEvent
     return GameEvent(data.id, name, module_name, data.global_event, EventType.ENEMY_BATTLE,
-                     data.chance_percent, area, round_)
+                     data.chance_percent, area, round_, journey=journey or "")
 
 
 def _pool_slot(data, module, pet):
@@ -165,7 +167,8 @@ def _friend_battle(data, module_name, module, pets, friends, rng):
             for name in evo.get("friend") or []:
                 if name in known:
                     continue
-                encounter = next((e for e in module.get_friend_encounters() if e.get("name") == name), None)
+                encounter = next((e for e in module.get_friend_encounters(getattr(data, "journey", "") or None)
+                                  if e.get("name") == name), None)
                 if encounter and (pet, name, encounter) not in choices:
                     choices.append((pet, name, encounter))
     if not choices:
@@ -194,20 +197,17 @@ def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None)
                          data.chance_percent, data.area, data.round, shop=data.shop,
                          access_minutes=data.access_minutes)
     if kind == EventType.BATTLE_RUN.value:
-        # A run's area is its own: one the adventure also plays would mix the
-        # two, so it is refused (the editor's report flags it too).
-        area_exists = getattr(module, "area_exists", None)
-        if area_exists is not None and area_exists(int(data.area)):
-            _log(f"[Events] {data.name}: area {data.area} is an adventure area; a battle run needs its own")
-            return None
-        rounds = sorted({int(e.get("round", 1)) for e in _special_encounters(module)
-                         if int(e.get("area", -1)) == int(data.area)})
+        # A run fights every round of an area of an event or special
+        # journey, never the adventure's.
+        journey = _event_journey(module, data, round_=None)
+        area = journey.area_at(int(data.area)) if journey and journey.type != "adventure" else None
+        rounds = [r.round for r in area.rounds if not r.feeding] if area else []
         if not rounds:
-            _log(f"[Events] {data.name}: area {data.area} has no special encounters")
+            _log(f"[Events] {data.name}: area {data.area} has no rounds to run")
             return None
         return GameEvent(data.id, data.name, module_name, data.global_event, EventType.BATTLE_RUN,
                          data.chance_percent, data.area, rounds[0], item, data.item_quantity,
-                         reward_round=data.reward_round)
+                         reward_round=data.reward_round, journey=journey.id)
     if kind == EventType.CARD_BATTLE.value:
         from utils import card_battle
         pet = pet or next((p for p in pets if getattr(p, "module", None) == module_name
@@ -228,7 +228,7 @@ def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None)
         if not found:
             return None
         _pet, name, encounter = found
-        return _battle(data, module_name, name, encounter["area"], encounter["round"])
+        return _battle(data, module_name, name, encounter["area"], encounter["round"], encounter["journey"])
     if kind == EventType.POOL_BATTLE.value:
         pet = pet or next((p for p in pets if getattr(p, "module", None) == module_name
                            and _for_pet(data, p)), None)
@@ -237,19 +237,19 @@ def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None)
         name = _pool_slot(data, module, pet)
         if not name:
             return None
-        encounter = next((e for e in _special_encounters(module) if e.get("name") == name), None)
-        if encounter is None:
-            _log(f"[Events] {data.name}: no special encounter named {name}")
+        journey = _event_journey(module, data, name=name)
+        spot = journey.round_with_pet(name) if journey else None
+        if spot is None:
+            _log(f"[Events] {data.name}: no encounter named {name}")
             return None
-        return _battle(data, module_name, name, encounter["area"], encounter["round"])
+        return _battle(data, module_name, name, spot[0], spot[1], journey.id)
+    journey = _event_journey(module, data)
     if getattr(data, "until_friend", False):
-        encounter = next((e for e in _special_encounters(module)
-                          if int(e.get("area", -1)) == int(data.area)
-                          and int(e.get("round", -1)) == int(data.round)), None)
+        rnd = journey.round_at(data.area, data.round) if journey else None
         from utils.xros_utils import get_module_friends
-        if encounter is not None and encounter.get("name") in get_module_friends(module_name):
+        if rnd is not None and any(p.name in get_module_friends(module_name) for p in rnd.pets):
             return None
-    return _battle(data, module_name, data.name, data.area, data.round)
+    return _battle(data, module_name, data.name, data.area, data.round, journey.id if journey else "")
 
 
 # Random (hourly) ----------------------------------------------------------------

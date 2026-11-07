@@ -3,7 +3,8 @@
 The 10X follows the official Master Book's four evolution charts, its gates
 20 and 50 wins on the record kept through the forms; the 20X follows File
 Island, with MetalGarurumon and Barbamon (File Island's "??? DigiSoul") as
-the owner read them. utilities/IC/check_routes_fileisland.py compares every
+the owner read them, and the Master Book's gates (owner, 2026-11-06: "use
+master book for all"; the Burst too). utilities/IC/check_routes_fileisland.py compares every
 route at the Reliability band edges, for each leading DigiSoul and none.
 
 The egg's own DigiSoul Plate, given when the egg is started and scanned again
@@ -56,11 +57,16 @@ class Guides(unittest.TestCase):
     def test_20x_is_file_island(self):
         self.assertEqual(self.differences(2), [])
 
-    def test_10x_gates_are_wins_on_the_kept_record(self):
+    def test_every_lines_gates_are_the_master_books_wins_on_the_kept_record(self):
+        """The 10X's are the Master Book's; the 20X and the Burst follow it
+        (owner, 2026-11-06: "use master book for all"), where File Island
+        had 25 / 50 battles."""
         self.assertTrue(load("module.json").get("battle_keep_counts_on_evolution"))
-        gates = {(m["stage"], k, tuple(e[k])) for m in self.monsters if m["version"] == 1
-                 for e in m.get("evolve") or [] for k in ("battles", "win_count") if k in e}
-        self.assertEqual(gates, {(4, "win_count", (20, 999999)), (5, "win_count", (50, 999999))})
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                gates = {(m["stage"], k, tuple(e[k])) for m in self.monsters if m["version"] == version
+                         for e in m.get("evolve") or [] for k in ("battles", "win_count") if k in e}
+                self.assertEqual(gates, {(4, "win_count", (20, 999999)), (5, "win_count", (50, 999999))})
 
 
 @unittest.skipUnless(os.path.isdir(MODULE), "IC module not present")

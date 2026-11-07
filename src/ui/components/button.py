@@ -5,7 +5,7 @@ import pygame
 from ui.components.component import UIComponent
 from core import runtime_globals
 from utils.pygame_utils import blit_with_shadow, blit_with_cache
-from utils.asset_utils import image_load
+from utils.asset_utils import image_load, ui_sprite_path
 
 
 class Button(UIComponent):
@@ -38,7 +38,7 @@ class Button(UIComponent):
         """Called when UI manager is set - load icon and decorators if specified"""
         if self.icon_name and self.manager:
             # NEW SYSTEM: Always load _1 sprites and scale them
-            icon_path = f"assets/ui/{self.icon_prefix}_{self.icon_name}_1.png"
+            icon_path = ui_sprite_path(f"{self.icon_prefix}_{self.icon_name}")
             self.icon_sprite = image_load(icon_path).convert_alpha()
             
             # Apply integer scaling if UI scale > 1
@@ -80,7 +80,7 @@ class Button(UIComponent):
                         decorator_path = decorator
                     
                     # Load standard decorator sprite (_1 version)
-                    standard_path = f"assets/ui/{prefix}{decorator_path}_1.png"
+                    standard_path = ui_sprite_path(f"{prefix}{decorator_path}")
                     standard_sprite = image_load(standard_path).convert_alpha()
                     
                     # Apply integer scaling if needed
@@ -92,7 +92,7 @@ class Button(UIComponent):
                     # Try to load highlight decorator sprite, fall back to standard if not found
                     highlight_sprite = standard_sprite  # Default fallback
                     try:
-                        highlight_path = f"assets/ui/{prefix}{decorator_path}_Highlight_1.png"
+                        highlight_path = ui_sprite_path(f"{prefix}{decorator_path}_Highlight")
                         highlight_sprite = image_load(highlight_path).convert_alpha()
                         
                         # Apply integer scaling if needed

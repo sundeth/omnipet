@@ -51,7 +51,7 @@ from services import android_progress  # noqa: E402
 FORECAST_MODULES = ('DMC', 'PENGZ', 'VB', 'IC', 'DMGZ')
 GLOBAL_KEYS = ('pet_list', 'poop_list', 'unlocks', 'traited', 'gcell_fragments', 'quests',
                'friends', 'friend_event_pending', 'event', 'event_time', 'xai', 'xai_date')
-RUNTIME_KEYS = ('evolution_pet', 'selected_pets', 'game_pet_eating', 'friend_celebration')
+RUNTIME_KEYS = ('selected_pets', 'game_pet_eating', 'friend_celebration')
 WRITE_MODES = set('wax+')
 
 
@@ -175,7 +175,10 @@ class ForecastIsolation(unittest.TestCase):
             'globals': {k: freeze(getattr(game_globals, k)) for k in GLOBAL_KEYS},
             'runtime': {k: freeze(getattr(runtime_globals, k, None)) for k in RUNTIME_KEYS},
             'sprites': sorted(id(k) for k in runtime_globals.pet_sprites),
-            'modules': {name: freeze(vars(m)) for name, m in self.modules.items()},
+            # A module's journeys are read on first use (a cache of
+            # battle.json, not game state).
+            'modules': {name: freeze({k: v for k, v in vars(m).items() if k != '_journeys'})
+                        for name, m in self.modules.items()},
             'rng': random.getstate(),
         }
 

@@ -38,6 +38,16 @@ def sound_load(rel_path: str):
     else:
         return pygame.mixer.Sound(rel_path)
 
+def ui_sprite_path(name: str, folder: str = "assets/ui") -> str:
+    """The file of the UI sprite *name*: ``<folder>/<name>.png``, or the older
+    ``<name>_1.png`` when only that exists. The ``_1`` was a scale suffix of an
+    older UI version; sprites no longer need it (owner, 2026-11-07)."""
+    plain = f"{folder}/{name}.png"
+    if os.path.exists(resolve_path(plain)):
+        return plain
+    return f"{folder}/{name}_1.png"
+
+
 def resolve_path(rel_path: str) -> str:
     """
     Resolve a file path for Android environment.
@@ -263,6 +273,24 @@ def font_load(rel_path: str, size: int):
     else:
         font = _PixelFont(rel_path, size, scale)
     _font_cache[key] = font
+    return font
+
+
+def base_font(rel_path: str, size: int):
+    """The font at *size* pixels on the 240 canvas: scale 1, no minimum.
+
+    For components that draw at the base resolution and scale the finished
+    picture by the UI scale (the reworked scenes' frame: ui.components.title_bar,
+    header_button), so text grows in whole pixels with the sprites around it.
+    On screen that is *size* x UI scale, which meets min_font_size() for the
+    text font's 16. Draws without anti-aliasing and substitutes the characters
+    the font lacks, like font_load.
+    """
+    key = ("base", rel_path, int(size))
+    font = _font_cache.get(key)
+    if font is None:
+        font = _PixelFont(resolve_path(rel_path), int(size), 1)
+        _font_cache[key] = font
     return font
 
 def open_json(rel_path: str, mode='r', encoding='utf-8'):

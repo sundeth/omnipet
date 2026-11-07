@@ -12,6 +12,10 @@ module that wants them:
     defeat_tag          a tag (monster.json ``tags``) the pet must defeat ...
     defeat_tag_amount   ... [min, max] times in this form; such a route is
                         tried at once, not on the evolution timer
+    confirm             true on a ``defeat_tag`` route: the player is asked
+                        first and may decline, which spends the defeats (the
+                        Mini Xros Wars' DigiXros, 2026-10-31). Never taken
+                        without the player, so never on the timer
     at_death            a percent: the route is tried only when the pet dies,
                         and taken with that chance instead of the death
     form_minutes        [min, max] minutes in the current form, asleep or
@@ -45,7 +49,14 @@ module that wants them:
   Form time (every module)
     form_minutes        minutes in the current form, asleep or awake; the
                         "48 hours in this form" rules of Stage VI and up.
+
+  DigiSoul DNA (the iC; owner's 10X, 2026-10-25)
+    digisoul_dna        the types a route takes, its group: the route is
+                        taken when its group leads the DNA fed
+                        (``dna_route_leads``).
 """
+
+from core import constants
 
 UNBOUNDED = 999999
 FORM_48_HOURS = 2880
@@ -85,6 +96,22 @@ def is_immediate_route(evo):
     return bool(evo.get("defeat_tag")) or "virus" in evo
 
 
+def route_chance(evo, pet, module):
+    """A route's ``chance`` for this pet: a pet hatched from a Traited Egg
+    adds the module's ``traited_chance_bonus`` (the Digimon Mini's +10:
+    20/45/80% become 30/55/90%, nhoko), up to 100. A 0 stays 0."""
+    chance = evo["chance"]
+    bonus = int(getattr(module, "traited_chance_bonus", 0) or 0)
+    if chance > 0 and bonus and getattr(pet, "traited", False):
+        chance = min(100, chance + bonus)
+    return chance
+
+
+def asks_first(evo):
+    """A route the player confirms before it is taken (``confirm``)."""
+    return bool(evo.get("confirm"))
+
+
 def uses_battle_record(evo):
     return any(key in evo for key in BATTLE_RECORD_KEYS)
 
@@ -102,7 +129,77 @@ def route_wanted(evo, kind):
         return False
     if kind == "immediate":
         return is_immediate_route(evo)
-    return True
+    return not asks_first(evo)
+
+
+# --------------------------------------------------------------------------
+# DigiSoul DNA
+# --------------------------------------------------------------------------
+
+#: Route keys that only say how the evolution is shown, never what it asks
+#: for: its cutscene and that cutscene's song (utils.evolution_shows).
+PRESENTATION_KEYS = ("cutscene", "music")
+
+#: Left out when two routes are compared as siblings: everything else they
+#: ask for is the same.
+DNA_SIBLING_IGNORED = ("to", "version", "digisoul_dna", "digisoul_amount", "digisoul_latest",
+                       "chance") + PRESENTATION_KEYS
+
+
+def _dna_group(evo):
+    return frozenset(str(t).casefold() for t in evo.get("digisoul_dna") or ())
+
+
+def _dna_siblings(evo):
+    return {k: v for k, v in evo.items() if k not in DNA_SIBLING_IGNORED}
+
+
+def dna_route_leads(routes, evo, dna):
+    """Whether *evo* is met as far as DigiSoul goes: True for a route without
+    ``digisoul_dna``. *routes* are the pet's routes, *dna* the DNA it was
+    fed, oldest first.
+
+    A route's types are its group, and the devices add the DigiSoul given up
+    by group: the group given most leads, the one fed latest on a tie. The
+    owner's 10X (2026-10-25): fed Bird, Holy and Water, an Adult still went
+    to RizeGreymon (Dragon/Bird/Holy 2, Beast/Water/Dark 1). The group is
+    compared with its siblings' (the routes that ask for the same apart from
+    their DigiSoul, target and chance, and share no type with it) and with
+    each type in none of these groups on its own, so routes of one type each
+    (the Burst) follow the type fed most. One feed is enough.
+
+    A route with ``digisoul_latest`` is decided by the DigiSoul fed last
+    instead: it is met when that one is of its types. The owner's 20X
+    (2026-11-06), a Perfect at Reliability 11-20 fed one at a time:
+    MetalGarurumon after each Dragon, Holy, Machine or Beast, Barbamon after
+    each Insect, Dark, Bird or Water, however many of the other side came
+    before (Insect, Dragon, Holy, Dark, Machine, Beast, then Bird gave
+    Barbamon at 4 to 3 against it).
+    """
+    group = _dna_group(evo)
+    if not group:
+        return True
+    if evo.get("digisoul_latest"):
+        fed = [str(d).casefold() for d in (dna if isinstance(dna, (list, tuple)) else ())]
+        return bool(fed) and fed[-1] in group
+    asks = _dna_siblings(evo)
+    rivals = []
+    for other in routes or ():
+        other_group = _dna_group(other)
+        if (other_group and not other_group & group and other_group not in rivals
+                and _dna_siblings(other) == asks):
+            rivals.append(other_group)
+    covered = group.union(*rivals)
+    rivals += [frozenset([t.casefold()]) for t in constants.DIGISOUL_DNA_TYPES
+               if t.casefold() not in covered]
+    fed = [str(d).casefold() for d in (dna if isinstance(dna, (list, tuple)) else ())]
+
+    def standing(types):
+        positions = [i for i, d in enumerate(fed) if d in types]
+        return len(positions), (positions[-1] if positions else -1)
+
+    own = standing(group)
+    return own[0] > 0 and all(own > standing(r) for r in rivals)
 
 
 # --------------------------------------------------------------------------

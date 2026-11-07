@@ -57,18 +57,29 @@ def release_modules():
 
 
 def adventure_modules():
-    """Release modules with adventure_mode, installed, DW1 left out.
+    """Release modules with an adventure, installed, DW1 left out: an
+    adventure journey in battle.json (utilities/claude/docs/journeys.md), or
+    a 1.0 module.json's adventure_mode.
 
-    Read from each module.json, so it can be called at import time, before
-    the game (and its module registry) is loaded.
+    Read from the files, so it can be called at import time, before the
+    game (and its module registry) is loaded.
     """
     import json
     out = []
     for name in release_modules():
-        path = os.path.join(MODULES, name, "module.json")
-        if name in SKIP_MODULES or not os.path.isfile(path):
+        folder = os.path.join(MODULES, name)
+        if name in SKIP_MODULES or not os.path.isfile(os.path.join(folder, "module.json")):
             continue
-        with open(path, encoding="utf-8-sig") as fh:
+        try:
+            with open(os.path.join(folder, "battle.json"), encoding="utf-8-sig") as fh:
+                battle = json.load(fh)
+        except (OSError, ValueError):
+            battle = {}
+        if isinstance(battle, dict) and "journeys" in battle:
+            if any(j.get("type") == "adventure" for j in battle["journeys"]):
+                out.append(name)
+            continue
+        with open(os.path.join(folder, "module.json"), encoding="utf-8-sig") as fh:
             if json.load(fh).get("adventure_mode"):
                 out.append(name)
     return out

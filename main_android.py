@@ -3,6 +3,7 @@ Omnipet Virtual Pet - Android Entry Point
 """
 import sys
 import os
+import traceback
 
 # Add src/ to sys.path.  We try multiple candidates because p4a's __file__
 # resolution is inconsistent across bootstraps and emulators.  Bluestacks in
@@ -196,6 +197,24 @@ def main():
         # ~2 s of failed frames at 30 fps before we assume SDL's window is
         # genuinely gone rather than momentarily unavailable.
         PRESENT_FAILURES_BEFORE_REACQUIRE = 60
+        # An error in a frame is logged and the game goes on, as main.py does
+        # on desktop; only one that recurs every frame for ~3 s (a state the
+        # game cannot leave) ends on the crash screen. Before, any exception
+        # ended there at once, so a bug the desktop build logged and played
+        # through closed the phone game (logins, 2026-10-31).
+        FRAME_ERRORS_BEFORE_CRASH_SCREEN = 90
+        frame_errors = 0          # consecutive frames that raised
+        frame_failed = False
+        last_frame_error = None
+
+        def _frame_error(where):
+            """Log the exception being handled; the frame counts as failed."""
+            nonlocal frame_failed, last_frame_error
+            if frame_errors == 0 and not frame_failed:
+                print(f"[main_android] error in {where}, the game goes on:")
+                traceback.print_exc()
+            frame_failed = True
+            last_frame_error = sys.exc_info()[1]
 
         # Set from the JVM UI thread by the lifecycle callbacks below.
         _lifecycle = {"pause": False, "resume": False}
@@ -206,15 +225,21 @@ def main():
             if paused:
                 return
             paused = True
-            android_progress.enter_background()
+            try:
+                android_progress.enter_background()
+            except Exception:
+                _frame_error("enter_background")
 
         def _leave_background():
             """Recover invisibly before any input or rendering resumes."""
             nonlocal paused, present_failures
             if not paused:
                 return
-            android_progress.enter_foreground()
-            android_progress.refresh_scene(game)
+            try:
+                android_progress.enter_foreground()
+                android_progress.refresh_scene(game)
+            except Exception:
+                _frame_error("leave_background")
             paused = False
             present_failures = 0
 
@@ -235,6 +260,7 @@ def main():
         )
 
         while running:
+            frame_failed = False
             # --- Lifecycle signals raised on the JVM thread ---
             if _lifecycle["pause"]:
                 _lifecycle["pause"] = False
@@ -252,8 +278,11 @@ def main():
             _now_ticks = pygame.time.get_ticks()
             if (not paused and _last_frame_ticks is not None
                     and _now_ticks - _last_frame_ticks > 3000):
-                android_progress.recover_suspension((_now_ticks - _last_frame_ticks) / 1000.0)
-                android_progress.refresh_scene(game)
+                try:
+                    android_progress.recover_suspension((_now_ticks - _last_frame_ticks) / 1000.0)
+                    android_progress.refresh_scene(game)
+                except Exception:
+                    _frame_error("recover_suspension")
             _last_frame_ticks = _now_ticks
 
             for event in pygame.event.get():
@@ -275,7 +304,10 @@ def main():
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     running = False
                 else:
-                    game.handle_event(event)
+                    try:
+                        game.handle_event(event)
+                    except Exception:
+                        _frame_error("handle_event")
 
             if paused:
                 # Native alarms handle reminders; touching the GL surface
@@ -286,7 +318,10 @@ def main():
                 _last_frame_ticks = pygame.time.get_ticks()
                 continue
 
-            game.update()
+            try:
+                game.update()
+            except Exception:
+                _frame_error("update")
 
             # Periodic auto-save while running.
             now = pygame.time.get_ticks()
@@ -342,13 +377,21 @@ def main():
                               f"{screen.get_size()}")
                     except Exception as disp_exc:
                         print(f"[main_android] display re-acquire failed: {disp_exc}")
+            except Exception:
+                _frame_error("draw")
+
+            if frame_failed:
+                frame_errors += 1
+                if frame_errors >= FRAME_ERRORS_BEFORE_CRASH_SCREEN:
+                    raise last_frame_error
+            else:
+                frame_errors = 0
             clock.tick(game_globals.configuration.frame_rate)
 
         _enter_background()
 
     except Exception as e:
         # Show error screen with crash info + diagnostic data for debugging
-        import traceback
         font = pygame.font.Font(None, 32)
 
         tb_text = traceback.format_exc()

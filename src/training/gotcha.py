@@ -22,6 +22,10 @@ with each key's chirp. The sprites are in
   that a turn picks its speed at random, among those three -- the film
   shows no order, one turn kept its speed, and none of its eight turns
   went back to the opening speed. A new stage keeps the speed (seen once).
+* Stage 3 changes speed more often (owner, 2026-11-06; no film reached
+  it): a turn there always takes another speed, and he may change speed
+  mid-walk too, after any step. **Inferred:** how often --
+  STAGE3_SHIFT_CHANCE a step, about once a crossing of the screen.
 * A -- or a click or a tap anywhere -- drops the trap: a row lower every
   FALL_ROW_MS while Chuumon walks on under it. When its bottom reaches
   row 15, just over his head, he stops. Under it -- his left column 7-9,
@@ -66,6 +70,11 @@ CATCH_RANGE = 1
 #: turn's pick.
 OPENING_SPEED = (280, 0)
 SPEEDS = ((360, 0), (250, 1), (125, 2))
+#: The stage (0-based) that changes speed more often, and the chance a step
+#: there takes another speed mid-walk (an inference: 1 in 12, so about once
+#: in a crossing of 16 steps, besides the turn).
+SHIFTING_STAGE = 2
+STAGE3_SHIFT_CHANCE = 1 / 12
 #: The trap falls a row every one of these, the faster one drop in
 #: FAST_FALL_CHANCE; its first row a row's time after the press.
 FALL_ROW_MS = (94, 125)
@@ -130,14 +139,24 @@ class Gotcha(IC20Minigame):
 
     def take_step(self):
         """Chuumon's next step: a column on, or at an edge a turn where he
-        stands and a new speed."""
+        stands and a new speed. In stage 3 a turn always changes the speed,
+        and a step may change it too."""
         end = 0 if self.facing < 0 else LAST_COL
+        shifting = self.stage == SHIFTING_STAGE
         if self.col == end:
             self.facing = -self.facing
-            self.step_ms, self.arrows = random.choice(SPEEDS)
+            self.new_speed(other=shifting)
         else:
             self.col += self.facing
+            if shifting and random.random() < STAGE3_SHIFT_CHANCE:
+                self.new_speed(other=True)
         self.next_step += self.step_ms
+
+    def new_speed(self, other=False):
+        """A speed at random; with *other*, never the one he has."""
+        current = (self.step_ms, self.arrows)
+        choices = [speed for speed in SPEEDS if not other or speed != current]
+        self.step_ms, self.arrows = random.choice(choices)
 
     def walk(self, until=None):
         """Chuumon's steps due by now (or by *until*)."""

@@ -1,6 +1,6 @@
 """
 Sickness and injury, counted apart (owner, 2026-10-21; the plan in
-utilities/claude/docs/sickness-injury-split-plan.md). Shared by the game
+utilities/claude/docs/archive/sickness-injury-split-plan.md). Shared by the game
 (GamePet) and the Android offline copy (services/android_pet_rules), as
 evolution_rules and lifespan_rules are.
 

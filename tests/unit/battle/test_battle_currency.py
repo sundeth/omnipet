@@ -1,11 +1,11 @@
 """Adventure entry fees and currency rewards, and the Status screen's Next
 Evolution box (owner, 2026-10-05).
 
-* Entering an area whose round 1 enemies carry ``currency_cost`` pays the
+* Entering an area with an ``entry_cost`` (battle.json journeys) pays the
   fee first; a short balance is refused with "No Money". The area picker
   shows the fee above the circle that enters the area.
-* A won battle pays the biggest ``currency_reward`` among its enemies, once,
-  and the result screen shows it.
+* A won battle pays its round's currency prize, and the result screen shows
+  it.
 * "Next Evolution" in a module's visible stats adds a carousel box with the
   blacked-out IDLE1 frame of the form the evolution check returns, a route's
   % chance counted as certain; "?" when no route matches.
@@ -32,6 +32,7 @@ import pygame  # noqa: E402
 from core import game_globals, runtime_globals  # noqa: E402
 from models.game_enemy import GameEnemy  # noqa: E402
 from models.game_pet import GamePet  # noqa: E402
+from models import journey as journey_model  # noqa: E402
 from utils import currency_utils  # noqa: E402
 
 IC = os.path.join(REPO_ROOT, "modules", "IC")
@@ -46,7 +47,7 @@ def enemy(**fields):
 
 
 class RewardTests(unittest.TestCase):
-    def encounter(self, outcome, enemies):
+    def encounter(self, outcome, enemies, prizes=()):
         from battle.battle_encounter import BattleEncounter
         encounter = BattleEncounter.__new__(BattleEncounter)
         pet = SimpleNamespace(level=1, stage=3, add_experience=mock.Mock(),
@@ -61,31 +62,37 @@ class RewardTests(unittest.TestCase):
         encounter.boss, encounter.round, encounter.area = False, 1, 1
         encounter.is_special_encounter = False
         encounter.frame_counter = 0
+        encounter.journey = journey_model.Journey(
+            id="adventure", name="Adventure", module="IC",
+            areas=[journey_model.Area(area=1, rounds=[journey_model.Round(round=1, prizes=list(prizes))])])
         return encounter
 
     def test_a_win_pays_and_a_loss_does_not(self):
-        enemies = [enemy(currency="Fight Money", currency_reward=20),
-                   enemy(currency="Fight Money", currency_reward=50)]
+        enemies = [enemy(), enemy()]
+        purse = [journey_model.Prize("currency", "Fight Money", 50)]
         with mock.patch.object(game_globals, "currency", {}), \
                 mock.patch.object(runtime_globals, "game_console", SimpleNamespace(log=mock.Mock())):
-            won = self.encounter("Victory", enemies)
+            won = self.encounter("Victory", enemies, purse)
             won.process_battle_results()
             self.assertEqual(won.currency_reward, ("Fight Money", 50))
             self.assertTrue(won._has_result_rewards())
-            lost = self.encounter("Defeat", enemies)
+            lost = self.encounter("Defeat", enemies, purse)
             lost.process_battle_results()
             self.assertIsNone(lost.currency_reward)
             self.assertEqual(game_globals.currency, {"IC": {"Fight Money": 50}})
 
-    def test_the_biggest_reward_is_paid_once(self):
-        enemies = [enemy(currency="Fight Money", currency_reward=20),
-                   enemy(currency="Fight Money", currency_reward=50),
-                   enemy(currency="Fight Money", currency_reward=50),
-                   enemy()]
-        self.assertEqual(currency_utils.battle_reward(enemies), ("Fight Money", 50))
-        self.assertEqual(currency_utils.battle_reward([enemy()]), ("", 0))
-        self.assertEqual(currency_utils.battle_reward([enemy(currency_reward=30)]), ("", 0),
-                         "a reward with no currency pays nothing")
+    def test_each_currency_prize_is_paid_and_a_missed_one_is_not(self):
+        prizes = [journey_model.Prize("currency", "Fight Money", 50),
+                  journey_model.Prize("currency", "Fight Money", 20),
+                  journey_model.Prize("currency", "Fight Money", 999, chance=0)]
+        with mock.patch.object(game_globals, "currency", {}), \
+                mock.patch.object(runtime_globals, "game_console", SimpleNamespace(log=mock.Mock())), \
+                mock.patch.object(runtime_globals, "game_message", SimpleNamespace(add_slide=mock.Mock()),
+                                  create=True):
+            won = self.encounter("Victory", [enemy()], prizes)
+            won.process_battle_results()
+            self.assertEqual(won.currency_reward, ("Fight Money", 50))       # the first, shown
+            self.assertEqual(game_globals.currency, {"IC": {"Fight Money": 70}})
 
 
 @unittest.skipUnless(os.path.exists(os.path.join(IC, "shop.json")), "modules/ is gitignored")
@@ -109,10 +116,12 @@ class ICEntryTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_enemies_load_with_their_currency(self):
-        loaded = self.module.get_enemies(2, 1, [1])[0]
-        self.assertEqual((loaded.currency, loaded.currency_cost), ("Fight Money", 100))
-        self.assertGreater(loaded.currency_reward, 0)
+    def test_the_coliseum_carries_its_fee_and_its_purse(self):
+        journey = self.module.default_journey()
+        area = journey.area_at(2)
+        self.assertEqual((area.currency, area.entry_cost), ("Fight Money", 100))
+        boss = next(r for r in area.rounds if r.boss)
+        self.assertTrue(any(p.type == "currency" and p.amount > 0 for p in boss.prizes))
 
     def test_each_coliseum_charges_its_fee(self):
         pets = [SimpleNamespace(version=1)]

@@ -52,15 +52,17 @@ class EveryAdventureArea(unittest.TestCase):
         from utils.module_utils import get_module
         env = self.env
         module = get_module(module_name)
-        areas = sorted(module.get_area_round_counts())
-        self.assertTrue(areas, f"{module_name} has adventure_mode but no adventure area")
+        # every area of every adventure journey (DMX: its three device pairs)
+        spots = [(journey, area.area, area.rounds[0].round) for journey in module.adventure_journeys()
+                 for area in journey.areas if area.rounds]
+        self.assertTrue(spots, f"{module_name} has an adventure journey but no area")
         recorder = bf.RecordingSimulator()
         cost_type = getattr(module, "battle_cost_type", "DP")
         cost = getattr(module, "battle_cost_amount", 1.0)
-        global_hp = getattr(module, "battle_global_hit_points", 0)
+        global_hp = module.protocol_fixed_hp
         with patch.object(encounter_module, "GlobalBattleSimulator", recorder.cls):
-            for area in areas:
-                with self.subTest(module=module_name, area=area):
+            for journey, area, first_round in spots:
+                with self.subTest(module=module_name, journey=journey.id, area=area):
                     bf.fresh(env, seed=area)
                     # The record is given by hand: a fresh pet of a module
                     # that keeps its battle counts has none (BAT-F1).
@@ -71,13 +73,13 @@ class EveryAdventureArea(unittest.TestCase):
                     calls = len(recorder.calls)
                     logs = len(env.logs)
                     with quiet():
-                        encounter = BattleEncounter(module_name, area, 1, 1)
+                        encounter = BattleEncounter(module_name, area, first_round, 1, journey=journey.id)
                     enemies = list(encounter.battle_player.team2)
                     self.assertTrue(enemies, "no enemy loaded")
                     self.assertNotIn(None, enemies, "an enemy slot is empty")
                     if global_hp > 0:
                         self.assertEqual(encounter.battle_player.team1_max_hp[:1], [global_hp],
-                                         "the pet does not start on the module's global HP")
+                                         "the pet does not start on the protocol's HP")
 
                     result = bf.run_round(env, encounter, draw_every=5)
 
@@ -96,7 +98,7 @@ class EveryAdventureArea(unittest.TestCase):
                     self.assertEqual(call.get("max_hit_rate"), getattr(module, "battle_max_hit_rate", 100))
 
                     # The module's charge was the one played.
-                    minigame = getattr(module, "battle_minigame", "Dummy Bar")
+                    minigame = journey.minigame or getattr(module, "battle_minigame", "Dummy Bar")
                     if minigame == "None":
                         self.assertEqual(result["snapshot"]["strength"], 2)
                     else:
@@ -115,12 +117,16 @@ class EveryAdventureArea(unittest.TestCase):
                     snapshot = result["snapshot"]
                     if result["victory"] == "Victory":
                         self.assertEqual(pet.win, wins + 1)
-                        self.assertGreater(snapshot["xp"], 0, "a win paid no experience")
+                        # Only the modules that use experience earn it (DMX, PENZ).
+                        if pet.tracks_experience():
+                            self.assertGreater(snapshot["xp"], 0, "a win paid no experience")
+                        else:
+                            self.assertEqual(snapshot["xp"], 0, "a module without experience earned it")
                     else:
                         self.assertEqual(pet.win, wins)
                         self.assertEqual(snapshot["xp"], 0, "a loss paid experience")
                         self.assertEqual(result["outcome"], "scene", "a loss did not end the run")
-                        self.assertEqual(gg.battle_round.get(module_name), 1,
+                        self.assertEqual(gg.battle_round.get(journey.key), first_round,
                                          "a loss did not send the player back to round 1")
 
 

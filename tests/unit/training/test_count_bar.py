@@ -110,6 +110,12 @@ class TableTests(unittest.TestCase):
                         16: 17, 17: 18, 18: 19, 19: 20, 20: 21, 21: 22, 22: 23,
                         23: 24, 24: 25, 25: 26, 26: 27, 27: 29, 28: 29, 29: 30,
                         30: 30, 31: 31},
+            # A WaruMonzaemon in training, every count (2026-11-07).
+            (5, "Vi"): {0: 0, 1: 0, 2: 2, 3: 3, 4: 4, 5: 5, 6: 7, 7: 8, 8: 9,
+                        9: 10, 10: 11, 11: 12, 12: 13, 13: 14, 14: 15, 15: 16,
+                        16: 17, 17: 18, 18: 19, 19: 20, 20: 21, 21: 22, 22: 22,
+                        23: 23, 24: 24, 25: 25, 26: 26, 27: 27, 28: 29, 29: 30,
+                        30: 31, 31: 31},
         }
         table = battle_utils._dmm_table()
         for (stage, attribute), cells in readings.items():
@@ -141,12 +147,14 @@ class TableTests(unittest.TestCase):
         # end to end. Stage 4 Data's last assumed cell, count 28, was read in
         # training on a Centarumon.
         # Stage 4 Vaccine joined them on a Garurumon and Stage 7 on a
-        # TyrantKabuterimon, read at every count (2026-10-19).
-        for known in ("Stage 1-3", "Stage 4 Vi", "Stage 4 Da", "Stage 4 Va", "Stage 7"):
+        # TyrantKabuterimon, read at every count (2026-10-19); Stage 5 Data on
+        # a Triceramon (2026-10-31); Stage 5 Virus on a WaruMonzaemon
+        # (2026-11-07).
+        for known in ("Stage 1-3", "Stage 4 Vi", "Stage 4 Da", "Stage 4 Va",
+                      "Stage 5 Da", "Stage 5 Vi", "Stage 7"):
             self.assertNotIn(known, assumed)
-        # A Hyper start the guide gives is never an assumption, and every
-        # column's is the guide's now that MegaKabuterimon (Red) gives Stage 5
-        # Data its own (2026-10-19).
+        # A Hyper start the guide gives or a device shows is never an
+        # assumption.
         for column in table["columns"]:
             self.assertNotIn(column["hyper_start"], assumed.get(column["name"], set()),
                              column["name"])
@@ -161,13 +169,31 @@ class TableTests(unittest.TestCase):
             self.assertEqual(column["select"][-1], 31, column["name"])
         self.assertTrue(dmm_counts_for([4, 4, 4, 4, 4], stage=6, attribute="Va"))
 
-    def test_stage_5_data_starts_hyper_at_megakabuterimon_s_count(self):
+    def test_stage_5_data_is_triceramon_s_reading(self):
+        """A Ver.1 Triceramon read at every count (owner, 2026-10-31): #29 at
+        27, #30 from 28, #31 from 30. MegaKabuterimon (Red) sends Data, so it
+        plays this column; the playbook's 27 for it is a count early (owner,
+        2026-11-07: the device wins)."""
         from battle.sim.battle_utils import dmm_column
-        self.assertEqual(dmm_column(5, "Da")["hyper_start"], 27)
+        column = dmm_column(5, "Da")
+        self.assertEqual(column["hyper_start"], 28)
+        self.assertEqual(column["select"][24:], [25, 26, 27, 29, 30, 30, 31, 31])
         # The Database's two captures of a Data MegaKabuterimon (Red) fit it.
         from battle.sim.battle_utils import dmm_counts_for
         for row in ([4, 2, 2, 2, 2], [2, 3, 4, 4, 1]):
             self.assertTrue(dmm_counts_for(row, stage=5, attribute="Da"), row)
+
+    def test_stage_5_virus_is_waru_monzaemon_s_reading(self):
+        """A Ver.2 WaruMonzaemon read at every count (owner, 2026-11-07): not
+        Data's column. #0 at count 1, one count behind Data from 22, so #30
+        first at 29 (the playbook's Virus Perfects) and #31 from 30."""
+        from battle.sim.battle_utils import dmm_column
+        virus, data = dmm_column(5, "Vi"), dmm_column(5, "Da")
+        self.assertEqual(virus["name"], "Stage 5 Vi")
+        self.assertEqual(virus["hyper_start"], 29)
+        self.assertEqual(virus["select"][:2], [0, 0])
+        self.assertEqual(virus["select"][2:22], data["select"][2:22])
+        self.assertEqual(virus["select"][22:], data["select"][21:29] + [31, 31])
 
     def test_rows_are_shuffled_but_keep_their_values(self):
         rng = random.Random(7)

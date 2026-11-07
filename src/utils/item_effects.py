@@ -34,8 +34,8 @@ Digivice iC's (`PET_EFFECTS`, run by `apply_pet_effect`):
                  around the pet). See `utils.accessory_utils`;
 * closeup        the C'mon Switch: the Digimon comes up close to the screen;
 * evolve         the pet becomes `target` (a monster of its own version);
-* random_evolve  R-Shinka: the pet becomes one of the next-stage forms its
-                 own routes lead to, at random;
+* random_evolve  R-Shinka: the pet becomes one of the next-stage forms no
+                 item is needed for (`ordinary_forms`), at random;
 * encounter      a ticket: starts the battle.json special encounter named
                  `target`.
 * multiplier     a Vital Bracelet BE item: for `boost_time` minutes the
@@ -195,14 +195,39 @@ def pay_currency(item, currency_name, amount):
         format_amount(item.module, currency_name, paid)
 
 
+def shows_stat(pet, name) -> bool:
+    """Whether *pet*'s module shows the stat *name* (visible_stats). A
+    module that lists no visible stats (or is not loaded) hides nothing."""
+    try:
+        module = get_module(getattr(pet, "module", None))
+    except Exception:
+        module = None
+    stats = pet_stats.parse_visible_stats(getattr(module, "visible_stats", None) if module else None)
+    return not stats or pet_stats.shows_stat(stats, name)
+
+
+def plain_food(item) -> bool:
+    """Whether *item* only fills Hunger or Strength (its own weight change
+    aside): any Digimon whose module shows that stat may eat it, whatever
+    module the item is from (owner, 2026-11-07)."""
+    if (getattr(item, "effect", "") or "") not in ("", "status_change"):
+        return False
+    if getattr(item, "status", "") not in ("hunger", "strength"):
+        return False
+    return all(str(row.get("status", "")).lower() == "weight"
+               for row in getattr(item, "extra_effects", None) or [])
+
+
 def apply_weight(item, pets):
     """The item's own weight change (`weight_gain`), to each pet that took
-    it. None and 0 change nothing here."""
+    it, except one whose module shows no Weight: it eats, its weight stays
+    (owner, 2026-11-07). None and 0 change nothing here."""
     change = getattr(item, "weight_gain", None)
     if not change:
         return
     for pet in pets:
-        pet.add_weight(change)
+        if shows_stat(pet, "Weight"):
+            pet.add_weight(change)
 
 
 def give_item(item, name, amount) -> str:
@@ -312,34 +337,53 @@ def evolve_target(pet, item):
     return module.get_monster(name, pet.version) if module else None
 
 
+def ordinary_forms(module, version, stage) -> list:
+    """``[(name, version), ...]``: the forms of *stage* on *version* that a
+    route of the module reaches without an item or a partner, so never an
+    item's own form (the iC's Agumon Expert, Chaosmon, Ouryumon...) nor an
+    Unobtainable record. What the iC's R-Shinka and Level Reverse draw from
+    (owner, 2026-11-06: "evolves to a random digimon that doesn't need an
+    item, level reverse is the same it goes to a random previous one but not
+    the special evos like agumon expert")."""
+    from utils.data_compat import availability
+    monsters = module.get_all_monsters() if hasattr(module, "get_all_monsters") else []
+    reached = set()
+    for monster in monsters:
+        for route in monster.get("evolve") or []:
+            if isinstance(route, dict) and route.get("to") and not (route.get("jogress") or route.get("item")):
+                reached.add((route["to"], route.get("version", monster.get("version"))))
+    forms = []
+    for monster in monsters:
+        form = (monster.get("name"), monster.get("version"))
+        if (form[1] == version and _int(monster.get("stage")) == stage and form in reached
+                and availability(monster) != "Unobtainable" and form not in forms):
+            forms.append(form)
+    return forms
+
+
 def random_evolution_targets(pet) -> list:
-    """``[(name, version), ...]``: the next-stage forms *pet*'s own routes
-    lead to, each once, leaving out jogress and item routes (those need a
-    partner or an item, not chance)."""
+    """``[(name, version), ...]``: R-Shinka's draw, the next stage's forms
+    no item is needed for (`ordinary_forms`). On the iC each stage's chart
+    is every form's, so these are also the pet's own routes' targets."""
     module = get_module(pet.module)
     if module is None or int(pet.stage or 0) < 1:
         return []
-    next_stage = {(m.get("name"), m.get("version")) for m in module.get_monsters_by_stage(int(pet.stage) + 1)}
-    targets = []
-    for route in getattr(pet, "evolve", None) or []:
-        if not isinstance(route, dict) or route.get("jogress") or route.get("item"):
-            continue
-        target = (route.get("to"), route.get("version", pet.version))
-        if target in next_stage and target not in targets:
-            targets.append(target)
-    return targets
+    return ordinary_forms(module, pet.version, int(pet.stage) + 1)
 
 
 def encounter_enemy(item):
-    """The battle.json special encounter an `encounter` *item* starts (its
-    enemy entry), or None when the module has none of that name."""
-    import os
+    """The encounter an `encounter` *item* starts: {name, area, round,
+    journey} of the first special or event round holding its `target` (in
+    its `journey`, when it names one), or None when the module has none."""
     module = get_module(item.module)
     name = getattr(item, "target", "") or ""
     if module is None or not name:
         return None
-    enemies = module._parse_battle_json(os.path.join(module.folder_path, "battle.json"))
-    return next((e for e in enemies if e.get("special_encounter") and e.get("name") == name), None)
+    journey = module.journey_for_encounter(None, None, name, getattr(item, "journey", "") or None)
+    spot = journey.round_with_pet(name) if journey else None
+    if spot is None:
+        return None
+    return {"name": name, "area": spot[0], "round": spot[1], "journey": journey.id}
 
 
 def start_encounter(item) -> bool:
@@ -354,7 +398,7 @@ def start_encounter(item) -> bool:
         return False
     from utils.scene_utils import change_scene
     runtime_globals.special_encounter = [item.module, int(enemy.get("area", 1) or 1),
-                                         int(enemy.get("round", 1) or 1), enemy["name"]]
+                                         int(enemy.get("round", 1) or 1), enemy["name"], enemy["journey"]]
     change_scene("battle")
     return True
 
@@ -413,13 +457,13 @@ def apply_pet_effect(item, pet) -> bool:
         return toggle_accessory(pet, item)
     if effect == "evolve":
         target = evolve_target(pet, item)
-        return bool(target) and pet.evolve_to(target["name"], target.get("version", pet.version))
+        return bool(target) and _evolve_with(item, pet, target["name"], target.get("version", pet.version))
     if effect == "random_evolve":
         targets = random_evolution_targets(pet)
         if not targets:
             return False
         name, version = random.choice(targets)
-        return pet.evolve_to(name, version)
+        return _evolve_with(item, pet, name, version)
     if effect == "multiplier":
         if not fits(item, pet):
             return False
@@ -429,6 +473,12 @@ def apply_pet_effect(item, pet) -> bool:
         return True
     _log(f"[ItemEffects] {item.name}: '{effect}' is not a per-pet effect")
     return False
+
+
+def _evolve_with(item, pet, name, version) -> bool:
+    """An evolving item's evolution, with its cutscene (utils.evolution_shows)."""
+    from utils import evolution_shows
+    return evolution_shows.evolve(pet, name, version, kind="item", item=item.name)
 
 
 def finish_use(item, pets):

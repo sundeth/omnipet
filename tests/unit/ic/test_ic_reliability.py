@@ -190,10 +190,10 @@ class CallTests(ICCase):
 
 
 class EvolutionCallTests(ICCase):
-    """IC 13: the evolution call. A Digimon that evolves on its own calls
-    for the hunger call's three minutes (an INFERENCE: no source gives the
-    evolution call's length or how it is answered); a press on the main
-    screen answers it for +1; left alone it just ends."""
+    """IC 13: no evolution call. The owner has never seen one on the iC: "the
+    digimon simply evolve, nothing indicates any input is needed"
+    (2026-11-06). An evolution on its own raises no call, a press after it
+    pays nothing, and the old answer is no call type any more."""
 
     def evolve_on_time(self, pet):
         pet._evol_minutes = pet.time - 1
@@ -205,65 +205,24 @@ class EvolutionCallTests(ICCase):
         from scenes.scene_maingame import SceneMainGame
         scene = SimpleNamespace(lock_inputs=False, frame_counter=0, fade_out_timer=0,
                                 PASSIVE_INPUTS=SceneMainGame.PASSIVE_INPUTS)
-        with patch("scenes.scene_maingame.accessory_utils.closeup_active", return_value=True), \
-                patch("scenes.scene_maingame.accessory_utils.end_closeup"):
+        with patch("scenes.scene_maingame.accessory_utils.closeup_active", return_value=True),                 patch("scenes.scene_maingame.accessory_utils.end_closeup"):
             SceneMainGame.handle_event(scene, (event_type, None))
 
-    def test_an_evolution_on_its_timer_calls_and_a_press_answers_it(self):
+    def test_an_evolution_on_its_timer_calls_nothing(self):
         pet = self.pet(name="Agumon")            # Reliability 15, no DigiSoul: Numemon
         self.evolve_on_time(pet)
         self.assertEqual(pet.name, "Numemon")
-        self.assertTrue(pet.call_sign(), "the evolution calls")
-        self.assertEqual(pet.reliability, 15)
+        self.assertFalse(pet.call_sign(), "no evolution call")
         self.press()
-        self.assertEqual((pet.reliability, pet.evolution_call), (16, 0))
-        self.assertFalse(pet.call_sign())
-        self.press()
-        self.assertEqual(pet.reliability, 16, "the call pays once")
-
-    def test_a_moving_pointer_answers_nothing(self):
-        pet = self.pet(name="Agumon")
-        self.evolve_on_time(pet)
-        self.press("MOUSE_MOTION")
-        self.assertEqual(pet.reliability, 15)
-        self.assertGreater(pet.evolution_call, 0)
-
-    def test_an_unanswered_evolution_call_just_ends(self):
-        pet = self.pet(name="Agumon")
-        self.evolve_on_time(pet)
-        self.tick(pet, 2)                        # the call's three minutes
-        self.assertEqual(pet.evolution_call, 0)
-        self.assertFalse(pet.call_sign())
-        self.assertFalse(pet.answer_call("evolution"), "too late to answer")
-        self.assertEqual((pet.reliability, pet.mistakes), (15, 0), "no penalty")
-
-    def test_an_evolution_the_player_makes_calls_nothing(self):
-        pet = self.pet(name="Agumon")
-        self.assertTrue(pet.evolve_to("GeoGreymon", 1))    # an item's, a jogress's
-        self.assertEqual(pet.evolution_call, 0)
-        self.assertFalse(pet.answer_call("evolution"))
+        self.assertEqual((pet.reliability, pet.mistakes), (15, 0), "a press pays nothing")
+        self.assertFalse(pet.answer_call("evolution"), "no such call")
 
     def test_a_hatch_calls_nothing(self):
         egg = self.pet(stage=0, hunger=0)
         self.evolve_on_time(egg)
         self.assertEqual(egg.stage, 1)
-        self.assertEqual(egg.evolution_call, 0)
-
-    def test_an_old_save_has_no_call(self):
-        pet = self.pet(name="Agumon")
-        del pet.evolution_call
-        pet.patch()
-        self.assertEqual(pet.evolution_call, 0)
-
-    def test_a_module_without_reliability_raises_no_call(self):
-        pet = self.pet(self.dmc, stage=3)
-        pet._evol_minutes = pet.time - 1
-        before = pet.name
-        with patch("models.game_pet.random.random", return_value=0.0):
-            self.tick(pet)
-        self.assertNotEqual(pet.name, before, "it evolved")
-        self.assertEqual(pet.evolution_call, 0)
-        self.assertEqual(pet.reliability, 0)
+        egg.hunger = egg.strength = 4            # its own hunger call aside
+        self.assertFalse(egg.call_sign())
 
 
 class DyingCallTests(ICCase):
@@ -507,9 +466,8 @@ class AndroidParityTests(ICCase):
         for field in ("reliability", "mistakes", "care_sleep_mistake_timer"):
             self.assertEqual(getattr(offline, field), getattr(live, field), field)
 
-    def test_an_offline_evolution_calls_as_the_game_loop_does(self):
-        """Nobody answers while the app is closed: the call stands for its
-        minutes offline too, and a press after opening answers what is left."""
+    def test_an_offline_evolution_matches_the_game_loop(self):
+        """Offline as in the game: the evolution, and no call after it."""
         live = self.pet(name="Agumon", _cd_poop=9999)
         live._evol_minutes = live.time - 1
         world, start = offline_world([live], {"IC": self.ic})
@@ -517,12 +475,10 @@ class AndroidParityTests(ICCase):
         self.tick(live)
         offline = world.pet_list[0]
         self.assertEqual(live.name, "Numemon")
-        for field in ("name", "evolution_call", "reliability"):
+        for field in ("name", "reliability"):
             self.assertEqual(getattr(offline, field), getattr(live, field), field)
-        self.assertTrue(offline.call_sign())
-        world.advance(start + 4 * 60)
-        self.tick(live, 3)
-        self.assertEqual((offline.evolution_call, live.evolution_call), (0, 0))
+        self.assertFalse(offline.call_sign())
+        self.assertFalse(live.call_sign())
 
     def test_offline_poops_sickness_and_bounds(self):
         live = self.pet(_cd_poop=9999)

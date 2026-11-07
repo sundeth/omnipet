@@ -10,17 +10,19 @@ from utils.pygame_utils import blit_with_cache
 
 class AreaSelection(UIComponent):
     def __init__(self, x, y, width, height, module, on_select=None,
-                 available_area=None, available_round=None, area_round_limits=None):
+                 available_area=None, available_round=None, area_round_limits=None, journey=None):
         super().__init__(x, y, width, height)
         self.focusable = True
         
         self.module = module
         self.on_select = on_select
-        
+        #: The journey whose areas are listed (models.journey).
+        self.journey = module.resolve_journey(journey)
+
         # Player's current progress (where they are at)
-        from core import game_globals
-        self.current_area = game_globals.battle_area.get(module.name, 1)
-        self.current_round = game_globals.battle_round.get(module.name, 1)
+        from utils import journey_progress
+        self.current_area, self.current_round = (journey_progress.position(self.journey)
+                                                 if self.journey else (1, 1))
         
         # Module data (what areas/rounds exist in the module)
         self.area_round_limits = area_round_limits if area_round_limits is not None else {}
@@ -55,58 +57,48 @@ class AreaSelection(UIComponent):
         runtime_globals.game_console.log(f"[AreaSelection] Created for module {module.name}: {len(self.areas)} areas, current index {self.selected_index}")
         
     def _build_area_list(self):
-        """Build the list of areas to display based on module data and player progress"""
+        """Build the list of areas to display based on the journey and the
+        player's progress in it: areas in the journey's order, named by their
+        name ("F") or number; feeding stops are not listed."""
         self.areas = []
-        
-        if self.module.battle_sequential_rounds:
-            # Sequential rounds: only show areas (player fights all rounds in sequence)
-            # Iterate through all areas defined in area_round_limits
-            for area in sorted(self.area_round_limits.keys()):
-                if area < self.current_area:
-                    # Completed areas (player has cleared these)
-                    status = "completed"
-                elif area == self.current_area:
-                    # Current area (where player is at)
-                    status = "current"
-                else:
-                    # Locked areas (not yet accessible)
-                    status = "locked"
-                
+        if self.journey is None:
+            return
+        order = [a for a in self.journey.area_numbers() if a in self.area_round_limits]
+        current = order.index(self.current_area) if self.current_area in order else 0
+
+        for i, area in enumerate(order):
+            found = self.journey.area_at(area)
+            label = found.label
+            if self.journey.sequential_rounds:
+                # Sequential rounds: only show areas (player fights all rounds in sequence)
+                status = "completed" if i < current else "current" if i == current else "locked"
                 self.areas.append({
                     "area": area,
                     "round": None,  # Sequential mode doesn't select specific rounds
-                    "label": f"Area {area}",
+                    "label": f"Area {label}",
                     "status": status
                 })
-        else:
+                continue
             # Non-sequential: show area-round combinations (player selects specific rounds)
-            # Iterate through all areas and their rounds
-            for area in sorted(self.area_round_limits.keys()):
-                round_count = self.area_round_limits[area]
-                
-                for round_num in range(1, round_count + 1):
-                    # Determine status based on player progress
-                    if area < self.current_area:
-                        # All rounds in completed areas are cleared
-                        status = "completed"
-                    elif area == self.current_area:
-                        # In current area, check round progress
-                        if round_num < self.current_round:
-                            status = "completed"
-                        elif round_num == self.current_round:
-                            status = "current"
-                        else:
-                            status = "locked"
-                    else:
-                        # Future areas are locked
-                        status = "locked"
-                    
-                    self.areas.append({
-                        "area": area,
-                        "round": round_num,
-                        "label": f"{area}-{round_num}",
-                        "status": status
-                    })
+            for rnd in found.rounds:
+                if rnd.feeding:
+                    continue
+                if i < current:
+                    # All rounds in completed areas are cleared
+                    status = "completed"
+                elif i == current:
+                    # In current area, check round progress
+                    status = ("completed" if rnd.round < self.current_round
+                              else "current" if rnd.round == self.current_round else "locked")
+                else:
+                    # Future areas are locked
+                    status = "locked"
+                self.areas.append({
+                    "area": area,
+                    "round": rnd.round,
+                    "label": f"{label}-{found.battle_number(rnd.round)}",
+                    "status": status
+                })
     
     def _get_current_progress_index(self):
         """Get the index of the current progress (should be in the middle)"""

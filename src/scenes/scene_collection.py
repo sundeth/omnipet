@@ -610,8 +610,9 @@ class SceneCollection:
     def _apply_outcome(self, outcome):
         """Route an apply_card_effects outcome to popup / scene change / sound."""
         if outcome["encounter"]:
-            module_name, area, round_num = outcome["encounter"]
-            runtime_globals.special_encounter = [module_name, area, round_num]
+            module_name, area, round_num, *journey = outcome["encounter"]
+            runtime_globals.special_encounter = [module_name, area, round_num, None,
+                                                 journey[0] if journey else None]
             change_scene("battle")
             return
         if outcome["unlock"] == "done":

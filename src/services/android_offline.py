@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core import constants, pet_stats
 from models.event_clock import EventClock
 from services.android_pet_rules import AndroidPetRules
-from utils import ailments
+from utils import ailments, sleep_rules
 
 
 class OfflinePet(AndroidPetRules):
@@ -34,6 +34,7 @@ class OfflinePet(AndroidPetRules):
             self.sleep_start_time = self.world.now
             # Asleep: the bedtime call is over, as GamePet.set_state has it
             self.care_sleep_mistake_timer = 0
+            self.lights_on_tonight = False
         elif state == 'idle':
             self.sleep_start_time = None
 
@@ -115,7 +116,7 @@ class OfflinePet(AndroidPetRules):
             return
         wake = self.world.wake_time
         if wake is None and self.wakes:
-            wake = datetime.strptime(self.wakes.strip(), '%H:%M').time()
+            wake = datetime.strptime(sleep_rules.wakes(self).strip(), '%H:%M').time()
         if wake is None:
             return
         # Crossing the boundary works even when minute phases are not :00.
@@ -187,13 +188,17 @@ class OfflinePet(AndroidPetRules):
         elif self.state == 'nap' and getattr(self.world.get_module(self.module), 'count_evolution_while_sleeping', True):
             self._evol_minutes += minutes
             self.update_evolution()
+        # GamePet.update: the Mini's untreated ailment counts on asleep.
+        if self.state == 'nap' and getattr(self.world.get_module(self.module), 'care_ailment_timer_while_sleeping', False):
+            ailments.tick_timers(self, False)
         if self.state != 'nap':
             self.update_death_check()
             if self.death_save_immunity > 0:
                 self.death_save_immunity -= 1
         if self.back_to_sleep > 0:
             self.back_to_sleep -= 1
-            if not self.back_to_sleep and self.state != 'nap' and self.should_sleep():
+            if (not self.back_to_sleep and self.state != 'nap' and self.should_sleep()
+                    and sleep_rules.sleeps_in_the_dark(self.world.get_module(self.module))):
                 self.set_state('nap')
         # Complete the visual action after all pets' minute rules, as normal
         # play creates the poop on subsequent animation frames.
@@ -331,7 +336,8 @@ class OfflineWorld:
         name, enc = self.rng.choice(choices)
         from models.game_event import GameEvent, EventType
         return GameEvent(f'friend:{pet.module}:{name}', name, pet.module, False,
-                         EventType.ENEMY_BATTLE, 100, enc['area'], enc['round'])
+                         EventType.ENEMY_BATTLE, 100, enc['area'], enc['round'],
+                         journey=enc.get('journey', ''))
 
     def advance(self, target):
         if not math.isfinite(target) or target < self.cursor:

@@ -349,6 +349,13 @@ class TextInput(UIComponent):
             if event_type == "CANCEL":
                 self._backspace()
                 return True
+            if event_type == "LCLICK" and event_data and "pos" in event_data \
+                    and self.rect and self.rect.collidepoint(event_data["pos"]):
+                # Back hides the keyboard while the field keeps its focus; a
+                # tap on the field brings it back.
+                self._android_active = False
+                self._activate_android_keyboard()
+                return True
             return False
 
         # ── Non-Android: virtual keyboard navigation ──────────────────

@@ -47,21 +47,15 @@ def check_internet_connection(timeout: float = 2.0) -> bool:
     Returns:
         True if internet is available, False otherwise.
     """
-    try:
-        # Try to connect to Google's DNS server
-        socket.setdefaulttimeout(timeout)
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("8.8.8.8", 53))
-        return True
-    except (socket.timeout, socket.error, OSError):
-        pass
-    
-    # Try alternative - Cloudflare DNS
-    try:
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("1.1.1.1", 53))
-        return True
-    except (socket.timeout, socket.error, OSError):
-        pass
-    
+    # Google's DNS server, then Cloudflare's. The timeout is this probe's
+    # own: socket.setdefaulttimeout() gave every later socket of the process
+    # (any request without a timeout of its own) a 2 s limit.
+    for host in ("8.8.8.8", "1.1.1.1"):
+        try:
+            socket.create_connection((host, 53), timeout=timeout).close()
+            return True
+        except OSError:
+            continue
     return False
 
 
@@ -100,6 +94,14 @@ class SceneBoot:
         # stalling on sprite requests) must never freeze the boot screen — we
         # give up after this and continue (sprites just aren't refreshed).
         self._sync_max_ms = 12000
+
+        # Progress Mode account check: its requests run in a worker, one step
+        # at a time ("validate", then "sync"), and update() goes on when each
+        # answers. On the main thread they froze this screen for as long as
+        # Omninet took: three requests in a row for a player far from it.
+        self._progress_phase = None
+        self._progress_result = None
+        self._progress_started_ms = 0
 
         # Eagerly load sound effects now that the Android environment
         # (IS_ANDROID / APP_ROOT) is configured.  GameSound was
@@ -214,6 +216,10 @@ class SceneBoot:
         """
         self.boot_timer -= 1
 
+        if self._progress_phase is not None:
+            self._poll_progress_mode()
+            return
+
         # Hold the boot scene while the sprite database is being updated,
         # unless the user chose to skip the wait.
         if self._sync_active and not self._sync_skipped:
@@ -243,6 +249,20 @@ class SceneBoot:
         blit_with_cache(surface, self.logo, sprite_rect)
         if self._sync_active:
             self._draw_sync_status(surface)
+        elif self._progress_phase is not None:
+            self._draw_progress_status(surface)
+
+    def _draw_progress_status(self, surface: pygame.Surface) -> None:
+        """'Connecting to Omninet' and the seconds waited, near the bottom."""
+        waited = (pygame.time.get_ticks() - self._progress_started_ms) // 1000
+        text = "Connecting to Omninet..." if waited < 10 else "Omninet is slow, still trying..."
+        if waited >= 3:
+            text += f" {waited}s"
+        cx = runtime_globals.SCREEN_WIDTH // 2
+        scale = getattr(runtime_globals, "UI_SCALE", 1)
+        line = get_font(int(16 * scale)).render(text, True, (230, 230, 230))
+        rect = line.get_rect(midbottom=(cx, runtime_globals.SCREEN_HEIGHT - int(10 * scale)))
+        blit_with_shadow(surface, line, rect.topleft)
 
     def _draw_sync_status(self, surface: pygame.Surface) -> None:
         """Draw 'Updating Sprite Database' + current module name near the bottom
@@ -329,13 +349,48 @@ class SceneBoot:
     def _validate_progress_mode(self) -> None:
         """Validate server credentials for Progress Mode.
 
+        The request runs in a worker; _poll_progress_mode goes on with
+        _on_device_validated when it answers.
         On success, syncs player_id and continues to normal routing.
         On failure, shows SceneError with retry / switch-to-free-mode options.
         """
         from services.omninet_service import omninet_service
 
         runtime_globals.game_console.log("[SceneBoot] Validating device credentials")
-        success, message, user_info = omninet_service.validate_device()
+        self._progress_started_ms = pygame.time.get_ticks()
+        self._run_progress_step("validate", omninet_service.validate_device)
+
+    def _run_progress_step(self, phase, func) -> None:
+        """Run *func* in a worker; update() hands its result on."""
+        self._progress_phase = phase
+        self._progress_result = None
+
+        def worker():
+            try:
+                result = func()
+            except Exception as exc:
+                runtime_globals.game_console.log(f"[SceneBoot] {phase} failed: {exc}")
+                result = None
+            self._progress_result = (result,)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll_progress_mode(self) -> None:
+        """Main thread: go on from a finished account-check step."""
+        if self._progress_result is None:
+            return
+        (result,) = self._progress_result
+        phase = self._progress_phase
+        self._progress_phase = None
+        if phase == "validate":
+            self._on_device_validated(result or (False, "Omninet request failed, try again later", None))
+        else:
+            self._on_account_synced(bool(result))
+
+    def _on_device_validated(self, result) -> None:
+        from services.omninet_service import omninet_service
+
+        success, message, user_info = result
 
         if success:
             # Sync player_id into game_globals (server may have refreshed it)
@@ -352,29 +407,19 @@ class SceneBoot:
 
             # Reconcile coins / purchases / installed-module names with the
             # server so routing recognises modules the player owns (otherwise a
-            # no-pets load wrongly bounces to the shop).  This is fast (no
-            # downloads); fetching any module missing locally happens in the
-            # background so boot isn't blocked.
-            try:
-                from utils.module_utils import sync_account_data, sync_owned_modules
-                sync_account_data(download_missing=False)
-                threading.Thread(
-                    target=lambda: sync_owned_modules(download_missing=True),
-                    daemon=True).start()
-            except Exception as exc:
-                runtime_globals.game_console.log(
-                    f"[SceneBoot] account sync failed: {exc}")
+            # no-pets load wrongly bounces to the shop). After the load above,
+            # which would replace them; in a worker, like the validation.
+            def sync():
+                try:
+                    from utils.module_utils import sync_account_data
+                    sync_account_data(download_missing=False)
+                except Exception as exc:
+                    runtime_globals.game_console.log(
+                        f"[SceneBoot] account sync failed: {exc}")
+                # Still check modules
+                return navigation_utils.has_modules_installed() or check_internet_connection()
 
-            # Still check modules
-            if not navigation_utils.has_modules_installed():
-                if not check_internet_connection():
-                    from scenes.scene_error import SceneError
-                    SceneError.set_error(**NO_MODULE_ERROR)
-                    change_scene("error")
-                    return
-
-            self._refresh_pets()
-            navigation_utils.route_to_next_scene(check_tutorial=True)
+            self._run_progress_step("sync", sync)
         else:
             runtime_globals.game_console.log(
                 f"[SceneBoot] Server validation failed: {message}")
@@ -385,6 +430,27 @@ class SceneBoot:
                 action_b=("switch_free", "Free Mode"),
             )
             change_scene("error")
+
+    def _on_account_synced(self, can_continue: bool) -> None:
+        """The account is reconciled: route on (fetching any owned module
+        missing locally in the background, so boot isn't blocked)."""
+        try:
+            from utils.module_utils import sync_owned_modules
+            threading.Thread(
+                target=lambda: sync_owned_modules(download_missing=True),
+                daemon=True).start()
+        except Exception as exc:
+            runtime_globals.game_console.log(
+                f"[SceneBoot] account sync failed: {exc}")
+
+        if not can_continue:
+            from scenes.scene_error import SceneError
+            SceneError.set_error(**NO_MODULE_ERROR)
+            change_scene("error")
+            return
+
+        self._refresh_pets()
+        navigation_utils.route_to_next_scene(check_tutorial=True)
 
     def _refresh_pets(self) -> None:
         """Refresh pet data from modules before entering the game scene.

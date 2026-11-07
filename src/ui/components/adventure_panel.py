@@ -14,6 +14,8 @@ class AdventurePanel(UIComponent):
         
         # Module data
         self.module = None
+        #: The journey shown (models.journey), or None.
+        self.journey = None
         self.available_area = 0
         self.available_round = 0
         self.area_round_limits = {}
@@ -27,27 +29,31 @@ class AdventurePanel(UIComponent):
         self.icon_size = 32  # Base size for module icon
         self.padding = 2
         
-    def set_module(self, module, available_area=0, available_round=0, area_round_limits=None):
+    def set_module(self, module, available_area=0, available_round=0, area_round_limits=None, journey=None):
         """Set the module and progress information
-        
+
         Args:
             module: The module to display
             available_area: The current unlocked area for this module
             available_round: The current unlocked round for this module
             area_round_limits: Dict mapping area number to round count for that area
+            journey: the journey shown (its icon, name and areas); None for
+                the module's first adventure journey
         """
         self.module = module
+        self.journey = module.resolve_journey(journey) if module is not None else None
         self.available_area = available_area
         self.available_round = available_round
         self.area_round_limits = area_round_limits if area_round_limits is not None else {}
-        
+
         # Hide progress for Random adventure style
-        self.show_progress = getattr(module, 'adventure_style', 'Area Selection') != 'Random'
-        
-        # Calculate progress based on available area/round
-        # Progress is areas cleared (available_area - 1), not current area
-        self.progress_current = max(0, available_area - 1)
-        self.progress_total = len(self.area_round_limits) if self.area_round_limits else available_area
+        self.show_progress = (self.journey.style if self.journey else "Area Selection") != 'Random'
+
+        # Progress is the areas cleared: the current area's place in the
+        # journey, out of its areas.
+        numbers = self.journey.area_numbers() if self.journey else sorted(self.area_round_limits)
+        self.progress_current = numbers.index(available_area) if available_area in numbers else 0
+        self.progress_total = len(numbers)
         
         # Make the panel visible when a module is set
         self.visible = True
@@ -97,7 +103,7 @@ class AdventurePanel(UIComponent):
         # Load and draw module's BattleIcon (48x48 base, needs manual scaling)
         if self.manager:
             try:
-                battle_icon_path = self.module.folder_path + "/BattleIcon.png"
+                battle_icon_path = self.module.journey_icon_path(self.journey)
                 battle_icon = image_load(battle_icon_path).convert_alpha()
                 
                 # Scale to match UI scale
@@ -120,8 +126,17 @@ class AdventurePanel(UIComponent):
                 # Draw module name to the right of icon (title font)
                 title_font = self.get_font("title")
                 text_font = self.get_font("text")
-                name_text = self.module.name
+                # A module with several adventures names the journey
+                name_text = (self.journey.name if self.journey and len(self.module.adventure_journeys()) > 1
+                             else self.module.name)
                 name_surface = title_font.render(name_text, False, fg_color)
+                # A journey's name can be long: shrink it to the room beside
+                # the icon, as Label does with max_width
+                room = self.rect.width - icon_rect.right - 2 * scaled_padding
+                size = self.manager.get_title_font_size()
+                while name_surface.get_width() > room and size > 6:
+                    size -= 1
+                    name_surface = self.get_font("title", custom_size=size).render(name_text, False, fg_color)
                 name_rect = name_surface.get_rect()
                 name_rect.left = icon_rect.right + scaled_padding
                 name_rect.top = scaled_padding

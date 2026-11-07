@@ -56,9 +56,6 @@ def load_modules():
             # notice so they know which module failed.
             try:
                 module = GameModule(folder_path)
-                if module.adventure_mode and game_globals.battle_area.get(module.name) is None:
-                    game_globals.battle_area[module.name] = 1
-                    game_globals.battle_round[module.name] = 1
                 new_modules[module.name] = module
             except Exception as e:
                 _report_module_load_error(folder, e)

@@ -1020,7 +1020,10 @@ class ICAttackSpriteTests(unittest.TestCase):
         self.assertEqual((fields["power"], fields["family"], fields["strength"],
                           fields["mini_power"]), (16, 0, 16, 179),
                          "what ShineGreymon sends")
+        # Packet 3 follows the slot (IC.MINI_POWER_BY_SLOT): Pinamon's is the
+        # 20X's index 1.
         pet.digisoul, pet.stage, pet.power = "Bird", 2, 30
+        pet.version, pet.device_version, pet.index = 2, 1, 1
         with mock.patch("utils.inventory_utils.active_protocol_value", return_value=0):
             digimon = pet_to_digimon(pet, "IC")
         fields = ICDevice.parse(ICDevice(digimon).generate_all_packets(pattern=[1] * 5))
@@ -1589,10 +1592,11 @@ class AdventureTests(unittest.TestCase):
         ic, twin = self.manifest("IC"), self.manifest("TWIN")
         self.assertEqual(ic["battle_protocol"], "IC")
         self.assertEqual(ic["battle_minigame"], protocol_constants.IC.MINIGAME)
-        self.assertEqual(ic["battle_global_hit_points"],
+        # the protocol owns the battle HP (journeys, 2026-10-27)
+        self.assertEqual(protocol_constants.fixed_hp(ic["battle_protocol"]),
                          protocol_constants.IC.FIXED_HP)
         self.assertEqual(twin["battle_protocol"], "TWIN")
-        self.assertEqual(twin["battle_global_hit_points"],
+        self.assertEqual(protocol_constants.fixed_hp(twin["battle_protocol"]),
                          protocol_constants.TWIN.FIXED_HP)
         self.assertEqual(protocol_constants.TWIN.FIXED_HP, 6)
 

@@ -16,8 +16,10 @@ key's chirp. The sprites are in
   triangle: top, bottom left, bottom right. In each, on its own, a Digimon
   rises (peeks over the rim), sometimes comes out, and sinks back (the
   videos: peeks of 0.4-2 s, outs of about 1.3 s in stage 1 and 1 s in
-  stage 2, two at once now and then). Stage 3's outs are shorter still
-  (**inferred**: no run reached it on film).
+  stage 2, two at once now and then). Stage 3 is very fast (owner,
+  2026-11-06; no run reached it on film): **inferred** from that, its
+  Digimon are out 0.6 s, and its holes empty and peek in 0.6 of the time
+  (PACE).
 * The pointer stands under one hole and moves only when the device's
   Select key is pressed, a hole a press: top, left, right, top...
   Omnipet's arrow keys and SELECT move it (LEFT and UP back a hole, as a
@@ -63,11 +65,13 @@ PRIZES = (0, 10, 30, 50)
 
 #: A hole's own cycle, in ms: empty, then a Digimon peeking, then -- one
 #: time in OUT_CHANCE -- out for OUT_MS of the stage and sinking (peeking)
-#: for SINK_MS, else straight back in.
+#: for SINK_MS, else straight back in. Each stage empties and peeks in its
+#: PACE of those times (stage 3's 0.6 an inference: "very fast").
 EMPTY_MS = (400, 1800)
 PEEK_MS = (400, 1200)
 OUT_CHANCE = 0.6
-OUT_MS = (1300, 1000, 800)
+OUT_MS = (1300, 1000, 600)
+PACE = (1.0, 1.0, 0.6)
 SINK_MS = 400
 HIT_MS = 500
 #: A miss holds the screen a moment before the result.
@@ -106,8 +110,13 @@ class DigiWhack(IC20Minigame):
         now = self.now()
         for k in range(len(HOLES)):
             self.holes[k] = EMPTY
-            self.until[k] = now + random.randint(*EMPTY_MS)
+            self.until[k] = now + self.paced(EMPTY_MS)
         self.set_step("play")
+
+    def paced(self, span):
+        """A time in *span*, at the stage's pace."""
+        pace = PACE[self.stage]
+        return random.randint(round(span[0] * pace), round(span[1] * pace))
 
     def set_hole(self, k, state, ms):
         self.holes[k] = state
@@ -117,16 +126,16 @@ class DigiWhack(IC20Minigame):
         """Hole *k*'s next state, its own one ending."""
         state = self.holes[k]
         if state == EMPTY:
-            self.set_hole(k, PEEK, random.randint(*PEEK_MS))
+            self.set_hole(k, PEEK, self.paced(PEEK_MS))
         elif state == PEEK:
             if random.random() < OUT_CHANCE:
                 self.set_hole(k, OUT, OUT_MS[self.stage])
             else:
-                self.set_hole(k, EMPTY, random.randint(*EMPTY_MS))
+                self.set_hole(k, EMPTY, self.paced(EMPTY_MS))
         elif state == OUT:
             self.set_hole(k, SINK, SINK_MS)
         else:                                   # SINK, HIT
-            self.set_hole(k, EMPTY, random.randint(*EMPTY_MS))
+            self.set_hole(k, EMPTY, self.paced(EMPTY_MS))
 
     def move(self, step):
         self.pointer = (self.pointer + step) % len(HOLES)

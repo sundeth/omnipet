@@ -25,7 +25,7 @@ class AdventureBattleView:
     """Adventure battle encounter view."""
 
     def __init__(self, ui_manager: UIManager, change_view_callback, module, area, round_num,
-                 is_special_encounter=False, encounter_name=None):
+                 is_special_encounter=False, encounter_name=None, journey=None):
         self.ui_manager = ui_manager
         self.change_view = change_view_callback
         self.module = module
@@ -33,6 +33,8 @@ class AdventureBattleView:
         self.round_num = round_num
         self.is_special_encounter = is_special_encounter
         self.encounter_name = encounter_name
+        #: The journey's id (models.journey), or None for the default.
+        self.journey = journey
 
         self.battle_encounter = None
 
@@ -60,6 +62,7 @@ class AdventureBattleView:
             1,
             is_special_encounter=self.is_special_encounter,
             encounter_name=self.encounter_name,
+            journey=self.journey,
         )
         # A battle wakes a sleeping pet in every mode, as training and versus
         # already did; check_disturbed_sleep does nothing to one awake.

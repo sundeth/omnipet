@@ -408,15 +408,49 @@ class AnimatedSprite(UIComponent):
         self.set_animation_data(sprites, backgrounds, frame_rate=2)
         self.play(duration_seconds)
     
-    def play_battle_level(self, duration_seconds=1.0):
+    #: Where the area's icon stands on the level screen, in 240-pixel UI
+    #: space: the right end of the band (where the art's own building was).
+    LEVEL_AREA_SLOT = (160, 54, 80, 38)
+
+    def play_battle_level(self, duration_seconds=1.0, area_icon=None):
         """Play battle level screen.
-        
+
         Args:
             duration_seconds: How long to display the level screen
+            area_icon: the area's own icon (a surface, battle.json `icon`),
+                or None for the default building (Combat_LevelArea)
         """
         # Load BattleLevel sprite from assets/ui with Combat prefix
         sprite = self.ui_manager.load_sprite_integer_scaling(prefix="Combat", name="Level")
+        if sprite is not None:
+            sprite = self._level_with_area(sprite, area_icon)
         self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)
+
+    def _level_with_area(self, sprite, area_icon):
+        """The level screen with the area's icon in its slot: the default
+        building at the screen's scale, a module's icon fitted inside the
+        slot (whole multiples when it fits, nearest pixels), bottom-right."""
+        cache = getattr(self, "_level_area_cache", None)
+        if cache is None:
+            cache = self._level_area_cache = {}
+        # The entry holds the surfaces it is keyed by, so their ids stay theirs.
+        key = (id(sprite), id(area_icon))
+        if key in cache:
+            return cache[key][2]
+        scale = sprite.get_width() / 240
+        x, y, w, h = (int(round(v * scale)) for v in self.LEVEL_AREA_SLOT)
+        if area_icon is None:
+            icon = self.ui_manager.load_sprite_integer_scaling(prefix="Combat", name="LevelArea")
+        else:
+            fit = min(w / area_icon.get_width(), h / area_icon.get_height())
+            fit = int(fit) if fit >= 1 else fit
+            icon = pygame.transform.scale(area_icon, (max(1, int(area_icon.get_width() * fit)),
+                                                      max(1, int(area_icon.get_height() * fit))))
+        composed = sprite.copy()
+        if icon is not None:
+            composed.blit(icon, (x + w - icon.get_width(), y + h - icon.get_height()))
+        cache[key] = (sprite, area_icon, composed)
+        return composed
 
     def play_retire(self, duration_seconds=1.0):
         """Play retire animation (Combat_Retire with combat blue background)."""

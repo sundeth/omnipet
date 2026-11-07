@@ -10,6 +10,7 @@ from utils.data_compat import availability as read_availability, get_data
 from core import runtime_globals
 import core.constants as constants
 from models.game_enemy import GameEnemy
+from models import journey as journey_model
 import copy
 
 from models.game_item import GameItem
@@ -143,14 +144,24 @@ class GameModule:
                     # (set to 0) on the evolved pets after the fusion.
                     # "Nothing", "DP", "Effort", "Strength" or "Hunger".
                     self.jogress_cost = data.get("jogress_cost", "DP")
+                    # The evolution cutscene's song for evolutions, jogresses
+                    # and item (and armor) evolutions: the module's own
+                    # music/<name> or one of the game's (assets/music/), ""
+                    # for the game's default (ui.evolution.audio.module_song).
+                    self.evolution_music = str(data.get("evolution_music") or "")
+                    self.evolution_music_jogress = str(data.get("evolution_music_jogress") or "")
+                    self.evolution_music_item = str(data.get("evolution_music_item") or "")
                     self.author = data.get("author", "Unknown")
                     self.version = data.get("version", "1.0")
                     self.category = data.get("category", "Custom")
                     self.description = data.get("description", "No description available.")
 
-                    self.adventure_mode = data.get("adventure_mode", False)
+                    # What a 1.0 module.json said about its adventure: only a
+                    # 1.0 battle.json is read with it (models.journey.convert_legacy).
+                    self._legacy_meta = {key: data[key] for key in (
+                        "adventure_mode", "adventure_style", "battle_sequential_rounds",
+                        "battle_global_hit_points", "battle_enable_feeding") if key in data}
                     self.battle_protocol = data.get("battle_protocol", "")
-                    self.adventure_style = data.get("adventure_style", "Area Selection")
 
                     self.meat_weight_gain = int(data.get("care_meat_weight_gain"))
                     self.meat_hunger_gain = float(data.get("care_meat_hunger_gain"))
@@ -176,6 +187,24 @@ class GameModule:
                     self.disturbance_penalty_max = int(data.get("care_disturbance_penalty_max", 0))
 
                     self.care_flush_disturbance_sleep = bool(data.get("care_flush_disturbance_sleep", True))
+                    # Flushing is refused while the pet sleeps (the Digimon
+                    # Mini: playbook p.096, nhoko). No other device's source
+                    # says either way, so it is off by default.
+                    self.care_flush_blocked_sleeping = bool(data.get("care_flush_blocked_sleeping", False))
+                    # A sleep disturbance is itself a care mistake (the Digimon
+                    # Mini, nhoko: "one penalty each"; owner 2026-10-31).
+                    self.care_disturbance_mistake = bool(data.get("care_disturbance_mistake", False))
+                    # Hours the wake time can slip, one per bedtime call
+                    # ignored or disturbance, back one per call answered in
+                    # time (utils.sleep_rules). 0 is off.
+                    self.care_wake_delay_max = max(0, int(data.get("care_wake_delay_max", 0) or 0))
+                    # The Digimon Mini's lights (utils.sleep_rules.call_held).
+                    self.care_bedtime_lights = bool(data.get("care_bedtime_lights", False))
+                    # An untreated sickness or injury's clock runs through
+                    # sleep (the Digimon Mini, nhoko: 途中で睡眠に入った場合も
+                    # そのままカウント); elsewhere it pauses.
+                    self.care_ailment_timer_while_sleeping = bool(
+                        data.get("care_ailment_timer_while_sleeping", False))
 
                     self.sleep_care_mistake_timer = int(data.get("care_sleep_care_mistake_timer"))
 
@@ -197,6 +226,9 @@ class GameModule:
                         lost=data.get("training_weight_lose", 1))
 
                     self.traited_egg_starting_level = int(data.get("traited_egg_starting_level"))
+                    # Points a pet hatched from a Traited Egg adds to a route's
+                    # `chance` (the Digimon Mini's +10, nhoko's tables).
+                    self.traited_chance_bonus = max(0, int(data.get("traited_chance_bonus", 0) or 0))
 
                     self.reverse_atk_frames = bool(data.get("reverse_atk_frames", False))
 
@@ -206,14 +238,17 @@ class GameModule:
                     # battle and falls after each won one, from its own
                     # `injury_probability` (the iC: 1). 0 keeps it fixed.
                     self.injury_chance_step = int(data.get("injury_chance_step", 0) or 0)
+                    # What moves it by a step (GamePet.move_injury_chance):
+                    # "Battle Result", down per win and up per loss (the iC);
+                    # "Care", down per win and per successful training, up per
+                    # sleep disturbance and per four proteins (the Digimon
+                    # Mini, nhoko; owner 2026-10-31).
+                    self.injury_chance_rule = str(data.get("injury_chance_rule") or "Battle Result")
                     self.battle_attribute_advantage = int(get_data(data, "battle_attribute_advantage", 5))
                     # The X devices add the advantage to Power before working
                     # out the hit rate rather than to the hit rate itself.
                     self.battle_attribute_advantage_power = bool(
                         get_data(data, "battle_attribute_advantage_power", False))
-                    self.battle_global_hit_points = int(data.get("battle_global_hit_points", 0))
-                    # sequential rounds is a boolean flag in newer module.json files
-                    self.battle_sequential_rounds = bool(data.get("battle_sequential_rounds", False))
                     # battle_minigame determines which minigame to use in adventure battles.
                     # Legacy module.json labels are normalized to the current
                     # names ("Count Match" was ambiguous between the classic
@@ -261,7 +296,11 @@ class GameModule:
                     # 0 for every device that doesn't do this; the original
                     # Digital Monster loses 4g a fight.
                     self.battle_weight_loss = int(data.get("battle_weight_loss", 0))
-                    self.battle_enable_feeding = bool(data.get("battle_enable_feeding", False))
+                    # ... and on a lost battle, the same unless set: the Digimon
+                    # Mini sheds weight only on a win (its manual; owner
+                    # 2026-10-31).
+                    self.battle_weight_loss_lose = int(
+                        data.get("battle_weight_loss_lose", self.battle_weight_loss))
 
                     # Care settings for fixed hearts and poop
                     self.care_fixed_4_hearts = bool(data.get("care_fixed_4_hearts", True))
@@ -677,6 +716,7 @@ class GameModule:
                 chance_percent=entry.get("chance_percent", 1),
                 area=entry.get("area", 1),
                 round=entry.get("round", 1),
+                journey=str(entry.get("journey", "") or ""),
                 item=entry.get("item", "") or "",
                 item_quantity=entry.get("item_quantity", 1),
                 trigger=str(entry.get("trigger", "random") or "random"),
@@ -775,6 +815,7 @@ class GameModule:
                                if isinstance(row, dict) and row.get("effect")],
                 reusable=bool(entry.get("reusable", False)),
                 target=str(entry.get("target", "") or ""),
+                journey=str(entry.get("journey", "") or ""),
                 min_stage=int(entry.get("min_stage", 0) or 0),
                 max_stage=int(entry.get("max_stage", 0) or 0)
             ))
@@ -919,166 +960,235 @@ class GameModule:
             runtime_globals.game_console.log(f"⚠️ Failed to parse {json_path}")
         return None
 
-    def _parse_battle_json(self, path):
-        """Helper to load and normalize battle.json data to a list of dicts."""
-        resolved_path = resolve_path(path)
-        if not os.path.exists(resolved_path):
+    # ------------------------------------------------------------------
+    # Journeys: battle.json (models.journey; utilities/claude/docs/journeys.md)
+    # ------------------------------------------------------------------
+
+    @property
+    def protocol_fixed_hp(self) -> int:
+        """The HP every Digimon has in this module's battles, by its
+        protocol (protocol_constants FIXED_HP); 0 where the protocol has
+        none (DMX: each its own) or the module declares none. A 1.0 module
+        whose module.json still sets `battle_global_hit_points` (the
+        Tutorial; one not yet converted) keeps it, so it plays as before."""
+        legacy = int((getattr(self, "_legacy_meta", None) or {}).get("battle_global_hit_points") or 0)
+        if legacy > 0:
+            return legacy
+        return protocol_constants.fixed_hp(self.battle_protocol)
+
+    # The 1.0 module.json fields the journeys replaced, read as their
+    # journeys' (`_legacy_meta` keeps what the file said, to convert a 1.0
+    # battle.json).
+    battle_global_hit_points = protocol_fixed_hp
+
+    @property
+    def adventure_mode(self) -> bool:
+        """Whether the module has an adventure: an adventure journey."""
+        return bool(self.adventure_journeys())
+
+    @property
+    def adventure_style(self) -> str:
+        journey = self.default_journey()
+        return journey.style if journey else "Area Selection"
+
+    @property
+    def battle_sequential_rounds(self) -> bool:
+        journey = self.default_journey()
+        return bool(journey and journey.sequential_rounds)
+
+    @property
+    def journeys(self) -> list:
+        """The module's journeys, read again only when battle.json or
+        monster.json changes."""
+        stamp = (self._file_stamp("battle.json"), self._file_stamp("monster.json"))
+        cached = getattr(self, "_journeys", None)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        journeys = self._load_journeys()
+        self._journeys = (stamp, journeys)
+        return journeys
+
+    def _load_journeys(self) -> list:
+        path = os.path.join(self.folder_path, "battle.json")
+        if not os.path.exists(resolve_path(path)):
             return []
         try:
             with open_json(path) as file:
                 data = json.load(file)
-                if isinstance(data, dict) and "enemies" in data and isinstance(data["enemies"], list):
-                    return data["enemies"]
-                elif isinstance(data, list):
-                    return data
-                else:
-                    return []
         except Exception as e:
             runtime_globals.game_console.log(f"⚠️ Failed to parse {path}: {e}")
             return []
+        parsed = journey_model.parse(data, self.name)
+        if parsed is not None:
+            return parsed
+        # A 1.0 battle.json (enemy rows): an adventure and a special journey.
+        rows = data.get("enemies") if isinstance(data, dict) else data
+        cache = self._monster_cache()
+        return journey_model.convert_legacy(
+            rows if isinstance(rows, list) else [], getattr(self, "_legacy_meta", {}),
+            cache[0] if cache else [], self.devices, self.protocol_fixed_hp, module=self.name)
 
-    def get_enemies(self, area: int, round: int, versions: List[int], special_encounter: bool = False,
-                    encounter_name: str = None) -> List[Optional[GameEnemy]]:
-        battle_path = os.path.join(self.folder_path, "battle.json")
-        all_enemies = self._parse_battle_json(battle_path)
-        if not all_enemies:
-            runtime_globals.game_console.log(f"⚠️ Enemy file {battle_path} not found or empty.")
-            return [None] * len(versions)
+    def journey(self, journey) -> Optional["journey_model.Journey"]:
+        """The journey with id *journey* (or *journey* itself), or None."""
+        if isinstance(journey, journey_model.Journey):
+            return journey
+        return next((j for j in self.journeys if j.id == journey), None)
 
-        id = 1
+    def journeys_of(self, kind: str) -> list:
+        return [j for j in self.journeys if j.type == kind]
+
+    def adventure_journeys(self) -> list:
+        return self.journeys_of("adventure")
+
+    def default_journey(self, kind: str = "adventure"):
+        """The module's first journey of *kind*; for "special", its first
+        special journey, else its first event journey."""
+        found = self.journeys_of(kind)
+        if not found and kind == "special":
+            found = self.journeys_of("event")
+        return found[0] if found else None
+
+    def journey_unlocked(self, journey) -> bool:
+        journey = self.journey(journey)
+        if journey is None:
+            return False
+        if not journey.unlock:
+            return True
+        from utils.utils_unlocks import is_unlocked
+        return is_unlocked(self.name, None, journey.unlock)
+
+    def available_adventure_journeys(self) -> list:
+        """The adventure journeys the menu lists: those whose unlock is held."""
+        return [j for j in self.adventure_journeys() if self.journey_unlocked(j)]
+
+    def resolve_journey(self, journey=None, special: bool = False):
+        """*journey* (an id or a Journey), else the module's default
+        adventure (or, for *special*, special) journey."""
+        if journey is not None:
+            return self.journey(journey)
+        return self.default_journey("special" if special else "adventure")
+
+    def journey_icon_path(self, journey=None) -> str:
+        """The menu icon of *journey*: its `icon` in the module's icons/
+        folder, else the module's BattleIcon.png."""
+        journey = self.journey(journey) if journey is not None else None
+        if journey is not None and journey.icon:
+            path = os.path.join(self.folder_path, "icons", journey.icon + ".png")
+            if os.path.exists(resolve_path(path)):
+                return path
+        return os.path.join(self.folder_path, "BattleIcon.png")
+
+    def journey_for_encounter(self, area, round_=None, name=None, journey=None):
+        """The special or event journey an encounter at *area*/*round_* (or
+        of a pet called *name*) is in: *journey* when given, else the first
+        special journey holding it, else the first event journey."""
+        if journey is not None:
+            return self.journey(journey)
+        candidates = self.journeys_of("special") + self.journeys_of("event")
+        if name:
+            for j in candidates:
+                if j.round_with_pet(name):
+                    return j
+        for j in candidates:
+            if j.has_area(area) and (round_ is None or j.round_at(area, round_) is not None):
+                return j
+        return candidates[0] if candidates else None
+
+    def monster_record(self, name, version):
+        """The monster.json record of a round pet (name + version, else the
+        name on any version), unchanged: callers must not modify it."""
+        cache = self._monster_cache()
+        if cache is None:
+            return None
+        record = cache[1].get((name, version))
+        if record is None:
+            record = next((m for m in cache[0] if m.get("name") == name), None)
+        return record
+
+    def build_enemy(self, journey, area, round_, round_pet, enemy_id=1):
+        """A GameEnemy for *round_pet* of *journey*'s *area*/*round_*, or None
+        when its Digimon is in neither monster.json nor its legacy stats."""
+        record = self.monster_record(round_pet.name, round_pet.version)
+        fields = journey_model.enemy_fields(journey, area, round_, round_pet, record,
+                                            self.protocol_fixed_hp, enemy_id)
+        return GameEnemy(**fields) if fields else None
+
+    def get_enemies(self, area: int, round: int, versions: List[int] = None, special_encounter: bool = False,
+                    encounter_name: str = None, journey=None, pets=None) -> List[Optional[GameEnemy]]:
+        """One enemy for each of *pets* (or each of *versions*, a pet of
+        this module at that version) at *area*/*round* of *journey* (the
+        default adventure or special journey). A named encounter (a Friend
+        event, an item's target) meets that pet."""
+        journey = self.resolve_journey(journey, special_encounter)
+        if pets is None:
+            pets = [_VersionPet(self, v) for v in (versions or [])]
+        if journey is None:
+            runtime_globals.game_console.log(f"⚠️ {self.name} has no journey for area {area} round {round}.")
+            return [None] * len(pets)
+        rnd = journey.round_at(area, round)
+        named = None
+        if encounter_name:
+            spot = (journey.round_with_pet(encounter_name)
+                    if rnd is None or not any(p.name == encounter_name for p in rnd.pets) else (area, round))
+            if spot:
+                area, round = spot
+                rnd = journey.round_at(area, round)
+                named = next((p for p in rnd.pets if p.name == encounter_name), None)
         selected = []
-        for v in versions:
-            matches = [e for e in all_enemies
-                       if int(e.get("area", -1)) == int(area)
-                       and int(e.get("round", -1)) == int(round)
-                       and int(e.get("version", -1)) == int(v)
-                       and bool(e.get("special_encounter", False)) == special_encounter]
-            # A special round may list several enemies: one is met at random
-            # (the Digivice iC 20X's connection Coliseum changed its line-up
-            # between runs). An adventure round keeps its first.
-            match = (random.choice(matches) if special_encounter and len(matches) > 1
-                     else (matches[0] if matches else None))
-            if special_encounter and encounter_name:
-                # The caller named the enemy (a Friend event picks one specific
-                # Friend), so that wins over the area/round lookup - two
-                # Friends can share an area and only the name tells them apart.
-                named = next(
-                    (e for e in all_enemies
-                     if e.get("name") == encounter_name
-                     and bool(e.get("special_encounter", False))),
-                    None
-                )
-                if named:
-                    match = named
-            if match is None and special_encounter:
-                # Special encounters can live on a version the player never
-                # raises - the Xros Wars Friends sit on their own roster - so
-                # fall back to any version once the exact one comes up empty.
-                match = next(
-                    (e for e in all_enemies
-                     if int(e.get("area", -1)) == int(area)
-                     and int(e.get("round", -1)) == int(round)
-                     and bool(e.get("special_encounter", False))),
-                    None
-                )
-            if match:
-                if "handicap" not in match:
-                    match["handicap"] = 0
-                match["id"] = id
-                # Ensure required fields for GameEnemy
-                if "unlock" not in match:
-                    match["unlock"] = None
-                if "prize" not in match:
-                    match["prize"] = None
-                if "hp" not in match:
-                    match["hp"] = 0
-                if "atk_alt_2" not in match:
-                    match["atk_alt_2"] = 0
-
-                id += 1
-                selected.append(copy.deepcopy(GameEnemy(**match)))
-            else:
-                selected.append(None)
+        for i, pet in enumerate(pets):
+            choice = named or journey_model.pick(journey, rnd, pet, self.devices)
+            selected.append(self.build_enemy(journey, area, round, choice, i + 1) if choice else None)
         return selected
 
-    def get_enemy_versions(self, area: int, round_: int, special_encounter: bool = False) -> list[int]:
-        battle_path = os.path.join(self.folder_path, "battle.json")
-        all_enemies = self._parse_battle_json(battle_path)
-        if not all_enemies:
-            runtime_globals.game_console.log(f"⚠️ Enemy file {battle_path} not found or empty.")
+    def get_enemy_versions(self, area: int, round_: int, special_encounter: bool = False, journey=None) -> list:
+        """The device versions the round's pets are for ([0] for a round
+        whose pets name none); [] for no round."""
+        journey = self.resolve_journey(journey, special_encounter)
+        rnd = journey.round_at(area, round_) if journey else None
+        if rnd is None or not rnd.pets:
             return []
-        versions = set()
-        for entry in all_enemies:
-            if (int(entry.get("area", -1)) == int(area)
-                    and int(entry.get("round", -1)) == int(round_)
-                    and bool(entry.get("special_encounter", False)) == special_encounter):
-                v = entry.get("version")
-                if v is not None:
-                    versions.add(v)
-        return sorted(versions)
+        found = sorted({p.device_version for p in rnd.pets if p.device_version is not None})
+        return found or [0]
 
     def get_recruit_friends(self) -> list:
-        """Raisable Digimon a battle.json ``friend`` enemy recruits as a
-        Friend when beaten, in an adventure round or a special encounter
-        (Digimon World's recruits): their names. Friends of availability
-        "Friend" are not among them (`get_friend_encounters`)."""
-        if not hasattr(self, "_recruit_friends"):
-            # Saved on disk per module (both source files' times and sizes):
-            # reading every module's battle.json text cost the Library's first
-            # visit of a session a read of 1.7 MB.
-            stamps = (self._file_stamp("battle.json"), self._file_stamp("monster.json"))
-            stamp = None if None in stamps else stamps[0] + stamps[1]
-            saved = self._read_disk_cache("recruits", stamp) if stamp is not None else None
-            if isinstance(saved, list):
-                self._recruit_friends = saved
-                return saved
-            roster = self.roster_summary()
-            friends = {r[0] for r in roster if r[4] == "Friend"}
-            raisable = {r[0] for r in roster}
-            battle_path = os.path.join(self.folder_path, "battle.json")
-            out = []
-            # Only a battle.json that flags an enemy as a friend can recruit:
-            # the text check spares parsing every other module's.
-            try:
-                with open(resolve_path(battle_path), encoding="utf-8-sig") as fh:
-                    mentions_friend = '"friend"' in fh.read()
-            except OSError:
-                mentions_friend = True        # unreadable here: let the parser decide
-            for entry in ((self._parse_battle_json(battle_path) or []) if mentions_friend else []):
-                name = entry.get("name")
-                if entry.get("friend") and name in raisable and name not in friends \
-                        and name not in out:
-                    out.append(name)
-            if stamp is not None:
-                self._write_disk_cache("recruits", stamp, out)
-            self._recruit_friends = out
-        return self._recruit_friends
+        """Raisable Digimon a friend-marked round pet recruits as a Friend
+        when beaten, in any journey (Digimon World's recruits): their names.
+        Friends of availability "Friend" are not among them
+        (`get_friend_encounters`)."""
+        roster = self.roster_summary()
+        friends = {r[0] for r in roster if r[4] == "Friend"}
+        raisable = {r[0] for r in roster}
+        out = []
+        for journey in self.journeys:
+            for _area, _round, rp in journey.friend_rounds():
+                if rp.name in raisable and rp.name not in friends and rp.name not in out:
+                    out.append(rp.name)
+        return out
 
-    def get_friend_encounters(self) -> list:
-        """Special encounters that register a Friend when beaten.
+    def get_friend_encounters(self, journey=None) -> list:
+        """The rounds that register a Friend (a monster of availability
+        "Friend", friend-marked in the round) when beaten: [{name, area,
+        round, journey}], from the event and special journeys (or *journey*).
 
         Only modules that ship a Friend roster return anything, so callers can
         use an empty list to mean "this module doesn't play by those rules".
         """
-        if not hasattr(self, "_friend_encounters"):
-            # A Friend is declared on the pet side, as a monster whose
-            # availability is "Friend"; the battle side only needs the special
-            # encounter that awards it, matched by name.
-            friends = {m.get("name") for m in self.get_all_monsters()
-                       if read_availability(m) == "Friend"}
-            battle_path = os.path.join(self.folder_path, "battle.json")
-            out, seen = [], set()
-            for entry in (self._parse_battle_json(battle_path) or []):
-                if not entry.get("special_encounter"):
-                    continue
-                name = entry.get("name")
-                if not name or name in seen or name not in friends:
-                    continue
-                seen.add(name)
-                out.append({"name": name, "area": int(entry.get("area", 1)),
-                            "round": int(entry.get("round", 1))})
-            self._friend_encounters = out
-        return self._friend_encounters
+        friends = {m.get("name") for m in self.get_all_monsters()
+                   if read_availability(m) == "Friend"}
+        if not friends:
+            return []
+        journeys = [self.journey(journey)] if journey is not None else (
+            self.journeys_of("event") + self.journeys_of("special"))
+        out, seen = [], set()
+        for j in journeys:
+            for a in (j.areas if j else []):
+                for r in a.rounds:
+                    for rp in r.pets:
+                        # friend-marked, or beating it registers nothing
+                        if rp.friend and rp.name in friends and rp.name not in seen:
+                            seen.add(rp.name)
+                            out.append({"name": rp.name, "area": a.area, "round": r.round, "journey": j.id})
+        return out
 
     def has_friends(self) -> bool:
         return bool(self.get_friend_encounters())
@@ -1089,10 +1199,12 @@ class GameModule:
         Some devices hide their last area behind a condition rather than
         behind progress: the Digital Monster X only opens its SP area once
         the device has been connected to its partner version. Any unlock can
-        declare `unlocks_area`; the unlock's `version` scopes it to a single
-        gameplay version, and no version means it covers every version.
+        declare `unlocks_area` (and a `journey`, else any adventure
+        journey's); the unlock's `version` scopes it to a single gameplay
+        version, and no version means it covers every version. An area's own
+        `unlock` (battle.json) locks it too.
 
-        Returns a list of (area, version_or_None, unlock_name).
+        Returns a list of (area, version_or_None, unlock_name, journey_or_None).
         """
         if not hasattr(self, "_area_locks"):
             locks = []
@@ -1101,18 +1213,22 @@ class GameModule:
                     continue
                 area = unlock.get("unlocks_area")
                 if area:
-                    locks.append((int(area), unlock.get("version"), unlock.get("name")))
+                    locks.append((int(area), unlock.get("version"), unlock.get("name"), unlock.get("journey")))
             self._area_locks = locks
         return self._area_locks
 
-    def is_area_unlocked(self, area: int, version=None) -> bool:
-        """True when `area` may be entered by a pet of this gameplay version."""
-        locks = self.get_area_locks()
-        if not locks:
-            return True
+    def is_area_unlocked(self, area: int, version=None, journey=None) -> bool:
+        """True when `area` of *journey* (the default adventure journey) may
+        be entered by a pet of this gameplay version."""
         from utils.utils_unlocks import is_unlocked
-        for lock_area, lock_version, name in locks:
+        journey = self.resolve_journey(journey)
+        own = journey.area_at(area) if journey else None
+        if own is not None and own.unlock and not is_unlocked(self.name, None, own.unlock):
+            return False
+        for lock_area, lock_version, name, lock_journey in self.get_area_locks():
             if lock_area != int(area):
+                continue
+            if lock_journey and journey is not None and lock_journey != journey.id:
                 continue
             if lock_version is not None:
                 # A lock scoped to one version can only be judged when the
@@ -1124,46 +1240,22 @@ class GameModule:
                 return False
         return True
 
-    def area_exists(self, area: int) -> bool:
-        """Whether *area* is an adventure area: one with an enemy that is not
-        a special encounter. Special encounters may sit in areas of their
-        own (the Godzilla devices' encounter opponents, an event's battle
-        run), which the adventure never moves into."""
-        battle_path = os.path.join(self.folder_path, "battle.json")
-        all_enemies = self._parse_battle_json(battle_path)
-        if not all_enemies:
-            runtime_globals.game_console.log(f"⚠️ Enemy file {battle_path} not found or empty.")
-            return False
-        for entry in all_enemies:
-            if int(entry.get("area", -1)) == int(area) and not entry.get("special_encounter"):
-                return True
-        return False
+    def area_exists(self, area: int, journey=None) -> bool:
+        """Whether *area* is an area of *journey* (the default adventure
+        journey)."""
+        journey = self.resolve_journey(journey)
+        return bool(journey and journey.has_area(area))
 
-    def get_area_round_counts(self) -> dict:
-        battle_path = os.path.join(self.folder_path, "battle.json")
-        all_enemies = self._parse_battle_json(battle_path)
-        if not all_enemies:
-            runtime_globals.game_console.log(f"⚠️ Enemy file {battle_path} not found or empty.")
-            return {}
-        area_rounds = {}
-        for entry in all_enemies:
-            area = int(entry.get("area", -1))
-            round_ = int(entry.get("round", -1))
-            # Adventure rounds only, as `area_exists` counts them.
-            if area == -1 or round_ == -1 or entry.get("special_encounter"):
-                continue
-            if area not in area_rounds:
-                area_rounds[area] = set()
-            area_rounds[area].add(round_)
-        return {area: len(rounds) for area, rounds in area_rounds.items()}
-        
-    def is_boss(self, area, round, version):
-        """
-        Checks if the enemy in the specified area, round, and version is a boss.
-        """
-        enemies = self.get_enemies(area, round + 1, [version])
-        return enemies[0] == None
-    
+    def get_area_round_counts(self, journey=None) -> dict:
+        """{area: round count} of *journey* (the default adventure journey)."""
+        journey = self.resolve_journey(journey)
+        return journey.round_counts() if journey else {}
+
+    def is_boss(self, area, round, version=None, journey=None):
+        """Whether *round* of *area* is a boss round (battle.json `boss`)."""
+        journey = self.resolve_journey(journey)
+        return bool(journey and journey.is_boss(area, round))
+
     def roster_summary(self) -> tuple:
         """(name, version, attribute, stage, availability) of every monster in
         monster.json, read-only, parsed again only when the file changes.
@@ -1252,52 +1344,31 @@ class GameModule:
             runtime_globals.game_console.log(f"⚠️ Failed to parse {json_path}")
             return []
         
-    def is_valid_area_round(self, area: int, round_: int) -> bool:
-        """
-        Return True if this module has an adventure battle (not a special
-        encounter) for the given area and round.
-        """
-        battle_path = os.path.join(self.folder_path, "battle.json")
-        all_enemies = self._parse_battle_json(battle_path)
-        if not all_enemies:
-            return False
-        for entry in all_enemies:
-            if entry.get("special_encounter"):
-                continue
-            try:
-                a = int(entry.get("area", -1))
-                r = int(entry.get("round", -1))
-            except Exception:
-                continue
-            if a == int(area) and r == int(round_):
-                return True
-        return False
+    def is_valid_area_round(self, area: int, round_: int, journey=None) -> bool:
+        """Whether *journey* (the default adventure journey) has a battle at
+        *area*/*round_* (not a feeding stop)."""
+        journey = self.resolve_journey(journey)
+        return bool(journey and journey.is_valid(area, round_))
 
-    def get_available_area_rounds(self) -> dict:
-        """
-        Return a dict mapping adventure area -> sorted list of its rounds in
-        this module's battle.json (special encounters left out). Example:
-        {1: [1,2,3], 2: [1,2]}
-        """
-        battle_path = os.path.join(self.folder_path, "battle.json")
-        all_enemies = self._parse_battle_json(battle_path)
-        if not all_enemies:
-            return {}
-        area_rounds = {}
-        for entry in all_enemies:
-            if entry.get("special_encounter"):
-                continue
-            try:
-                a = int(entry.get("area", -1))
-                r = int(entry.get("round", -1))
-            except Exception:
-                continue
-            if a == -1 or r == -1:
-                continue
-            area_rounds.setdefault(a, set()).add(r)
-        # convert sets to sorted lists
-        return {a: sorted(list(rounds)) for a, rounds in area_rounds.items()}
-        
+    def get_available_area_rounds(self, journey=None) -> dict:
+        """{area: [round numbers]} of *journey* (the default adventure
+        journey). Example: {1: [1,2,3], 2: [1,2]}"""
+        journey = self.resolve_journey(journey)
+        return journey.available_area_rounds() if journey else {}
+
+
+class _VersionPet:
+    """A stand-in party pet of *module* at gameplay *version*, for callers
+    that name versions rather than pets."""
+
+    def __init__(self, module, version):
+        self.module = module.name
+        self.version = version
+        self.device_version = journey_model.device_for_version(module.devices, version)
+        if self.device_version is None:
+            self.device_version = version
+
+
 def sprite_load(path, size=None, scale=1):
     """Loads a sprite and optionally scales it to a fixed size or by a scale factor."""
     img = image_load(path).convert_alpha()

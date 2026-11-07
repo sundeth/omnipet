@@ -38,7 +38,7 @@ def _pet(routes):
     pet.evolve = normalize_evolutions(routes)
     pet.item_uses = {}
 
-    def apply(evo):
+    def apply(evo, kind="evolution", item=""):
         pet.name = evo["to"]
     pet._apply_evolution = Mock(side_effect=apply)
     return pet

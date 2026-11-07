@@ -6,9 +6,11 @@
 Sources: the 20X booklet (p. 24: "hit repeatedly before the time limit to
 make the Digimon evolve"; ▶00◀ with Puwamon, ▶20◀ with Falcomon), the
 playbook's ladder (0/10/20/30/50 P), the owner's account of the line
-(2026-10-07: Puwamon, Pinamon, Falcomon, Peckmon, LoaderLeomon) and the
-owner's videos of a 20X (``utilities/IC/10.mp4`` and ``11.mp4``, nine runs,
-the counter read on every frame). The sprites are in
+(2026-11-06: "0-15 puwamon > 16-20 falcomon > 21-25 peckmon > 26-30
+chirinmon > 31 metalgarurumon"; the 2026-10-07 account's Pinamon is not in
+it, and its LoaderLeomon was Chirinmon misread) and the owner's videos of
+a 20X (``utilities/IC/10.mp4`` and ``11.mp4``, nine runs, the counter read
+on every frame). The sprites are in
 ``utilities/IC/make_digi_whack_mash_sprites.py``.
 
 * The 20X's READY and START open it (IC20Minigame); then A, as fast as it
@@ -17,14 +19,13 @@ the counter read on every frame). The sprites are in
   and beeps.
 * The Digimon at the bottom is the form the count has reached, and steps
   two columns right and back about every 0.3 s (SWAY_MS): Puwamon, then
-  Falcomon from the 16th press, Peckmon from the 21st and LoaderLeomon
-  from the 26th (the videos: the playbook's 15, 20 and 25 passed). Pinamon,
-  in the owner's line, does not show in the filmed runs (0-28 presses), and
-  nobody filmed the 31st press: past it the top tier pays its 50 P with
-  LoaderLeomon still standing.
+  Falcomon from the 16th press, Peckmon from the 21st and Chirinmon from
+  the 26th (the videos: the playbook's 15, 20 and 25 passed), and
+  MetalGarurumon from the 31st (not filmed). Chirinmon and MetalGarurumon
+  are the 20X's own sprites.
 * When time is up the form holds a moment, then the result: Puwamon BAD,
-  Falcomon GOOD, Peckmon and LoaderLeomon GREAT, 31 presses EXCELLENT,
-  paying 0, 10, 20, 30 or 50 P. The top tier is the success that raises
+  Falcomon GOOD, Peckmon and Chirinmon GREAT, MetalGarurumon (31 presses)
+  EXCELLENT, paying 0, 10, 20, 30 or 50 P. The top tier is the success that raises
   Reliability (**inferred**, as the 10X's games count clearing them); any
   evolution ends on the success jingle, Puwamon on the fail sound.
 """
@@ -45,8 +46,8 @@ FORMS = (
     (0, "Puwamon", "digi_mash_puwamon", 21, (6, 8)),
     (16, "Falcomon", "digi_mash_falcomon", 15, (6, 8)),
     (21, "Peckmon", "digi_mash_peckmon", 7, (6, 8)),
-    (26, "LoaderLeomon", "digi_mash_loaderleomon", 7, (2, 4)),
-    (31, "top", "digi_mash_loaderleomon", 7, (2, 4)),
+    (26, "Chirinmon", "digi_mash_chirinmon", 7, (2, 4)),
+    (31, "MetalGarurumon", "digi_mash_metalgarurumon", 8, (2, 4)),
 )
 #: Each tier's result grade and prize, Puwamon to the top.
 GRADES = (0, 1, 2, 2, 3)

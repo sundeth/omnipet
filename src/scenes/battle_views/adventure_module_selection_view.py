@@ -1,6 +1,8 @@
 """
 AdventureModuleSelectionView - Adventure module selection
-Shows module buttons, adventure panel, and navigation buttons
+Shows module buttons, adventure panel, and navigation buttons. GO goes on to
+the module's journeys when it has more than one the player can enter, else
+straight to its areas (models.journey).
 """
 import pygame
 import random
@@ -15,7 +17,9 @@ from ui.components.button_group import ButtonGroup
 from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
 from core import game_globals
+from utils import journey_progress
 from utils.asset_utils import image_load
+from utils.pet_utils import get_battle_targets
 
 
 class AdventureModuleSelectionView:
@@ -55,24 +59,18 @@ class AdventureModuleSelectionView:
         self.available_round = {} 
         self.area_round_limits = {}  # <-- Store area/round limits per module
 
+        #: The journey each module's panel shows: the one the party would
+        #: enter first (journey_progress.preferred).
+        self.panel_journey = {}
+        party = get_battle_targets()
         for module in runtime_globals.game_modules.values():
-            if module.name not in game_globals.battle_round:
-                game_globals.battle_round[module.name] = 1
-                game_globals.battle_area[module.name] = 1
-
-            if not module.is_valid_area_round(game_globals.battle_area[module.name], game_globals.battle_round[module.name]):
-                runtime_globals.game_console.log(f"[SceneBattle] Invalid saved area/round for {module.name}: {game_globals.battle_area[module.name]}/{game_globals.battle_round[module.name]} -> reset to 1/1")
-                game_globals.battle_round[module.name] = 1
-                game_globals.battle_area[module.name] = 1
-                
-            # Initialize selection to max unlocked
-            self.available_area[module.name] = game_globals.battle_area[module.name]
-            self.available_round[module.name] = game_globals.battle_round[module.name]
-            # Store area/round counts for this module
-            if hasattr(module, "get_area_round_counts"):
-                self.area_round_limits[module.name] = module.get_area_round_counts()
-            else:
-                self.area_round_limits[module.name] = {}
+            journey = journey_progress.preferred(module, party)
+            self.panel_journey[module.name] = journey
+            # Progress in that journey (its first area and round when new)
+            area, round_num = journey_progress.position(journey) if journey else (1, 1)
+            self.available_area[module.name] = area
+            self.available_round[module.name] = round_num
+            self.area_round_limits[module.name] = journey.round_counts() if journey else {}
         
         # Build ordered list of adventure modules
         self.all_adventure_modules = self._get_ordered_adventure_modules()
@@ -204,12 +202,11 @@ class AdventureModuleSelectionView:
     
     def _get_ordered_adventure_modules(self):
         """Get adventure modules ordered by: pet modules -> rest alphabetically.
-        Only includes modules with adventure_mode=True."""
+        Only includes modules with an adventure journey the player can enter."""
         from core import game_globals
-        
-        # Filter modules with adventure_mode=True
-        adventure_modules = [m for m in runtime_globals.game_modules.values() 
-                           if hasattr(m, 'adventure_mode') and m.adventure_mode]
+
+        adventure_modules = [m for m in runtime_globals.game_modules.values()
+                             if m.available_adventure_journeys()]
         
         # Get pet modules (deduplicated)
         pet_module_names = set()
@@ -269,7 +266,8 @@ class AdventureModuleSelectionView:
                     self.selected_module,
                     self.available_area[self.selected_module.name],
                     self.available_round[self.selected_module.name],
-                    self.area_round_limits[self.selected_module.name]
+                    self.area_round_limits[self.selected_module.name],
+                    journey=self.panel_journey.get(self.selected_module.name)
                 )
     
     def _on_module_button_toggled(self, module, toggled):
@@ -283,7 +281,8 @@ class AdventureModuleSelectionView:
                     self.selected_module,
                     self.available_area[self.selected_module.name],
                     self.available_round[self.selected_module.name],
-                    self.area_round_limits[self.selected_module.name]
+                    self.area_round_limits[self.selected_module.name],
+                    journey=self.panel_journey.get(self.selected_module.name)
                 )
             runtime_globals.game_console.log(f"[AdventureModuleSelectionView] Module selected: {self.selected_module.name}")
     
@@ -333,32 +332,16 @@ class AdventureModuleSelectionView:
             return
 
         runtime_globals.game_sound.play("menu")
-        adventure_style = getattr(self.selected_module, 'adventure_style', 'Area Selection')
-
-        if adventure_style == "Random":
-            # Random: pick a random area and round, go straight to battle
-            limits = self.area_round_limits.get(self.selected_module.name, {})
-            if not limits:
-                runtime_globals.game_sound.play("cancel")
-                return
-            area = random.choice(list(limits.keys()))
-            round_count = limits[area]
-            round_num = random.randint(1, round_count) if round_count > 0 else 1
-            from scenes.battle_views.adventure_area_selection_view import pay_entry_or_refuse
-            if not pay_entry_or_refuse(self.selected_module, area, round_num):
-                return
-            game_globals.last_adventure_module = self.selected_module.name
-            game_globals.save()
-            self.change_view("adventure_battle", module=self.selected_module, area=area, round_num=round_num)
-        else:
-            # Area Selection and Next and Reset both go to the area selection view
-            self.change_view(
-                "adventure_area_selection",
-                module=self.selected_module,
-                available_area=self.available_area[self.selected_module.name],
-                available_round=self.available_round[self.selected_module.name],
-                area_round_limits=self.area_round_limits[self.selected_module.name]
-            )
+        journeys = self.selected_module.available_adventure_journeys()
+        if len(journeys) > 1:
+            # Several adventures (DMX's XA/XB, XC/XD, XE/XF): choose one
+            self.change_view("adventure_journey_selection", module=self.selected_module)
+            return
+        if not journeys:
+            runtime_globals.game_sound.play("cancel")
+            return
+        from scenes.battle_views.adventure_journey_selection_view import start_journey
+        start_journey(self.selected_module, journeys[0], self.change_view)
     
     def _on_random(self):
         """Handle RANDOM button press - select random module and go to its page."""

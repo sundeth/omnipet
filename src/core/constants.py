@@ -159,10 +159,10 @@ CLEANING_SPEED = 6  # Speed of cleaning animation
 RELIABILITY_MIN = 0
 RELIABILITY_MAX = 31
 #: How many DigiSoul DNA feeds a Digimon remembers, newest last; an older one
-#: falls out when another is fed. The leading DNA - the type it holds most
-#: of, the latest fed on a tie - is what its evolution routes read
-#: (GamePet.leading_dna). The owner is still measuring the window on the
-#: devices (2026-10-05); one feed is already enough to take a route.
+#: falls out when another is fed. Evolution routes add these up by group,
+#: the group fed most leading (evolution_rules.dna_route_leads). The owner
+#: is still measuring the window on the devices (2026-10-05); one feed is
+#: already enough to take a route.
 DNA_QUEUE_SIZE = 16
 
 DIGISOUL_DNA_TYPES = (
@@ -388,15 +388,6 @@ FONT_ALT_TTF_PATH = "assets/vpet_font_alt.ttf"
 ICON_ON_PATH = "assets/IconOn.png"
 ICON_OFF_PATH = "assets/IconOff.png"
 OMNI_WIFI_PATH = "assets/OmniWifi.png"
-EVO1_PATH = "assets/Evo1.png"
-EVO2_PATH = "assets/Evo2.png" 
-EVO3_PATH = "assets/Evo3.png"
-EVO5_PATH = "assets/Evo5.png"
-FOG_PATH = "assets/Fog.png"
-ORB_PATH = "assets/Orb.png"
-LIGHT_SOURCE_PATH = "assets/LightSource.png"
-LIGHT_PARTICLE_PATH = "assets/LightParticle.png"
-DNA_PATH = "assets/Dna.png"
 
 #: The adapter icon, shown in the jogress slot a real device occupies.
 SERIAL_PATH = "assets/Serial.png"

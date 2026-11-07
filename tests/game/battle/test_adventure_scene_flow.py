@@ -62,8 +62,10 @@ class AdventureSceneFlow(unittest.TestCase):
         self.env.tap(game, component.rect.center)
         self.env.frames(game, 3)
 
-    def open_module(self, game, module_name):
-        """ADVENTURE, then the module's button (paging with MORE), then GO."""
+    def open_module(self, game, module_name, journey=None):
+        """ADVENTURE, then the module's button (paging with MORE), then GO;
+        then, for a module with several journeys, *journey*'s button (or the
+        one selected) and GO again."""
         scene = game.scene
         self.tap(game, scene.current_view.adventure_button)
         self.assertEqual(scene.current_view_name, "adventure_module_selection")
@@ -78,6 +80,11 @@ class AdventureSceneFlow(unittest.TestCase):
             self.tap(game, button)
         self.assertEqual(view.selected_module.name, module_name)
         self.tap(game, view.go_button)
+        if scene.current_view_name == "adventure_journey_selection":
+            view = scene.current_view
+            if journey is not None and view.selected.id != journey:
+                self.tap(game, next(b for b in view.buttons if b.journey.id == journey))
+            self.tap(game, view.go_button)
         self.assertEqual(scene.current_view_name, "adventure_area_selection")
         return scene.current_view
 
@@ -142,20 +149,20 @@ class AdventureSceneFlow(unittest.TestCase):
         self.assertEqual(pet.win, verdicts.count("Victory"))
         self.assertEqual(pet.dp, max(0, dp - len(verdicts) * encounter.module.battle_cost_amount))
         cleared = verdicts == ["Victory"] * area_rounds
-        self.assertEqual(self.env.gg.battle_area.get("DMC"), 2 if cleared else 1)
-        self.assertEqual(self.env.gg.battle_round.get("DMC"), 1)
+        self.assertEqual(self.env.gg.battle_area.get("DMC/adventure"), 2 if cleared else 1)
+        self.assertEqual(self.env.gg.battle_round.get("DMC/adventure"), 1)
 
     def test_a_next_and_reset_module_fights_with_next(self):
         """DM20: RESET puts the progress back to area 1, NEXT fights it."""
         def far_along(pet):
-            self.env.gg.battle_area["DM20"] = 7
-            self.env.gg.battle_round["DM20"] = 1
+            self.env.gg.battle_area["DM20/adventure"] = 7
+            self.env.gg.battle_round["DM20/adventure"] = 1
         game, pet = self.start("DM20", prepare=far_along)
         area_view = self.open_module(game, "DM20")
         self.assertIsNotNone(area_view.next_button)
         self.assertIsNone(area_view.fight_button)
         self.tap(game, area_view.reset_button)
-        self.assertEqual((self.env.gg.battle_area["DM20"], self.env.gg.battle_round["DM20"]), (1, 1))
+        self.assertEqual((self.env.gg.battle_area["DM20/adventure"], self.env.gg.battle_round["DM20/adventure"]), (1, 1))
         self.tap(game, area_view.next_button)
         self.assertEqual(game.scene.current_view_name, "adventure_battle")
         encounter = game.scene.current_view.battle_encounter
@@ -167,10 +174,14 @@ class AdventureSceneFlow(unittest.TestCase):
         self.assert_back_in_the_game(game)
         self.assertEqual(len(verdicts), 1, "a Next and Reset battle is one round")
         self.assertEqual(pet.battles, 1)
-        self.assertEqual(self.env.gg.battle_area["DM20"], 2 if verdicts == ["Victory"] else 1)
+        self.assertEqual(self.env.gg.battle_area["DM20/adventure"], 2 if verdicts == ["Victory"] else 1)
 
     def test_an_entry_fee_is_paid_on_fight_or_refused(self):
-        """IC: area 2 costs its Fight Money on FIGHT; short of it, No Money."""
+        """IC: area 2 costs its Fight Money on FIGHT; short of it, No Money.
+
+        The 10X's Coliseum (`adventure`), named: battle_pet builds the pet
+        from its record, so it carries device_version 1 (its version), the
+        20X's, where a hatched 10X has 0 and would be offered `adventure`."""
         from utils import currency_utils
         module = bf.installed("IC")
         if module is None:
@@ -180,13 +191,13 @@ class AdventureSceneFlow(unittest.TestCase):
             self.skipTest("IC area 2 charges no entry fee")
 
         def at_area_2(pet):
-            self.env.gg.battle_area["IC"] = 2
-            self.env.gg.battle_round["IC"] = 1
+            self.env.gg.battle_area["IC/adventure"] = 2
+            self.env.gg.battle_round["IC/adventure"] = 1
 
         # Short of the fee: refused, nothing charged, no battle.
         game, pet = self.start("IC", prepare=at_area_2)
         currency_utils.add_currency("IC", currency, fee - 1 - currency_utils.get_balance("IC", currency))
-        area_view = self.open_module(game, "IC")
+        area_view = self.open_module(game, "IC", journey="adventure")
         self.assertEqual(area_view.area_selection.get_selected_area_round(), (2, 1))
         self.tap(game, area_view.fight_button)
         self.assertEqual(game.scene.current_view_name, "adventure_area_selection")
@@ -197,7 +208,7 @@ class AdventureSceneFlow(unittest.TestCase):
         # With the fee: paid once, on FIGHT, and the battle is area 2's.
         game, pet = self.start("IC", prepare=at_area_2)
         currency_utils.add_currency("IC", currency, fee - currency_utils.get_balance("IC", currency))
-        area_view = self.open_module(game, "IC")
+        area_view = self.open_module(game, "IC", journey="adventure")
         self.tap(game, area_view.fight_button)
         self.assertEqual(game.scene.current_view_name, "adventure_battle")
         self.assertEqual(currency_utils.get_balance("IC", currency), 0)
@@ -209,30 +220,64 @@ class AdventureSceneFlow(unittest.TestCase):
         self.assert_back_in_the_game(game)
         self.assertTrue(verdicts)
         self.assertEqual(pet.battles, len(verdicts))
-        # Every round won paid its reward on top of the fee already spent.
+        # Every round won paid its purse on top of the fee already spent.
+        journey = module.default_journey()
         rewards = []
         for round_num, verdict in enumerate(verdicts, 1):
             if verdict == "Victory":
-                enemies = module.get_enemies(2, round_num, [pet.version])
-                rewards.append(currency_utils.battle_reward(enemies)[1])
+                rnd = journey.round_at(2, round_num)
+                rewards.append(sum(p.amount for p in rnd.prizes
+                                   if p.type == "currency" and p.name == currency and p.chance >= 100))
         self.assertEqual(currency_utils.get_balance("IC", currency), sum(rewards))
+
+    def test_several_journeys_are_chosen_one_is_skipped(self):
+        """DMX lists its three adventures between the module and its areas;
+        DMC, with one, goes straight to its areas."""
+        if bf.installed("DMX") is None or bf.installed("DMC") is None:
+            self.skipTest("DMX or DMC not installed")
+        game, pet = self.start("DMX")
+        scene = game.scene
+        self.tap(game, scene.current_view.adventure_button)
+        view = scene.current_view
+        button = next(b for b in view.module_buttons if b.module.name == "DMX")
+        while not button.visible:
+            self.tap(game, view.more_button)
+        if view.selected_module is None or view.selected_module.name != "DMX":
+            self.tap(game, button)
+        self.tap(game, view.go_button)
+        self.assertEqual(scene.current_view_name, "adventure_journey_selection")
+        self.assertEqual([b.journey.id for b in scene.current_view.buttons], ["xa_xb", "xc_xd", "xe_xf"])
+        self.tap(game, scene.current_view.buttons[1])
+        self.tap(game, scene.current_view.go_button)
+        self.assertEqual(scene.current_view_name, "adventure_area_selection")
+        self.assertEqual(scene.current_view.journey.id, "xc_xd")
+        self.tap(game, scene.current_view.back_button)
+        self.assertEqual(scene.current_view_name, "adventure_journey_selection")
+        self.assertEqual(scene.current_view.selected.id, "xc_xd", "BACK did not return to the journey left")
+
+        game, pet = self.start("DMC")
+        area_view = self.open_module(game, "DMC")
+        self.assertEqual(area_view.journey.id, "adventure")
 
     def test_the_feeding_menu_between_rounds(self):
         """DMX: after round 3 of a five-round area the feeding menu opens;
         Food feeds the team, Next starts round 4."""
         module = bf.installed("DMX")
-        if module is None or not getattr(module, "battle_enable_feeding", False):
-            self.skipTest("DMX not installed or without feeding")
-        area = next((a for a, n in sorted(module.get_area_round_counts().items()) if n == 5), None)
+        if module is None or module.journey("xa_xb") is None:
+            self.skipTest("DMX not installed or without its XA/XB journey")
+        journey = module.journey("xa_xb")
+        # A five-battle area: a feeding stop after its third battle
+        area = next((a.area for a in journey.areas
+                     if sum(not r.feeding for r in a.rounds) == 5 and any(r.feeding for r in a.rounds)), None)
         if area is None:
             self.skipTest("DMX has no five-round area")
 
         def at_area(pet):
-            self.env.gg.battle_area["DMX"] = area
-            self.env.gg.battle_round["DMX"] = 1
+            from utils import journey_progress
+            journey_progress.set_position(journey, area, 1)
             pet.strength = 1        # room for the Food to show
         game, pet = self.start("DMX", prepare=at_area)
-        area_view = self.open_module(game, "DMX")
+        area_view = self.open_module(game, "DMX", journey="xa_xb")
         self.assertEqual(area_view.area_selection.get_selected_area_round(), (area, 1))
         self.tap(game, area_view.fight_button)
         seen = {}
@@ -255,10 +300,12 @@ class AdventureSceneFlow(unittest.TestCase):
         self.assert_back_in_the_game(game)
         self.assertEqual(verdicts, ["Victory"] * 5)
         self.assertIn("fed", seen, "the feeding menu never opened")
-        self.assertEqual(seen["round"], 4, "feeding opens before round 4 of five")
+        # The feeding stop is round 4 of the area's six; the battle after it
+        # is round 5 (the fourth of five battles).
+        self.assertEqual(seen["round"], 4, "feeding opens after the third battle")
         self.assertGreater(seen["fed"], seen["strength"], "Food did not feed the team")
-        self.assertEqual(seen.get("next"), 4)
-        self.assertEqual(self.env.gg.battle_area["DMX"], area + 1)
+        self.assertEqual(seen.get("next"), 5)
+        self.assertEqual(self.env.gg.battle_area["DMX/xa_xb"], journey.next_area(area))
 
 
 if __name__ == "__main__":

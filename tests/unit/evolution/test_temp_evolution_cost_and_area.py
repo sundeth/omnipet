@@ -152,7 +152,8 @@ class ModuleData(unittest.TestCase):
         self.assertEqual(areas[SUPERIOR["to"]], [0, 19])
         self.assertEqual(areas[BRAVE["to"]], [20, 20])
         with io.open(os.path.join(MODULES, "DMXW", "battle.json"), encoding="utf-8-sig") as fh:
-            last = max(e["area"] for e in json.load(fh)["enemies"] if not e.get("special_encounter"))
+            last = max(a["area"] for j in json.load(fh)["journeys"] if j["type"] == "adventure"
+                       for a in j["areas"])
         self.assertEqual(last, 20)                          # World 20 is the last, World F
         for m in self.monsters:
             for t in m.get("temporary-evolution") or []:

@@ -6,7 +6,8 @@ The top strip holds one button per party module that offers something
 (utils.specials_utils), its BattleIcon in the Adventure module strip's frame,
 four to a page with arrows past four. Below it, the selected module's
 specials -- each open shop, its codes under the module's own name for them
-(PEN20's Copymon), an iC's Minigames (the training scene's Bonus list) --
+(PEN20's Copymon), an iC's Minigames (the training scene's Bonus list), the
+Twin's Event (EventCommunicationView) --
 are a grid of tiles, three to a row: the special's
 sprite at up to 48x48 at 1x and its name under it. Two rows show at a time;
 a module with more scrolls a row at a time. OPEN and BACK sit side by side
@@ -290,6 +291,7 @@ class SpecialsView:
         for index, special in enumerate(specials):
             tile = SpecialTile(0, 0, TILE_W, TILE_H, special, load_icon(special.icon_path),
                                lambda i=index: self._open(i))
+            tile.set_enabled(special.enabled)
             self._make_scrolling(tile, index)
             self.tiles.append(tile)
             self.ui_manager.add_component(tile)
@@ -361,18 +363,41 @@ class SpecialsView:
             runtime_globals.game_sound.play("cancel")
             return
         special = self.tiles[index].special
+        if not special.enabled:
+            runtime_globals.game_sound.play("cancel")
+            return
         runtime_globals.game_sound.play("menu")
         if special.kind == "shop":
             self.change_view("module_shop",
                              shop_key=(special.module.name, special.data["shop"].get("name")))
         elif special.kind == "password":
             self.change_view("password", module_name=special.module.name)
+        elif special.kind == "event":
+            self._open_event(special)
         elif special.kind == "minigames":
             # The training scene's Bonus list, whose BACK comes back here.
             runtime_globals.scene_training_initial_view = "bonus"
             runtime_globals.training_bonus_return = (
                 "specials", {"module_name": special.module.name})
             change_scene("training")
+
+    def _open_event(self, special):
+        """The Event: one pet and an adapter goes straight to the link with
+        the real device; otherwise the Event view (all the pets together,
+        or picking the one that links)."""
+        from core import game_globals
+        from utils import event_communication
+        name = special.module.name
+        pets = event_communication.candidates(game_globals.pet_list, special.module)
+        if special.data.get("mode") == event_communication.SERIAL and len(pets) == 1:
+            reason = event_communication.link_reason(pets[0], special.module)
+            if reason:
+                runtime_globals.game_console.log(f"[Specials] Event: {reason}")
+                runtime_globals.game_sound.play("cancel")
+                return
+            self.change_view("event_link", selected_pets=pets, event_module=name)
+            return
+        self.change_view("event_communication", module_name=name)
 
     def _on_back(self):
         runtime_globals.game_sound.play("cancel")

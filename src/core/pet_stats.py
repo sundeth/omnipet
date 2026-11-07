@@ -138,6 +138,44 @@ def strength_hearts(strength, strength_max, hearts=4) -> int:
     return min(hearts, -(-strength * hearts // int(strength_max)))
 
 
+def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_max=0):
+    """The hearts the status screen draws for *stat* ("hunger", "strength" or
+    "effort"): ``(value, hearts, factor)``, *factor* points filling a heart and
+    half of it a half heart, or None when the device shows no such meter.
+
+    Hunger and Strength: four hearts of 1 point on a module with
+    ``care_fixed_4_hearts``, otherwise one heart per 2 of stomach (1-4) of 2
+    points each, and none for a Digimon without a stomach; a capped Strength
+    (``strength_max``) lights its share of the cap in four hearts. Effort:
+    four hearts of 4 points. (scene_status draws the same with HeartMeter.)
+    """
+    shown = {str(s).strip().lower() for s in visible_stats or []}
+    value = value or 0
+    if stat == "effort":
+        return (value, 4, 4) if "effort" in shown else None
+    if stat not in ("hunger", "strength") or stat not in shown:
+        return None
+    if stat == "strength" and strength_max:
+        return (strength_hearts(value, strength_max), 4, 1)
+    if (stomach or 0) <= 0:
+        return (value, 0, 1)
+    if fixed_four:
+        return (value, 4, 1)
+    return (value, max(1, min(4, int(stomach) // 2)), 2)
+
+
+def heart_fill(value, hearts, factor) -> list:
+    """Each heart of a meter as "full", "half" or "empty", the value rounded
+    up to the next half heart as the status screen's HeartMeter does."""
+    step = factor * 0.5
+    shown = -(-value // step) * step if step > 0 else value
+    fill = []
+    for i in range(hearts):
+        part = shown / factor - i if factor else 0
+        fill.append("full" if part >= 1.0 else "half" if part >= 0.5 else "empty")
+    return fill
+
+
 def parse_visible_stats(raw) -> list:
     """module.json's ``visible_stats``, which is a comma list or a list."""
     if isinstance(raw, str):
@@ -162,6 +200,21 @@ def tracks_trophies(visible_stats) -> bool:
     2026-10-17). The Vital Bracelets do; a training run by a party that
     mixes devices gives them only to those pets."""
     return any(str(s).strip().lower() == "trophies" for s in visible_stats or [])
+
+
+def tracks_experience(visible_stats) -> bool:
+    """Whether a pet earns experience and levels: its module shows
+    "Experience" (owner, 2026-11-05: only the modules that use it, the
+    Digital Monster X and the Pendulum Z). A battle or a quest pays the
+    others none."""
+    return any(str(s).strip().lower() == "experience" for s in visible_stats or [])
+
+
+def shows_stat(visible_stats, name) -> bool:
+    """Whether a device shows the stat *name* ("Hunger", "Strength",
+    "Weight"...) in its module.json ``visible_stats`` (any case)."""
+    name = str(name).strip().lower()
+    return any(str(s).strip().lower() == name for s in visible_stats or [])
 
 
 def tracks_strength(visible_stats) -> bool:

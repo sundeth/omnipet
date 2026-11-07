@@ -145,8 +145,14 @@ pet_sprites = {}
 # Each pet's right-facing frames, {left frame surface: right frame surface}
 # (utils.sprite_utils.pair_right_frames); a frame without one is mirrored.
 pet_sprites_right = {}
-evolution_data = []
-evolution_pet = None
+# Evolutions waiting for the evolution cutscene (records of
+# utils.evolution_shows, or a demo's ui.evolution.EvolutionShow), played in
+# order by scenes.scene_evolution.
+evolution_shows = []
+# Android: the evolutions the party took while the game was away (records of
+# utils.evolution_shows, in the order they happened), offered before the main
+# screen by scenes.scene_away_evolutions.
+away_evolutions = []
 last_headtohead_pattern = random.randint(0, 5)
 special_encounter = []
 # A C'mon Switch close-up on the main game screen: {"pet": ..., "start":

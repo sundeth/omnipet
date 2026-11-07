@@ -129,6 +129,8 @@ class RoundEffectExpiryTests(unittest.TestCase):
         enc.boss, enc.round, enc.area = boss, 2, 1
         enc.is_special_encounter = False
         enc.frame_counter = 0
+        from models.journey import Journey
+        enc.journey = Journey(id="adventure", name="Adventure", module="IC", sequential_rounds=True)
         effects = {"attack": {"amount": 1, "boost_time": 1, "module": "IC", "item_id": "cannon"}}
         with patch.object(game_globals, "battle_effects", effects), \
                 patch.object(runtime_globals, "game_console", SimpleNamespace(log=Mock())), \
@@ -179,23 +181,39 @@ class InventoryTests(unittest.TestCase):
         scene._dispatch_item.assert_not_called()
         scene._show_notes.assert_called_once_with(["Use it before a battle"])
 
-    def test_a_modules_item_asks_which_of_its_digimon(self):
+    # Who gets an item (UI rework 3.0, owner 2026-11-07): the Digimon the
+    # strip lights, i.e. the chosen ones it is for. A plain food (only Hunger
+    # or Strength) feeds them all, whatever their module; an item with a
+    # special effect goes to one, asking which when several could take it.
+
+    def cake(self):
+        """A food with a special effect: the iC's Cake (+Reliability)."""
+        return _item("cake", effect="status_change", status="hunger",
+                     extra_effects=[{"effect": "status_change", "status": "reliability", "amount": 1}])
+
+    def test_an_item_with_a_special_effect_asks_which_of_its_digimon(self):
         scene = self.scene()
         scene._start_pick = Mock()
         ic1, ic2, dmc = self.pet("IC"), self.pet("IC"), self.pet("DMC")
-        item = _item("cake", effect="status_change", status="hunger")
-        self.run_use(scene, item, [ic1, dmc, ic2], selected=[dmc])
+        self.run_use(scene, self.cake(), [ic1, dmc, ic2])
         scene._start_pick.assert_called_once()
-        self.assertEqual(scene._start_pick.call_args.args[1], [ic1, ic2],
-                         "the module's Digimon, whoever is selected")
+        self.assertEqual(scene._start_pick.call_args.args[1], [ic1, ic2], "the module's Digimon")
         scene._dispatch_item.assert_not_called()
 
-    def test_with_one_digimon_of_the_module_it_takes_the_item(self):
+    def test_a_special_item_goes_to_the_one_chosen_digimon_it_is_for(self):
         scene = self.scene()
-        ic1, dmc = self.pet("IC"), self.pet("DMC")
-        self.run_use(scene, _item("cake", effect="status_change", status="hunger"), [ic1, dmc])
+        ic1, ic2, dmc = self.pet("IC"), self.pet("IC"), self.pet("DMC")
+        self.run_use(scene, self.cake(), [ic1, dmc, ic2], selected=[ic1, dmc])
         scene._dispatch_item.assert_called_once()
-        self.assertEqual(scene._dispatch_item.call_args.args[1], [ic1])
+        self.assertEqual(scene._dispatch_item.call_args.args[1], [ic1], "the selection is kept")
+
+    def test_a_plain_food_feeds_every_chosen_digimon_whatever_its_module(self):
+        scene = self.scene()
+        scene._start_pick = Mock()
+        ic1, dmc = self.pet("IC"), self.pet("DMC")
+        self.run_use(scene, _item("meat", effect="status_change", status="hunger"), [ic1, dmc])
+        scene._start_pick.assert_not_called()
+        self.assertEqual(scene._dispatch_item.call_args.args[1], [ic1, dmc])
 
     def test_a_core_food_still_feeds_the_selected_digimon(self):
         scene = self.scene()

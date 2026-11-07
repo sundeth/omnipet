@@ -44,9 +44,11 @@ class GameItem:
     # taken off again.
     reusable: bool = False
     # What an `evolve` item turns a pet into (a monster name on the pet's
-    # version), or the battle.json special encounter an `encounter` item
-    # starts (the enemy's name). "" for neither.
+    # version), or the pet an `encounter` item meets (its name, in a
+    # special or event journey). "" for neither.
     target: str = ""
+    # The journey an `encounter` item's target is in; "" for any.
+    journey: str = ""
     # The lowest stage that can take the item, 0 for any: the iC's
     # hidden-Ultimate items work from Child (3), its Aura on Ultimates (6).
     min_stage: int = 0

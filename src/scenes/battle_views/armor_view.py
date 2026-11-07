@@ -13,7 +13,7 @@ from ui.components.armor_item_list import ArmorItemList
 from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
 from utils.pet_utils import get_selected_pets
-from utils.scene_utils import change_scene
+from utils import evolution_shows
 
 
 class ArmorView:
@@ -241,8 +241,10 @@ class ArmorView:
             runtime_globals.game_sound.play("cancel")
             return
         # An item route may want several uses (the Twin's five Bombs): a
-        # counted use without the evolution yet still spends the item.
-        runtime_globals.game_sound.play("evolution" if evolved else "menu")
+        # counted use without the evolution yet still spends the item. An
+        # evolution plays its cutscene on the way back.
+        if not evolved:
+            runtime_globals.game_sound.play("menu")
         remove_from_inventory(armor_item.id)
         if evolved:
             # Armor Evolution quests (they never moved: nothing reported
@@ -252,9 +254,9 @@ class ArmorView:
         runtime_globals.game_console.log(
             f"[ArmorView] {armor_item.name}: {pet.name} {'evolved' if evolved else 'counted a use'}")
         
-        # Return to game scene
+        # Back to the game, through the evolution's cutscene
         runtime_globals.game_console.log("[ArmorView] Returning to game")
-        change_scene("game")
+        evolution_shows.leave()
     
     def _pet_has_armor_evolution(self, pet):
         """Whether any evolution item the player holds does something for

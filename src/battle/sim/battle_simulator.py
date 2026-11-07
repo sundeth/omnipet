@@ -932,8 +932,8 @@ class ICDevice(DMMDevice):
         Tornado. The weapons numbered 16-19 put their fifth bit in packet
         2's Kind (`IC.WEAPON_HIGH_BIT`), which `pet_to_digimon` sets.
 
-        Ours is the device's for our stage (`IC.MINI_POWER_BY_STAGE`, in
-        `ic_mini_power`). The weapon is our active boost item's `protocol_value`, which
+        Ours is the device's for our slot (`IC.MINI_POWER_BY_SLOT`, else the
+        stage's `IC.MINI_POWER_BY_STAGE`; in `ic_mini_power`). The weapon is our active boost item's `protocol_value`, which
         `pet_to_digimon` reads (`ic_weapon`); 0 is no weapon. A weapon the
         pet can use raises the Power here, as it does on a device
         (`IC.weapon_power`, in `ic_weapon_power`).

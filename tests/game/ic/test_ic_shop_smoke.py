@@ -93,11 +93,17 @@ class ICShopSmoke(unittest.TestCase):
         game = env.game("feeding")
         env.frames(game, 3)
         inventory = game.scene
+        # Every item shows under the "all" filter (the inventory remembers
+        # the last one); USE is the chip on the chosen row (UI rework 3.0).
+        inventory.item_list.set_filter("all", sound=False)
         ids = [row.id for row in inventory.item_list.items]
         self.assertIn(item_id, ids, "the bought item is listed")
         inventory.item_list.set_selected_index(ids.index(item_id))
-        env.frames(game, 2)
-        self.tap(game, inventory.use_button, frames=4)
+        env.frames(game, 12)
+        chip = inventory.item_list.use_chip_rect()
+        self.assertIsNotNone(chip, "the chosen row shows USE")
+        env.tap(game, chip.center)
+        env.frames(game, 4)
         return game
 
     def balance(self):
@@ -168,7 +174,9 @@ class ICShopSmoke(unittest.TestCase):
         pet.evolution_history = ["iC 10X", "Botamon", "Koromon"]
         pet.hunger, weight = 1, pet.weight
         self.use_from_inventory(LEVEL_REVERSE)
-        self.assertEqual((pet.name, pet.stage), ("Koromon", 2))
+        # A random Baby II, not only the one it came from (owner, 2026-11-06).
+        self.assertIn(pet.name, ("Koromon", "Wanyamon", "Budmon"))
+        self.assertEqual(pet.stage, 2)
         self.assertEqual(self.gg.inventory.get(LEVEL_REVERSE, 0), 0, "used up")
         self.assertEqual(pet.weight, min(99, weight + 10), "Weight +10")
         self.assertEqual(pet.hunger, 5, "Hunger +4")

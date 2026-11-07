@@ -25,7 +25,10 @@ together — matched against a recording of the real device:
 
 xros_start is played by the selection screen the moment the player confirms,
 so it covers the gap before this animation is even built; the rest are played
-here as their segments begin.
+here as their segments begin. A form whose temporary evolution names a song
+(its `music`: the module's own music/ file or one of assets/music/) plays
+that song instead
+of the two, its hit on the reveal, faded out as the animation ends.
 
 Optimized for low-power devices: a single canvas holds every cell's
 background (composited once at construction) and every sprite is pre-scaled
@@ -53,10 +56,12 @@ class XrosAnimation:
     SEG_CURTAIN = 3.0   # of SEG_EVOLVED, spent parting the curtains; the
                         # remaining 2.4s is the evolved form standing there
 
-    def __init__(self, selections):
+    def __init__(self, selections, keep_song=False):
         """
         Args:
             selections: list of (pet, temp_evo) for pets that ARE transforming.
+            keep_song: the song goes on after the animation (a battle plays
+                it on for its own length) instead of fading as it ends.
                 Must be called BEFORE apply_temp_evolution so the pets' current
                 sprites are still their pre-evolution forms.
         """
@@ -81,6 +86,20 @@ class XrosAnimation:
         self.t_end = self.t_evolved + int(self.SEG_EVOLVED * fps)
         self.friends_frames = max(1, self.t_pet - self.t_friends)
         self.anim_frames = max(1, self.t_evolved - self.t_anim)
+
+        # The song a transforming form names (the first that does), its hit
+        # on the reveal: started that far in, or after a wait. Evolution
+        # music off (settings), the xros sounds play instead.
+        from ui.evolution import audio
+        self.song, self.song_module = next(
+            ((evo.get("music"), getattr(pet, "module", "")) for pet, evo in selections
+             if audio.evolution_music_on() and audio.song(evo.get("music"), getattr(pet, "module", ""))),
+            ("", ""))
+        offset = audio.song_offset(self.song, self.t_evolved / fps, self.song_module) if self.song else 0.0
+        self._song_from = max(0.0, offset)
+        self._song_frame = int(max(0.0, -offset) * fps)
+        self._song_started = not self.song
+        self._song_faded = not self.song or keep_song
 
         sw, sh = runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT
         cols, rows = self._grid(len(selections), sw, sh)
@@ -197,6 +216,16 @@ class XrosAnimation:
             if beat != self._friend_shown:
                 self._friend_shown = beat
                 runtime_globals.game_sound.play("menu")
+
+        if self.song:
+            from ui.evolution import audio
+            if not self._song_started and f >= self._song_frame:
+                self._song_started = True
+                audio.start_music(self.song, self._song_from, self.song_module)
+            if not self._song_faded and f >= self.t_end - int(0.8 * constants.FRAME_RATE):
+                self._song_faded = True
+                audio.fade_music(800)
+            return
 
         # The slash animation and the reveal each have their own sound, and
         # each segment is exactly as long as its sound.

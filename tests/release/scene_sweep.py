@@ -60,9 +60,8 @@ SCENES = {
     "battle_pvp": ("scenes.scene_battle_pvp", "SceneBattlePvP"),
     "connect": ("scenes.scene_connect", "SceneConnect"),
     "digidex": ("scenes.scene_digidex", "SceneDigidex"),
-    # "evolution": SceneEvolution is reached only from a hard-coded demo in
-    # scene_maingame.start_evolution_sequence that nothing triggers
-    # (runtime_globals.evolution_pet is never set); see release finding UI-10.
+    # "evolution" (the cutscene being rebuilt) is reached only from the main
+    # screen's debug shortcut; see release finding UI-10.
     "freezer": ("scenes.scene_freezerbox", "SceneFreezerBox"),
     "library": ("scenes.scene_library", "SceneLibrary"),
     "collection": ("scenes.scene_collection", "SceneCollection"),

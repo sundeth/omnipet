@@ -3,7 +3,7 @@
 Found by the menu crawl (boot fixture, 2026-10-13): Settings > Change Mode
 reloads the save, every pet becomes a new object, and the selection still
 named the old ones; using an item in Feeding then crashed looking one up in
-the party (scene_inventory._setup_eating_animation). `game_globals.load()`
+the party (scene_inventory._setup_use_animation). `game_globals.load()`
 now clears the selection and `pet_utils.get_selected_pets()` drops pets that
 left the party (frozen, released, reloaded).
 """

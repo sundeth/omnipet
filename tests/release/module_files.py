@@ -21,8 +21,9 @@ Rules, each finding (level, path inside the module, reason):
   mentioned in the module's JSON, after the game's own naming (the bg_
   prefix, day/dusk/night slices and _high, an item's _anim, the _1.._5
   frames of a DigiXros animation, an egg's name for legacy device art), or
-  the code asks for it by name (CODE_NAMES). Any mention counts, so a file
-  this reports is one nothing names;
+  the code asks for it by name (CODE_NAMES; the Event's event_drop_<item
+  sprite> and event_hit_<item sprite>, EVENT_ITEM_ART). Any mention counts,
+  so a file this reports is one nothing names;
 * documentation: never (owner, 2026-10-24: "modules should only contain data
   used in game/module editor, no backups, documentation"). The editor's
   generated pages live in utilities/<MODULE>/documentation/
@@ -70,7 +71,13 @@ DUPLICATE = re.compile(r"( - (copy|copia|cópia)( \(\d+\))?| \(\d+\))(\.[^.]+)?$
 #: Names the code asks a module folder for directly (not named in any JSON).
 CODE_NAMES = {
     "icons": {"minigames"},          # specials_utils: the iC's Minigames special
+    # event_communication_view: the Event's art (frames _1.._5 or alone)
+    "animations": {"event_access", "event_ok", "event_food", "event_train", "event_special_egg"},
 }
+#: The Event's art for a Random Feed item, by the item's sprite name:
+#: event_drop_<sprite> (what comes down in its place), event_hit_<sprite>
+#: (what plays where it lands).
+EVENT_ITEM_ART = re.compile(r"event_(drop|hit)_(.+)")
 FRAME = re.compile(r"\d+R?\.png")
 ATTACK = re.compile(r"\d+(_dot)?\.png")
 SUFFIXES = re.compile(r"(_high|_day|_dusk|_night|_anim|_dot|_[1-5])$")
@@ -206,6 +213,9 @@ def check_module(module_dir):
                     continue
                 keys = name_keys(entry, child)
                 if keys & (strings | CODE_NAMES.get(entry, set())):
+                    continue
+                if entry == "animations" and any(
+                        m and m.group(2) in strings for m in map(EVENT_ITEM_ART.fullmatch, keys)):
                     continue
                 if entry == "backgrounds" and keys & legacy_bg:
                     add("warn", rel, "background not declared in module.json: only an old save "

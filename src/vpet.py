@@ -13,6 +13,7 @@ from input.system_stats import get_system_stats
 from utils.module_utils import load_modules
 from utils.pygame_utils import blit_with_cache, load_misc_sprites
 from utils.asset_utils import image_load
+from scenes.scene_away_evolutions import SceneAwayEvolutions
 from scenes.scene_battle import SceneBattle
 from scenes.scene_battle_pvp import SceneBattlePvP
 from scenes.scene_boot import SceneBoot
@@ -175,10 +176,12 @@ class VirtualPetGame:
         Updates the current scene and handles scene transitions if needed.
         """
         self.scene.update()
-        # A card pack being opened plays over the scene (ui.card_reveal).
+        # A card pack being opened plays over the scene (ui.card_reveal); one
+        # waiting for a scene does not start on a scene being left (the main
+        # screen leaving for an evolution's cutscene).
         from ui.card_reveal import REVEAL
         if REVEAL.pending():
-            REVEAL.update(type(self.scene).__name__)
+            REVEAL.update(None if runtime_globals.game_state_update else type(self.scene).__name__)
 
         # Poll joystick actions (including analog stick directions)
         #for action in runtime_globals.game_input.get_just_pressed_joystick():
@@ -266,7 +269,13 @@ class VirtualPetGame:
         # Only offered while a text field has focus: most scenes take input
         # tuples only, and handing them the raw event raised TypeError in 8 of
         # 21 scenes, so START never arrived from the keyboard there.
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_BACKSPACE and self._text_field_focused():
+        # On Android Return can only come from a keyboard (the phone's own:
+        # its Enter/Done key), so it goes to the field too: mapped to A it
+        # stepped the selected code box instead, and a login code typed and
+        # confirmed with Done was sent one higher (135790 as 135791). On
+        # other platforms Return may be a handheld's A button.
+        field_keys = (pygame.K_BACKSPACE, pygame.K_RETURN) if runtime_globals.IS_ANDROID else (pygame.K_BACKSPACE,)
+        if event.type == pygame.KEYDOWN and event.key in field_keys and self._text_field_focused():
             try:
                 if self.scene.handle_event(event):
                     return
@@ -409,6 +418,10 @@ class VirtualPetGame:
         """
         runtime_globals.game_state_update = False
         state = runtime_globals.game_state
+        # Android: evolutions while the game was away are offered before the
+        # main screen ever draws the evolved pets (scenes.scene_away_evolutions).
+        if state == "game" and runtime_globals.away_evolutions:
+            state = runtime_globals.game_state = "away_evolutions"
 
         scene_mapping = {
             # The error screen's Retry, and its switch to Free Mode, start
@@ -431,6 +444,7 @@ class VirtualPetGame:
             "connect": SceneConnect,
             "digidex": SceneDigidex,
             "evolution": SceneEvolution,
+            "away_evolutions": SceneAwayEvolutions,
             "freezer": SceneFreezerBox,
             "library": SceneLibrary,
             "collection": SceneCollection,
@@ -440,6 +454,14 @@ class VirtualPetGame:
         scene_class = scene_mapping.get(state)
         if scene_class and type(self.scene) is not scene_class:  # Prevent redundant scene switches
             print(f"[Scene] Switching to {scene_class.__name__}")
+            if runtime_globals.IS_ANDROID:
+                # A text field focused in the scene being left would keep the
+                # phone's keyboard open over the next one (after a login, over
+                # the game). A field the new scene focuses opens it again.
+                try:
+                    pygame.key.stop_text_input()
+                except Exception:
+                    pass
             self.scene = scene_class()
 
     def save(self) -> None:

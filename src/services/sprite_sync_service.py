@@ -183,6 +183,8 @@ class SpriteSyncService:
         folder = getattr(module, "folder_path", None)
         if not folder:
             return names
+        # Every enemy is a pet now (journeys); a 1.0 battle.json's rows
+        # still name theirs.
         for fname, key in (("monster.json", "monster"), ("battle.json", "enemies")):
             path = os.path.join(folder, fname)
             try:
@@ -190,7 +192,11 @@ class SpriteSyncService:
                     data = json.load(f)
             except Exception:
                 continue
-            for entry in (data.get(key) or []):
+            entries = data.get(key) or [] if isinstance(data, dict) else []
+            if key == "enemies" and isinstance(data, dict) and data.get("journeys"):
+                entries = [p for j in data["journeys"] for a in j.get("areas") or []
+                           for r in a.get("rounds") or [] for p in r.get("pets") or []]
+            for entry in entries:
                 nm = entry.get("name")
                 if nm and nm not in seen:
                     seen.add(nm)

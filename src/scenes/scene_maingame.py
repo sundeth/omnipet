@@ -15,9 +15,8 @@ from ui.windows.window_background import WindowBackground
 from ui.windows.window_clock import WindowClock
 from ui.windows.window_mainmenu import WindowMenu
 from core import game_globals, runtime_globals
-from utils import ailments
+from utils import ailments, evolution_shows
 import core.constants as constants
-from models.game_evolution_entity import GameEvolutionEntity
 from utils.pet_utils import all_pets_hatched, distribute_pets_evenly, draw_pet_outline, get_selected_pets
 from utils.pygame_utils import blit_with_cache, get_flipped_sprite, get_font
 from utils.sprite_utils import right_facing
@@ -28,13 +27,8 @@ from utils.quest_event_utils import ensure_daily_quests, get_hourly_random_event
 from utils.inventory_utils import add_to_inventory
 from utils.asset_utils import image_load
 from utils import accessory_utils
+from ui.item_use_anim import ItemUseAnimations
 from core import pet_stats
-
-#: The evolution cutscene (scenes.scene_evolution) was an experimental 0.9.x
-#: preview and is not wired in: an evolution plays its jingle and swaps the
-#: sprite in place, and nothing sets runtime_globals.evolution_pet. Kept off
-#: so start_evolution_sequence's hard-coded demo can never run.
-EVOLUTION_CUTSCENE = False
 
 #=====================================================================
 # SceneMainGame
@@ -59,9 +53,6 @@ class SceneMainGame:
         self.pet_selection_index = 0
         # Pet under the mouse cursor (mouse mode only), for the hover outline.
         self.hovered_pet_index = -1
-        self.fade_alpha = 0
-        self.lock_inputs = False
-        self.lock_updates = False
         HEARTS_SIZE = int(8 * runtime_globals.UI_SCALE)
         self.sprites = {
             "heart_empty": pygame.transform.scale(image_load(constants.HEART_EMPTY_ICON_PATH).convert_alpha(), (HEARTS_SIZE, HEARTS_SIZE)),
@@ -73,13 +64,15 @@ class SceneMainGame:
         self.cleaning_x = runtime_globals.SCREEN_WIDTH
         self.cleaning_speed = constants.CLEANING_SPEED * runtime_globals.UI_SCALE * (30 / constants.FRAME_RATE)
         self._hearts_cache = {}
-        self._fade_overlay_cache = None  # Cache fade overlay surface
 
         # A new day draws the XAI number again and drops yesterday's quests;
         # also checked once a second in update().
         roll_over_day()
 
-        self.food_anims = {}  # {pet_index: [frames]} for animated food sprites
+        self.food_anims = {}  # kept for old readers; the animations are item_anims
+        # Items the inventory just gave: meals eaten bite by bite, effects
+        # dropping into the Digimon (ui.item_use_anim)
+        self.item_anims = ItemUseAnimations()
         self.load()
 
         self.frame_counter = 0  # Tracks frames for time updates
@@ -130,6 +123,10 @@ class SceneMainGame:
         self.friend_show = None
         self.friend_show_frames = 0
 
+        # The pet whose `confirm` route was last announced (_offer_pet), so
+        # the offer's call sounds once.
+        self._offer_announced = None
+
         # Cached event sprites to avoid loading/scaling every frame
         self.event_sprites = {
             'alert': None,
@@ -146,8 +143,10 @@ class SceneMainGame:
         """
         Updates all game objects (pets, background, poops, cleaning effect).
         """
-        if self.lock_updates:
-            self.check_evolution_start()
+        # Android: evolutions while the game was away are offered first, before
+        # this screen shows the evolved pets or moves them on.
+        if runtime_globals.away_evolutions and not runtime_globals.game_state_update:
+            change_scene("away_evolutions")
             return
 
         # Increment the frame counter
@@ -163,6 +162,15 @@ class SceneMainGame:
         # Update pets and poops only if necessary
         for pet in game_globals.pet_list:
             pet.update()
+        self.item_anims.update(game_globals.pet_list)
+
+        # A pet that evolved plays its cutscene now, before this screen draws
+        # the new form (utils.evolution_shows); a card pack on screen finishes
+        # first.
+        if evolution_shows.pending() and not runtime_globals.game_state_update:
+            from ui.card_reveal import REVEAL
+            if not REVEAL.active:
+                change_scene("evolution")
 
         for poop in game_globals.poop_list:
             poop.update()
@@ -184,9 +192,6 @@ class SceneMainGame:
         # Show off a Friend just won in a special encounter
         self.update_friend_celebration()
 
-        # Check evolution start
-        self.check_evolution_start()
-
         # Track the pet under the mouse cursor for the hover outline
         # (mouse mode only -- touch has no hover, GPIO/keyboard use the
         # pet-selection highlight instead).
@@ -199,62 +204,6 @@ class SceneMainGame:
         # Update background and game messages
         self.background.update()
         runtime_globals.game_message.update()
-
-    def check_evolution_start(self):
-        """Begins evolution sequence when a pet is ready to evolve (never:
-        see EVOLUTION_CUTSCENE)."""
-        if EVOLUTION_CUTSCENE and runtime_globals.evolution_pet:
-            # Update last input frame so screensaver will dismiss at next draw
-            runtime_globals.last_input_frame = self.frame_counter
-            self.start_evolution_sequence()
-
-    def start_evolution_sequence(self):
-        """Handles the epic evolution sequence based on music timing."""
-        if self.lock_inputs:
-            music_time = runtime_globals.game_sound.get_music_position()
-
-            if music_time >= 5:
-                self.lock_updates = True
-                self.move_evolving_pet_to_center()
-
-            if music_time >= 12:
-                self.fade_out_except_evolving_pet()
-
-            if music_time >= 18:
-                evo = GameEvolutionEntity(
-                    from_name = "MetalGreymon",
-                    from_attribute = "Da",
-                    from_sprite = runtime_globals.pet_sprites[game_globals.pet_list[0]][0],
-                    to_attribute = "Vi",
-                    to_name = "WarGreymon",
-                    to_sprite = runtime_globals.pet_sprites[game_globals.pet_list[1]][0],
-                    stage = 5)
-                
-                runtime_globals.evolution_data = [evo]
-                change_scene("evolution")
-        else:
-            runtime_globals.game_sound.play("evolution_2020")  # 🔥 Start with fade-in
-            self.lock_inputs = True
-
-    def move_evolving_pet_to_center(self):
-        """Moves the evolving pet toward the center of the screen."""
-        pet = runtime_globals.evolution_pet
-        if pet.x < (runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH) // 2:
-            pet.x += 1  # 🔥 Gradually move to center
-            pet.direction = 1
-            pet.set_state("moving")
-        elif pet.x > (runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH) // 2:
-            pet.x -= 1
-            pet.direction = -1
-            pet.set_state("moving")
-        else:
-            pet.x = (runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH) // 2
-            pet.direction = -1
-            pet.set_state("idle")
-
-    def fade_out_except_evolving_pet(self):
-        """Gradually dims the screen, leaving only the evolving pet visible."""
-        self.fade_alpha = min(self.fade_alpha + 5, 255)
 
     def update_cleaning(self) -> None:
         """
@@ -380,7 +329,8 @@ class SceneMainGame:
                 runtime_globals.special_encounter = [game_globals.event.module,
                                                      game_globals.event.area,
                                                      game_globals.event.round,
-                                                     game_globals.event.name]
+                                                     game_globals.event.name,
+                                                     getattr(game_globals.event, "journey", "") or None]
                 change_scene("battle")
                 # Reset event
                 game_globals.event = None
@@ -394,7 +344,8 @@ class SceneMainGame:
                     "name": event.name, "item": event.item,
                     "item_quantity": event.item_quantity,
                     "reward_round": getattr(event, "reward_round", 0)}
-                runtime_globals.special_encounter = [event.module, event.area, event.round, None]
+                runtime_globals.special_encounter = [event.module, event.area, event.round, None,
+                                                     getattr(event, "journey", "") or None]
                 change_scene("battle")
                 game_globals.event = None
                 self.event_stage = 0
@@ -501,27 +452,13 @@ class SceneMainGame:
         except Exception:
             pass
 
-        # Prepare food animations for pets that are eating
+        # The items the inventory just gave (ui.item_use_anim): a meal eaten
+        # bite by bite on the Digimon's chewing frame, an effect dropping into
+        # the Digimon. Every picture is made here, once.
         self.food_anims = {}
-        for pet_index, food_info in getattr(runtime_globals, "game_pet_eating", {}).items():
-            # Use preloaded anim_frames if available, otherwise fallback to icon sprite
-            anim_frames = food_info.get("anim_frames")
-            icon = food_info.get("sprite")
-            if anim_frames and isinstance(anim_frames, list) and len(anim_frames) == 4:
-                frames = anim_frames
-            else:
-                # Fallback: use the icon itself as all frames
-                frames = [icon] * 4
-            # Pre-scale the display frames once — draw_food_anims used to run
-            # pygame.transform.scale on every frame while a pet was eating.
-            # Draw at half the source size (// 8 instead of the old // 4;
-            # max_pets == 4 used to draw them unscaled).
-            scaled_frames = []
-            for f in frames:
-                food_size = f.get_height()
-                food_size = max(1, food_size * max(game_globals.configuration.max_pets, 2) // 8)
-                scaled_frames.append(pygame.transform.scale(f, (food_size, food_size)))
-            self.food_anims[pet_index] = scaled_frames
+        if not hasattr(self, "item_anims"):
+            self.item_anims = ItemUseAnimations()
+        self.item_anims.load(getattr(runtime_globals, "game_pet_eating", {}))
 
         # Also sync last-input-frame when the scene is (re)loaded so screensaver timing is correct
         runtime_globals.last_input_frame = getattr(self, 'frame_counter', 0)
@@ -567,7 +504,7 @@ class SceneMainGame:
 
     def update_mouse_hover(self):
         """Update menu selection based on mouse hover and handle pet area clicks."""
-        if not (runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE) or self.lock_inputs:
+        if runtime_globals.INPUT_MODE != runtime_globals.MOUSE_MODE:
             return
 
         mouse_pos = runtime_globals.game_input.get_mouse_position()
@@ -706,6 +643,8 @@ class SceneMainGame:
         show_hearts = runtime_globals.show_hearts
 
         for i, pet in enumerate(pets):
+            if self.item_anims.hides(i):
+                continue            # a devolution draws its forms there (ui.item_use_anim)
             self.draw_pet(surface, pet, i, selected_pets, show_hearts)
 
         # Draw poops only if present
@@ -716,12 +655,6 @@ class SceneMainGame:
         # Draw cleaning animation only if active
         if self.cleaning:
             self.draw_cleaning(surface)
-
-        # Draw fade overlay and evolved pets only if fading
-        if self.lock_inputs and self.fade_alpha > 0:
-            self.draw_fade_overlay(surface)
-            for i, pet in enumerate(pets):
-                self.draw_pet_evolved(surface, pet, i)
 
         # Draw food animation for eating pets
         self.draw_food_anims(surface)
@@ -736,8 +669,64 @@ class SceneMainGame:
         # Draw event animations and alerts
         self.draw_events(surface)
 
+        # An evolution offer waiting for the player (the Mini Xros Wars)
+        self.draw_offer(surface)
+
         # Draw game messages last
         runtime_globals.game_message.draw(surface)
+
+    def _offer_pet(self):
+        """The first pet holding an evolution offer (GamePet.evolution_offer,
+        a met `confirm` route), or None. An event or a dying pet comes first."""
+        if self.event_stage > 0 or any(getattr(p, "dying", False) for p in game_globals.pet_list):
+            return None
+        return next((p for p in game_globals.pet_list if getattr(p, "evolution_offer", None)), None)
+
+    def draw_offer(self, surface: pygame.Surface) -> None:
+        """The Mini Xros Wars' question after a win over a material: DigiXros
+        into the route's form (A) or not (B)."""
+        pet = self._offer_pet()
+        if pet is None:
+            self._offer_announced = None
+            return
+        if self._offer_announced is not pet:
+            self._offer_announced = pet
+            runtime_globals.game_sound.play("need_attention")
+        from ui import ui_constants
+        scale = runtime_globals.UI_SCALE
+        lines = [("DIGIXROS?", ui_constants.GREEN),
+                 (str(pet.evolution_offer.get("to", "")), (255, 255, 255)),
+                 ("A: YES   B: NO", (255, 255, 255))]
+        font = get_font(runtime_globals.FONT_SIZE_MEDIUM)
+        rendered = [font.render(text, True, colour) for text, colour in lines]
+        pad = int(8 * scale)
+        width = max(r.get_width() for r in rendered) + 2 * pad
+        height = sum(r.get_height() for r in rendered) + 2 * pad
+        box = pygame.Rect(0, 0, width, height)
+        box.center = (runtime_globals.SCREEN_WIDTH // 2, runtime_globals.SCREEN_HEIGHT // 2)
+        panel = pygame.Surface(box.size, pygame.SRCALPHA)
+        panel.fill((0, 0, 0, 200))
+        surface.blit(panel, box.topleft)
+        pygame.draw.rect(surface, ui_constants.GREEN, box, max(1, int(2 * scale)))
+        y = box.top + pad
+        for r in rendered:
+            surface.blit(r, (box.centerx - r.get_width() // 2, y))
+            y += r.get_height()
+
+    def _answer_offer(self, event_type) -> bool:
+        """A takes the offered evolution, B declines it (GamePet.accept_offer,
+        decline_offer). True when the press was the answer."""
+        pet = self._offer_pet()
+        if pet is None or event_type not in ("A", "LCLICK", "B", "RCLICK"):
+            return False
+        runtime_globals.game_sound.play("menu")
+        if event_type in ("A", "LCLICK"):
+            runtime_globals.game_console.log(f"[Xros] {pet.name} accepted {pet.evolution_offer.get('to')}")
+            pet.accept_offer()
+        else:
+            runtime_globals.game_console.log(f"[Xros] {pet.name} declined {pet.evolution_offer.get('to')}")
+            pet.decline_offer()
+        return True
 
     def draw_pet(self, surface: pygame.Surface, pet, index: int, selected_pets: set, show_hearts: bool) -> None:
         """
@@ -793,49 +782,13 @@ class SceneMainGame:
             pet_x = (24 * runtime_globals.UI_SCALE) + (runtime_globals.SCREEN_HEIGHT - runtime_globals.PET_HEIGHT) // 2
             surface.blit(wash_sprite, (self.cleaning_x, pet_x - (wash_sprite.get_height() - runtime_globals.PET_HEIGHT)))
 
-    def draw_fade_overlay(self, surface: pygame.Surface) -> None:
-        """
-        Draws the fade overlay, caching the surface for efficiency.
-        """
-        if not self._fade_overlay_cache:
-            fade_overlay = pygame.Surface((runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT))
-            fade_overlay.fill((0, 0, 0))
-            self._fade_overlay_cache = fade_overlay
-        if self._fade_overlay_cache.get_alpha() != self.fade_alpha:
-            self._fade_overlay_cache.set_alpha(self.fade_alpha)
-        blit_with_cache(surface, self._fade_overlay_cache, (0, 0))
-
     def draw_food_anims(self, surface: pygame.Surface) -> None:
         """
-        Draws food animations for eating pets.
+        Draws the item animations (ui.item_use_anim): meals being eaten,
+        effects working on the Digimon. Kept clear of the menu icons.
         """
-        game_pet_eating = getattr(runtime_globals, "game_pet_eating", None)
-        if game_pet_eating:
-            for idx, pet in enumerate(game_globals.pet_list):
-                if idx in game_pet_eating and pet.state == "eat":
-                    anim_frames = self.food_anims.get(idx)
-                    if anim_frames:
-                        frame_duration = game_globals.configuration.frame_rate
-                        total_frames = 4
-                        total_anim_time = frame_duration * total_frames
-                        # Clamp frame_idx to last frame if animation_counter exceeds total_anim_time
-                        if pet.animation_counter >= total_anim_time:
-                            frame_idx = total_frames - 1
-                        else:
-                            frame_idx = (pet.animation_counter // frame_duration) % total_frames
-                        # Frames are pre-scaled in load()
-                        food_sprite = anim_frames[frame_idx]
-                        x = pet.x
-                        # Prevent food from overlapping menu icons
-                        y_offset = 20 * runtime_globals.UI_SCALE if game_globals.showClock else 5 * runtime_globals.UI_SCALE
-                        y_min = y_offset + 2 * runtime_globals.MENU_ICON_SIZE
-                        food_size = food_sprite.get_height()
-                        y = max(y_min, pet.y - (food_size // 2))
-                        surface.blit(food_sprite, (x, y))
-                elif idx in self.food_anims:
-                    # Clean up if pet is no longer eating
-                    game_pet_eating.pop(idx, None)
-                    self.food_anims.pop(idx, None)
+        y_offset = 20 * runtime_globals.UI_SCALE if game_globals.showClock else 5 * runtime_globals.UI_SCALE
+        self.item_anims.draw(surface, game_globals.pet_list, y_offset + 2 * runtime_globals.MENU_ICON_SIZE)
 
     def draw_events(self, surface: pygame.Surface) -> None:
         """
@@ -953,10 +906,6 @@ class SceneMainGame:
 
         blit_with_cache(surface, heart_surface, (x, y))
 
-    def plays_own_input_sounds(self):
-        """Input is locked while an evolution plays: no answer to each press."""
-        return bool(getattr(self, "lock_inputs", False))
-
     def handle_event(self, event) -> None:
         """
         Handles keyboard and GPIO button inputs in the main game scene.
@@ -976,19 +925,13 @@ class SceneMainGame:
             self._ss_active = False
             return
 
-        if self.lock_inputs:
-            return
-
-        # A press answers each pet's standing evolution call
-        # (GamePet.answer_call); a pointer that only moves does not.
-        if event_type not in self.PASSIVE_INPUTS:
-            for pet in game_globals.pet_list:
-                if getattr(pet, "evolution_call", 0) > 0:
-                    pet.answer_call("evolution")
-
         # Any input ends a C'mon Switch close-up, and does nothing else.
         if accessory_utils.closeup_active():
             accessory_utils.end_closeup()
+            return
+
+        # An evolution offer takes A or B as its answer, and nothing else.
+        if self._answer_offer(event_type):
             return
 
         # Handle mouse/touch clicks in pet area to toggle hearts view and menu
@@ -1106,15 +1049,16 @@ class SceneMainGame:
 
     def handle_debug_keys(self, event_type) -> None:
         """
-        Debugging shortcut (F12).
+        Debugging shortcuts (debug mode): F11 plays the evolution cutscene
+        with a stand-in pair (ui.evolution.demo_show), F12 opens the debug
+        scene.
         """
-        # F11 opened a test scene that no longer exists (no "test" in the
-        # scene map); off for the release.
-        # if event_type == "F11":
-        #     # Open test scene
-        #     runtime_globals.game_sound.play("menu")
-        #     change_scene("test")
-        #     runtime_globals.game_console.log("[DEBUG] Opening test scene")
+        if event_type == "F11" and game_globals.configuration.debug_mode:
+            from ui.evolution import demo_show
+            runtime_globals.evolution_shows = [demo_show()]
+            runtime_globals.game_sound.play("menu")
+            change_scene("evolution")
+            runtime_globals.game_console.log("[DEBUG] Playing the evolution cutscene demo")
         if event_type == "F12" and game_globals.configuration.debug_mode:
             # Open debug scene
             runtime_globals.game_sound.play("menu")
@@ -1293,14 +1237,24 @@ class SceneMainGame:
 
     def start_cleaning(self) -> None:
         """
-        Starts the screen cleaning action if there are poops.
+        Starts the screen cleaning action if there are poops. A device that
+        refuses to flush while the Digimon sleeps (`care_flush_blocked_sleeping`:
+        the Digimon Mini) refuses it while every pet sleeps on one.
         """
-        if not game_globals.poop_list:
+        if not game_globals.poop_list or not self._can_flush():
             runtime_globals.game_sound.play("cancel")
             return
         runtime_globals.game_sound.play("menu")
         self.cleaning = True
         self.cleaning_x = runtime_globals.SCREEN_WIDTH
+
+    @staticmethod
+    def _can_flush() -> bool:
+        """A pet awake, or a sleeping one whose module does not refuse it."""
+        pets = [p for p in game_globals.pet_list if p.state != "dead"]
+        return not pets or any(
+            p.state != "nap" or not getattr(get_module(p.module), "care_flush_blocked_sleeping", False)
+            for p in pets)
 
     def heal_sick_pets(self) -> None:
         """

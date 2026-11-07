@@ -821,36 +821,32 @@ class SceneTutorial:
         # Height should match the button, not full pet list
         self.focus.focus_on(174, 7, 42, 44)
     
+    def _inventory_rect(self, getter, *args, fallback=None):
+        """A part of the inventory where it is drawn (TutorialInventory's
+        get_*_rect: the reworked inventory, UI rework 3.0), else *fallback*."""
+        method = getattr(self.embedded_scene, getter, None)
+        return tuple(method(*args)) if method else fallback
+
     def _focus_item_list(self):
         """Focus on the item list in Inventory scene."""
-        # Item list at x=0, y=27, width=156, height=176
-        self.focus.focus_on(0, 27, 156, 176)
-    
+        self.focus.focus_on(*self._inventory_rect("get_item_list_rect", fallback=(0, 27, 156, 176)))
+
     def _focus_description_panel(self):
-        """Focus on the description panel in Inventory scene."""
-        # Text panel at x=158, y=24, width=78, height=106
-        self.focus.focus_on(158, 24, 78, 106)
-    
+        """Focus on the description (the bar along the bottom)."""
+        self.focus.focus_on(*self._inventory_rect("get_description_panel_rect", fallback=(158, 24, 78, 106)))
+
     def _focus_first_item_and_use(self):
-        """Focus on first item and USE button in Inventory scene."""
-        # Item list at x=0, y=27, width=156, height=176
-        # items_rect.y = arrow_size(12) + 2*margin(4) = 16 relative to list
-        # First item global y = 27 + 16 = 43, height=31
-        # USE button at x=158, y=134, width=80, height=23
+        """Focus on the first item and its USE in Inventory scene."""
         self.focus.focus_on_multiple([
-            (0, 43, 156, 31),    # First item slot
-            (158, 134, 80, 23)   # USE button
+            self._inventory_rect("get_first_item_rect", fallback=(0, 43, 156, 31)),
+            self._inventory_rect("get_use_button_rect", 0, fallback=(158, 134, 80, 23)),
         ])
-    
+
     def _focus_second_item_and_use(self):
-        """Focus on second item and USE button in Inventory scene."""
-        # Item list at x=0, y=27, width=156, height=176
-        # items_rect.y = 16 relative to list, first item at y=43
-        # Second item at y=43 + 31 (item) + 7 (spacing) = 81, height=31
-        # USE button at x=158, y=134, width=80, height=23
+        """Focus on the second item and its USE in Inventory scene."""
         self.focus.focus_on_multiple([
-            (0, 81, 156, 31),    # Second item slot
-            (158, 134, 80, 23)   # USE button
+            self._inventory_rect("get_second_item_rect", fallback=(0, 81, 156, 31)),
+            self._inventory_rect("get_use_button_rect", 1, fallback=(158, 134, 80, 23)),
         ])
     
     def _focus_dummy_training(self):

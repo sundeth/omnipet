@@ -13,11 +13,19 @@ A module's specials, in the order the hub lists them:
                 module's ``icons/minigames.png``. Offered only while one of
                 the pets that would play is an iC Digimon (the training
                 scene's BONUS button follows the same rule).
+* ``event``     the Digimon Twin's Event Communication (module.json
+                ``event_communication``), shown while one of the module's
+                pets is in the party; ``data["mode"]`` is how it links
+                (utils.event_communication.mode): with a serial adapter
+                plugged in, one pet with a real Twin; else two or more of
+                them together; one pet and no adapter shows it disabled.
+                Its icon is the module's ``icons/event.png``, else the gift
+                box.
 
 Only the modules of the current party's pets are listed, each once, in party
 order, and only when it offers something. Another kind of special (the
-Digimon Twin's Event Communications, the Accel's features) is one more block
-in `module_specials` and one more branch in `SpecialsView._open`.
+Accel's features) is one more block in `module_specials` and one more branch
+in `SpecialsView._open`.
 """
 
 import os
@@ -25,13 +33,14 @@ from dataclasses import dataclass, field
 
 from battle.ic_attacks import is_ic_module, is_ic_native
 from core import game_globals, runtime_globals
-from utils import currency_utils
+from utils import currency_utils, event_communication
 from utils.pet_utils import get_training_targets
 
 #: The icon a special uses when its module names none.
 GENERIC_ICONS = {
     "shop": os.path.join("assets", "ui", "Specials_Shop_1.png"),
     "password": os.path.join("assets", "ui", "Specials_Password_1.png"),
+    "event": os.path.join("assets", "Gift.png"),
 }
 
 
@@ -43,6 +52,9 @@ class Special:
     description: str
     icon_path: str
     data: dict = field(default_factory=dict)
+    #: False shows the tile greyed and refuses it (an Event with nothing to
+    #: link with).
+    enabled: bool = True
 
 
 def _module_icon(module, name, kind):
@@ -90,6 +102,15 @@ def module_specials(module) -> list:
         specials.append(Special(
             "minigames", module, "Minigames", "Play the iC's own minigames.",
             _module_icon(module, "minigames", "minigames")))
+    mode = event_communication.mode(game_globals.pet_list, module)
+    if mode != event_communication.NONE:
+        description = {
+            event_communication.SERIAL: "Event Communication with a real device.",
+            event_communication.LOCAL: "Event Communication among its Digimon.",
+        }.get(mode, "Needs a second Digimon or a connected adapter.")
+        specials.append(Special(
+            "event", module, "Event", description, _module_icon(module, "event", "event"),
+            {"mode": mode}, enabled=mode != event_communication.OFFLINE))
     return specials
 
 

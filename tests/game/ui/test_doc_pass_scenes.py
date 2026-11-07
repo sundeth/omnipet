@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
 """Scene fixes from the 2026-10-22 documentation pass
-(utilities/claude/docs/doc-pass-findings-2026-10-22.md), in the running game.
+(utilities/claude/docs/archive/doc-pass-findings-2026-10-22.md), in the running game.
 
-1   the evolution cutscene: never started from the main screen, and reached
-    without an evolution it goes back to the game; with one it plays its
-    stage-3 sequence through (it raised NameError on UI_SCALE,
-    FONT_SIZE_MEDIUM, SCREEN_WIDTH...)
+(1, the first evolution cutscene, went with the scene on 2026-10-27.)
 7   A on a Library quest panel that can be claimed claims it
 8   a new day while the main screen or the Library stays open deals the
     day's quests
@@ -61,53 +58,6 @@ class DocPassScenes(unittest.TestCase):
         pet = GamePet(dict(records[0], module=module))
         pet.hunger = pet.strength = 4
         return pet
-
-    # ------------------------------------------------------------ 1
-    def test_the_evolution_cutscene_is_never_started(self):
-        from scenes import scene_maingame
-        self.assertFalse(scene_maingame.EVOLUTION_CUTSCENE)
-        game = self.env.game("game")
-        self.rg.evolution_pet = self.gg.pet_list[0]
-        try:
-            self.env.frames(game, 5)
-        finally:
-            self.rg.evolution_pet = None
-        self.assertEqual(type(game.scene).__name__, "SceneMainGame")
-        self.assertNotEqual(self.rg.game_state, "evolution")
-
-    def test_the_evolution_scene_without_an_evolution_goes_back(self):
-        from scenes.scene_evolution import SceneEvolution
-        self.rg.evolution_data, self.rg.evolution_pet = [], None
-        game = self.env.game("evolution", SceneEvolution)
-        self.env.frames(game, 3)
-        self.assertEqual(type(game.scene).__name__, "SceneMainGame")
-        self.assertEqual(self.env.error_logs(), [])
-
-    def test_the_evolution_scene_plays_through_without_name_errors(self):
-        from models.game_evolution_entity import GameEvolutionEntity
-        from scenes.scene_evolution import SceneEvolution
-        a, b = self.gg.pet_list[0], self.gg.pet_list[1]
-        # Stage 3's sequence. The Ultimate ("mega") sequence is unfinished:
-        # it calls a replace_pixel that was never written (unreachable).
-        for stage in (3,):
-            with self.subTest(stage=stage):
-                self.env.reset()
-                a, b = self.gg.pet_list[0], self.gg.pet_list[1]
-                a.stage = stage
-                self.rg.evolution_pet = a
-                self.rg.evolution_data = [GameEvolutionEntity(
-                    from_name=a.name, from_attribute=a.attribute,
-                    from_sprite=self.rg.pet_sprites[a][0], to_attribute=b.attribute,
-                    to_name=b.name, to_sprite=self.rg.pet_sprites[b][0], stage=stage)]
-                try:
-                    game = self.env.game("evolution", SceneEvolution)
-                    for _ in range(1500):
-                        if type(game.scene).__name__ != "SceneEvolution":
-                            break
-                        self.env.frames(game, 1)
-                finally:
-                    self.rg.evolution_pet, self.rg.evolution_data = None, []
-                self.assertEqual(type(game.scene).__name__, "SceneMainGame", "the scene never ended")
 
     # ------------------------------------------------------------ 7
     def test_a_on_a_claimable_quest_panel_claims_it(self):

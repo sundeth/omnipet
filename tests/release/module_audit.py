@@ -53,10 +53,20 @@ TEMP_FRAMES = frozenset({0})
 #: attack motion, shot, defeat); missing ones fall back (FRAME_FALLBACKS).
 BATTLE_FRAMES = frozenset({0, 1, 3, 4, 5, 6, 14})
 UNRAISABLE = ("Unobtainable", "Friend")
-#: Route keys that are not a requirement (they name, flavour or redirect the route).
+#: Route keys that are not a requirement (they name, flavour or redirect the route,
+#: or say how it is shown: its cutscene and that cutscene's song).
 NON_CRITERIA = {"to", "version", "jogress", "jogress_name", "jogress_version", "jogress_stage",
-                "jogress_attribute", "jogress_prefix"}
+                "jogress_attribute", "jogress_prefix", "cutscene", "music"}
 TIMER_EXEMPT = {"jogress", "item", "at_death", "defeat_tag", "special_encounter"}
+#: The cutscenes a route may choose, by the kind of route, and each kind's
+#: default (left out when chosen): utils.evolution_shows.CUTSCENES and
+#: DEFAULT_CUTSCENES, which a test keeps this in step with.
+ROUTE_CUTSCENES = {
+    "evolution": {"night", "day", "dark", "holy", "demon", "dud", "virus", "gcell", "x_antibody"},
+    "item": {"item", "armor", "holy", "dark"},
+    "jogress": set(),
+}
+DEFAULT_ROUTE_CUTSCENES = {"evolution": "", "item": "item", "jogress": ""}
 
 
 DATABASE = os.environ.get("DIGIMON_DB_JSON", r"E:/Digimon Database/output/digimon.json")
@@ -102,7 +112,9 @@ class Module:
         self.dir = os.path.join(MODULES, name)
         self.meta = load(os.path.join(self.dir, "module.json"), default={}) or {}
         self.monsters = load(os.path.join(self.dir, "monster.json"), "monster", []) or []
-        self.enemies = load(os.path.join(self.dir, "battle.json"), "enemies", []) or []
+        battle = load(os.path.join(self.dir, "battle.json"), default={}) or {}
+        #: battle.json's journeys (format 2; utilities/claude/docs/journeys.md)
+        self.journeys = battle.get("journeys", []) if isinstance(battle, dict) else []
         self.items = load(os.path.join(self.dir, "item.json"), "item", []) or []
         self.quests = load(os.path.join(self.dir, "quests.json"), "quests", []) or []
         events = load(os.path.join(self.dir, "events.json"), default={}) or {}
@@ -121,6 +133,12 @@ class Module:
         for m in self.monsters:
             self.by_key.setdefault((m.get("name"), m.get("version")), m)
             self.by_name[m.get("name")].append(m)
+        #: Every round pet as a 1.0-style enemy row (its pet's stats with the
+        #: round's overrides and prizes, its journey), for the checks written
+        #: over rows; a 1.0 battle.json's own rows.
+        self.enemies = (journey_rows(self) if self.journeys else
+                        battle.get("enemies", []) if isinstance(battle, dict) else
+                        battle if isinstance(battle, list) else [])
         self.item_names = {i.get("name") for i in self.items if i.get("name")}
         self.unlock_names = {u.get("name") for u in self.unlocks if u.get("name")}
         self.visible = {s.strip().lower() for s in (self.meta.get("visible_stats") or "").split(",") if s.strip()}
@@ -134,6 +152,43 @@ class Module:
         self.code_pets = {(c.get("pet"), c.get("version")) for c in self.codes if c.get("type") == "pet"}
         self.adventure_areas = sorted({e.get("area") for e in self.enemies
                                        if not e.get("special_encounter") and e.get("area") is not None})
+
+
+def journey_rows(mod):
+    """*mod*'s round pets as enemy rows: name, version (the device it is for,
+    else its pet's), area, round, journey, special_encounter (any journey but
+    an adventure), the pet's stage/attribute/attacks, power/hp/handicap with
+    the round's overrides, the round's first item, pack, unlock and currency
+    prizes, the area's fee on its first round."""
+    rows = []
+    for j in mod.journeys:
+        special = j.get("type") != "adventure"
+        for a in j.get("areas") or []:
+            first = (a.get("rounds") or [{}])[0].get("round")
+            for r in a.get("rounds") or []:
+                prizes = r.get("prizes") or []
+                prize = {kind: next((p for p in prizes if p.get("type") == kind), None)
+                         for kind in ("item", "card_pack", "unlock", "currency")}
+                for p in r.get("pets") or []:
+                    pet = mod.by_key.get((p.get("name"), p.get("version"))) or \
+                        (mod.by_name.get(p.get("name")) or [{}])[0]
+                    rows.append(dict(
+                        name=p.get("name"),
+                        version=p["device_version"] if p.get("device_version") is not None else p.get("version"),
+                        pet_version=p.get("version"), area=a.get("area"), round=r.get("round"),
+                        journey=j.get("id"), special_encounter=special, boss=bool(r.get("boss")),
+                        friend=bool(p.get("friend")), stage=pet.get("stage"), attribute=pet.get("attribute"),
+                        power=p.get("power", pet.get("power")), hp=p.get("hp", pet.get("hp")),
+                        atk_main=pet.get("atk_main"), atk_alt=pet.get("atk_alt"), atk_alt_2=pet.get("atk_alt_2"),
+                        handicap=p.get("handicap", 0), attack_pattern=p.get("attack_pattern"),
+                        prize=(prize["item"] or {}).get("name"),
+                        prize_chance=(prize["item"] or prize["card_pack"] or {}).get("chance", 100),
+                        prize_card_pack=(prize["card_pack"] or {}).get("name"),
+                        unlock=(prize["unlock"] or {}).get("name"),
+                        currency=(prize["currency"] or {}).get("name") or (a.get("currency") if r.get("round") == first else None),
+                        currency_reward=(prize["currency"] or {}).get("amount", 1) if prize["currency"] else 0,
+                        currency_cost=a.get("entry_cost", 0) if r.get("round") == first else 0))
+    return rows
 
 
 def sname(mod, name):
@@ -614,7 +669,9 @@ class Audit:
                 self.add("MOD-06", sev, label, f"a route needs training ({', '.join(needs_training)}), "
                                                "but with no atk_main it cannot train")
             evos = [e for e in m.get("evolve") or [] if not is_jogress(e)]
-            if evos and not m.get("time"):
+            # Only a route on the timer needs one: defeat and death routes
+            # are tried at once (XWM's forms have nothing else).
+            if any(not (TIMER_EXEMPT & set(e)) for e in evos) and not m.get("time"):
                 missing.append("time")
             # A password copymon (codes.json pet) is a battle record on the
             # device: no evolutions and no care times are its data (PEN20
@@ -706,25 +763,91 @@ class Audit:
                          f"but neither {count_key} nor {timer_key} can kill")
 
     # ------------------------------------------------------------------ MOD-09/10
+    def journeys(self):
+        """JRN-01..06: the journeys themselves (utilities/claude/docs/journeys.md)."""
+        mod = self.mod
+        ids = [j.get("id") for j in mod.journeys]
+        for jid in ids:
+            if not jid or not re.fullmatch(r"[a-z0-9_]+", str(jid)):
+                self.add("JRN-01", "error", f"journey {jid!r}", "an id is lower case letters, digits and _")
+            elif ids.count(jid) > 1:
+                self.add("JRN-01", "error", f"journey {jid}", "id used twice")
+        known = set(ids)
+
+        def ref(label, jid):
+            if jid and jid not in known:
+                self.add("JRN-03", "error", label, f"journey '{jid}' does not exist")
+        for e in mod.events:
+            ref(f"event {e.get('name')}", e.get("journey"))
+        for d in mod.devices or []:
+            for jid in d.get("journeys") or []:
+                ref(f"device {d.get('name')}", jid)
+        for u in mod.unlocks:
+            ref(f"unlock {u.get('name')}", u.get("journey"))
+        for i in mod.items:
+            ref(f"item {i.get('name')}", i.get("journey"))
+        for c in mod.codes:
+            ref(f"code {c.get('name')}", c.get("journey"))
+        for group in (mod.cards or {}).get("effects") or [] if isinstance(mod.cards, dict) else []:
+            for eff in group.get("effects") or []:
+                ref(f"card effect {group.get('value')}", eff.get("journey"))
+
+        currencies = {c.get("name") for c in mod.currencies}
+        pack_ids = {p.get("id") for p in (mod.cards or {}).get("packs") or []} if isinstance(mod.cards, dict) else set()
+        for j in mod.journeys:
+            for a in j.get("areas") or []:
+                label = f"{j.get('id')} area {a.get('area')}"
+                rounds = a.get("rounds") or []
+                if j.get("type") == "special" and len(rounds) > 1:
+                    self.add("JRN-04", "warn", label, f"a special journey has one round per area ({len(rounds)})")
+                if a.get("entry_cost") and a.get("currency") not in currencies:
+                    self.add("JRN-06", "error", label, f"entry fee in unknown currency '{a.get('currency')}'")
+                for r in rounds:
+                    rlabel = f"{label} round {r.get('round')}"
+                    pets = r.get("pets") or []
+                    if r.get("feeding") and pets:
+                        self.add("JRN-05", "error", rlabel, "a feeding stop has no pets")
+                    if not r.get("feeding") and not pets:
+                        self.add("JRN-05", "error", rlabel, "a round without pets")
+                    for p in pets:
+                        if (p.get("name"), p.get("version")) not in mod.by_key:
+                            self.add("JRN-02", "error", rlabel,
+                                     f"{p.get('name')} v{p.get('version')} is not in monster.json")
+                    for prize in r.get("prizes") or []:
+                        kind, name = prize.get("type"), prize.get("name")
+                        unknown = ((kind == "item" and name not in mod.item_names)
+                                   or (kind == "currency" and name not in currencies)
+                                   or (kind == "card_pack" and name not in pack_ids)
+                                   or kind not in ("item", "currency", "unlock", "card_pack"))
+                        if unknown:
+                            self.add("JRN-06", "error", rlabel, f"prize {kind} '{name}' does not exist")
+
     def enemies(self):
         mod = self.mod
-        if mod.meta.get("adventure_mode") and not [e for e in mod.enemies if not e.get("special_encounter")]:
-            self.add("BAT-01", "error", "battle.json", "adventure_mode is on but there are no adventure enemies")
-        rounds = collections.defaultdict(set)
-        for e in mod.enemies:
-            if e.get("special_encounter"):
-                continue
-            rounds[e.get("area")].add(e.get("round"))
-        areas = sorted(a for a in rounds if isinstance(a, int))
-        if areas:
-            gaps = sorted(set(range(areas[0], areas[-1] + 1)) - set(areas))
-            if gaps:
-                self.add("MOD-09", "warn", "areas", f"area numbers skipped: {gaps}")
-        for a in areas:
-            r = sorted(x for x in rounds[a] if isinstance(x, int))
-            gaps = sorted(set(range(1, r[-1] + 1)) - set(r)) if r else []
-            if gaps:
-                self.add("MOD-09", "error", f"area {a}", f"rounds missing: {gaps} (has 1..{r[-1]})")
+        # Each adventure journey's areas and rounds (feeding stops count as
+        # rounds); a 1.0 battle.json's from its rows.
+        layouts = []
+        for j in mod.journeys:
+            if j.get("type") == "adventure":
+                layouts.append((f"{j.get('id')} ", {a.get("area"): {r.get("round") for r in a.get("rounds") or []}
+                                                    for a in j.get("areas") or []}))
+        if not mod.journeys:
+            rounds = collections.defaultdict(set)
+            for e in mod.enemies:
+                if not e.get("special_encounter"):
+                    rounds[e.get("area")].add(e.get("round"))
+            layouts.append(("", rounds))
+        for prefix, rounds in layouts:
+            areas = sorted(a for a in rounds if isinstance(a, int))
+            if areas:
+                gaps = sorted(set(range(areas[0], areas[-1] + 1)) - set(areas))
+                if gaps:
+                    self.add("MOD-09", "warn", f"{prefix}areas", f"area numbers skipped: {gaps}")
+            for a in areas:
+                r = sorted(x for x in rounds[a] if isinstance(x, int))
+                gaps = sorted(set(range(1, r[-1] + 1)) - set(r)) if r else []
+                if gaps:
+                    self.add("MOD-09", "error", f"{prefix}area {a}", f"rounds missing: {gaps} (has 1..{r[-1]})")
         # per version: does every version reach the same rounds? (another version may stand in)
         seen = set()
         for e in mod.enemies:
@@ -902,6 +1025,44 @@ class Audit:
                 self.add("MOD-15", "error", label, f"card pack {pack} is not in cards.json")
             if card and card not in card_ids:
                 self.add("MOD-15", "error", label, f"card {card} is not in cards.json")
+        # Songs (module.json's and each temporary evolution's) are names:
+        # the module's own music/<name>, else the game's assets/music/<name>.
+        def song_names(folder):
+            if not os.path.isdir(folder):
+                return set()
+            return {os.path.splitext(f)[0] for f in os.listdir(folder)
+                    if os.path.splitext(f)[1].lower() in (".ogg", ".wav", ".mp3")}
+        songs = song_names(os.path.join(mod.dir, "music")) | song_names(os.path.join(ASSETS, "music"))
+        where = "the module's music/ or assets/music/"
+        for field in ("evolution_music", "evolution_music_jogress", "evolution_music_item"):
+            key = mod.meta.get(field)
+            if key and key not in songs:
+                self.add("MOD-15", "error", f"module.json {field}", f"song '{key}' is not in {where}")
+        if mod.meta.get("evolution_music_digimental"):
+            self.add("MOD-15", "warn", "module.json evolution_music_digimental",
+                     "not read: an armor evolution plays evolution_music_item")
+        for m in mod.monsters:
+            for t in m.get("temporary-evolution") or []:
+                if t.get("music") and t["music"] not in songs:
+                    self.add("MOD-15", "error", f"{m.get('name')} v{m.get('version')} > {t.get('to')}",
+                             f"temporary evolution song '{t['music']}' is not in {where}")
+            # A route's cutscene, and with one chosen its song (a death or
+            # DigiSoul DNA route plays its own, whatever it names).
+            for e in m.get("evolve") or []:
+                label = f"{m.get('name')} v{m.get('version')} > {e.get('to')}"
+                group = "jogress" if is_jogress(e) else "item" if e.get("item") else "evolution"
+                choice = str(e.get("cutscene") or "")
+                chosen = bool(choice) and choice in ROUTE_CUTSCENES[group] and choice != DEFAULT_ROUTE_CUTSCENES[group]
+                if choice and choice not in ROUTE_CUTSCENES[group]:
+                    offered = ", ".join(sorted(ROUTE_CUTSCENES[group])) or "none yet"
+                    self.add("MOD-15", "warn", label,
+                             f"cutscene '{choice}' is not one a {group} route offers ({offered}): it plays the default")
+                elif choice and not chosen:
+                    self.add("MOD-15", "info", label, f"cutscene '{choice}' is the default: leave it out")
+                if e.get("music") and not chosen:
+                    self.add("MOD-15", "warn", label, f"song '{e['music']}' is played only with a cutscene chosen")
+                elif e.get("music") and e["music"] not in songs:
+                    self.add("MOD-15", "error", label, f"route song '{e['music']}' is not in {where}")
         folder = os.path.join(mod.dir, "items")
         for i in mod.items:
             sp = (i.get("sprite_name") or "").strip()
@@ -918,6 +1079,7 @@ class Audit:
         self.routes()
         self.monster_sprites(reach)
         self.metadata(reach)
+        self.journeys()
         self.enemies()
         self.backgrounds()
         self.unlocks()

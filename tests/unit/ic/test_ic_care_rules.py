@@ -11,7 +11,9 @@ by models.game_pet / battle.game_battle):
     care_99g_effect Dots                reaching 99G is a Dots sickness (once until it drops below 90)
     care_flush_disturbance_sleep        flushing wakes a sleeping pet (a disturbance)
     visible_stats without Strength      no Strength meter: no call, mistake or drain, protein refused
-    battle_global_hit_points 16         every fighter has 16 HP whatever its species
+    battle_protocol IC                  every fighter has the IC protocol's 16 HP whatever
+                                        its species (the protocol owns battle HP since the
+                                        journeys, 2026-10-27)
     battle_cost_type Hunger, 1          a battle costs a heart of hunger; none, no battle
     training_uses_battle_cost           a training costs the same heart; none, no training
     battle_weight_loss 4                a battle sheds 4G down to the minimum weight
@@ -50,7 +52,7 @@ class ModuleDataTests(unittest.TestCase):
             care_disturbance_sickness_count=10, care_disturbance_sickness_effect="Dots",
             care_99g_effect="Dots", care_flush_disturbance_sleep=True,
             care_block_actions_when_sleeping=False,
-            battle_global_hit_points=16, battle_cost_type="Hunger", battle_cost_amount=1,
+            battle_cost_type="Hunger", battle_cost_amount=1,
             training_uses_battle_cost=True, battle_weight_loss=4, battle_protocol="IC", care_can_battle_while_sick=False)
         self.assertEqual({k: data.get(k) for k in expected}, expected)
         self.assertNotIn("Strength", [s.strip() for s in data["visible_stats"].split(",")])

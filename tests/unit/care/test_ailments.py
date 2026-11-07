@@ -1,5 +1,5 @@
 """Sickness and injury counted apart (owner, 2026-10-21; the plan in
-utilities/claude/docs/sickness-injury-split-plan.md, with the owner's D4, D8
+utilities/claude/docs/archive/sickness-injury-split-plan.md, with the owner's D4, D8
 and D9). A pet has `sick` (the doses a sickness, Dots, still needs),
 `injury` (an injury, Skull), `sick_total` and `injury_total` (counts in this
 form) and an untreated timer for each. The module's effect fields route each
@@ -281,7 +281,9 @@ class ModuleData(unittest.TestCase):
     #: (death_max_sicknesses, death_max_injuries) as migrated (sickness_injury_split_20261021.py).
     COUNTS = {"D-3": (12, 12), "DMX": (20, 20), "PEN20": (20, 20), "PENOG": (20, 20), "PENZ": (20, 20),
               "PENC": (12, 12), "PENGZ": (12, 12), "IC": (30, 30), "DMM": (30, 30), "TWIN": (20, 20),
-              "PENX": (30, 30), "PENPROG": (0, 0)}
+              "PENX": (30, 30), "PENPROG": (0, 0),
+              # DMM's, the Mini it reshells (utilities/XWM/build_xwm.py).
+              "XWM": (30, 30)}
     SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMRV", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
                   "Tutorial"}
 

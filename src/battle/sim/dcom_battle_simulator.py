@@ -407,9 +407,11 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
     digimon.ic_weapon = digimon.ic_weapon_power = 0
     digimon.ic_mini_power = None
     if limits.NAME == 'IC':
-        #: Packet 3's Power, which a device sends by stage.
-        digimon.ic_mini_power = limits.stage_value(
-            limits.MINI_POWER_BY_STAGE, getattr(pet, 'stage', 0))
+        #: Packet 3's Power: the slot's own reading for an iC pet (by the
+        #: version and index packet 1 announces), the stage's otherwise.
+        stage = getattr(pet, 'stage', 0)
+        digimon.ic_mini_power = (limits.mini_power(version, index, stage) if oem
+                                 else limits.stage_value(limits.MINI_POWER_BY_STAGE, stage))
     #: The pet's family, which says whether it can use its weapon.
     digimon.digisoul = getattr(pet, 'digisoul', None)
     if limits.NAME == 'IC':
@@ -1802,11 +1804,13 @@ class DComBattleSimulator:
         # `utilities/IC/protocol.txt`, items 5 and 6.
         if limits.NAME == 'IC':
             # Packet 3 tracks the roster slot, not the charge, and its body
-            # has matched that slot's compatibility-mode Power on both slots
-            # read so far -- see IC.OBSERVED_PACKET3_BY_INDEX. Say what it
-            # was every time, because the interesting log line is the one
-            # that does not fit.
-            known = getattr(limits, 'OBSERVED_PACKET3_BY_INDEX', None) or {}
+            # is that slot's compatibility-mode Power on every slot read on
+            # both wires -- see IC.MINI_POWER_BY_SLOT. Say what it was every
+            # time, because the interesting log line is the one that does
+            # not fit.
+            slots = getattr(limits, 'MINI_POWER_BY_SLOT', None) or {}
+            known = {index: (power << 4) | limits.EOL for index, power in
+                     slots.get(fields['version'] & 0b11, {}).items()}
             word = (int.from_bytes(bytes(packets[2])[:2], 'big')
                     if len(packets) > 2 else None)
             if word is not None:

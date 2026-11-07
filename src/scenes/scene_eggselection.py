@@ -766,37 +766,21 @@ class SceneEggSelection:
         stats['secrets_percentage'] = (unlocked_secrets / total_secrets * 100) if total_secrets > 0 else 0
         
         # Calculate Adventure Mode percentage
-        has_adventure_mode = getattr(module, 'adventure_mode', False)
-        if has_adventure_mode:
-            # Get available area rounds
+        journeys = module.adventure_journeys() if hasattr(module, 'adventure_journeys') else []
+        if journeys:
+            # The areas cleared over every adventure journey's areas (the
+            # current area's place in its journey; rounds are ignored)
             try:
-                # Check current area progress
-                current_area = game_globals.battle_area.get(module.name, 1)
-                
-                # Get total areas for this module
-                if hasattr(module, 'get_available_area_rounds'):
-                    available_rounds = module.get_available_area_rounds()
-                    total_areas = len(available_rounds) if available_rounds else 1
-                elif hasattr(module, 'get_area_round_counts'):
-                    area_counts = module.get_area_round_counts()
-                    total_areas = len(area_counts) if area_counts else 1
-                else:
-                    # Fallback: check how many areas exist by testing area_exists
-                    total_areas = 1
-                    test_area = 2
-                    while hasattr(module, 'area_exists') and module.area_exists(test_area) and test_area <= 50:
-                        total_areas = test_area
-                        test_area += 1
-                
-                # Calculate percentage based on area completion (ignore rounds)
-                if current_area == 1:
-                    # Area 1 means 0% completion (hasn't completed any areas yet)
-                    adventure_percentage = 0.0
-                else:
-                    # Calculate progress based on completed areas
-                    completed_areas = current_area - 1  # Areas before current one are completed
-                    adventure_percentage = min((completed_areas / total_areas * 100), 100.0) if total_areas > 0 else 0.0
-                
+                from utils import journey_progress
+                completed_areas = total_areas = 0
+                for journey in journeys:
+                    numbers = journey.area_numbers()
+                    current_area = journey_progress.position(journey)[0]
+                    completed_areas += numbers.index(current_area) if current_area in numbers else 0
+                    total_areas += len(numbers)
+                adventure_percentage = (min(completed_areas / total_areas * 100, 100.0)
+                                        if total_areas > 0 else 0.0)
+
             except Exception as e:
                 runtime_globals.game_console.log(f"[SceneEggSelection] Error calculating adventure progress for {module_name}: {e}")
                 adventure_percentage = 0.0

@@ -72,6 +72,9 @@ class EventData:
     chance_percent: float = 1
     area: int = 1
     round: int = 1
+    #: The journey its area/round are in (battle.json; "" the module's first
+    #: special journey).
+    journey: str = ""
     item: str = ""
     item_quantity: int = 1
     trigger: str = "random"

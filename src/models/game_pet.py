@@ -17,8 +17,15 @@ from utils.scene_utils import change_scene
 from utils.utils_unlocks import is_unlocked, unlock_item
 from utils.asset_utils import image_load
 from utils.data_compat import availability as read_availability, get_data
-from utils import ailments, evolution_rules, gcell_rules, lifespan_rules
+from utils import ailments, evolution_rules, evolution_shows, gcell_rules, lifespan_rules, sleep_rules
 
+
+#: Which events move the injury chance, and which way, per module
+#: `injury_chance_rule` (GamePet.move_injury_chance; a step each).
+INJURY_CHANCE_MOVES = {
+    "Battle Result": {"win": -1, "loss": 1},
+    "Care": {"win": -1, "training": -1, "disturbance": 1, "protein": 1},
+}
 
 #: The crossover Digital Monster Colors, for the save migration below. Each
 #: ships exactly one device and it announces `COLOUR_CROSSOVER_VERSION`.
@@ -112,9 +119,6 @@ class GamePet:
         self.poop_mistake_timers = []
         self.virus = 0
         self._reliability_sleep_call_resolved = False
-        # Minutes left on the call an evolution raised (answer_call
-        # "evolution"); 0 when none stands.
-        self.evolution_call = 0
         self.reset_variables()
         self.load_sprite()
         self.begin_position()
@@ -126,8 +130,12 @@ class GamePet:
         self.move_timer = random.randint(60, 120)
 
         self.sleep_start_time = None
-        self.sleep_timer = 0 
+        self.sleep_timer = 0
         self.back_to_sleep = 0
+        # Hours the wake time has slipped, and a night the player lit up
+        # again on purpose (utils.sleep_rules).
+        self.wake_delay = 0
+        self.lights_on_tonight = False
 
         self.dying = False
 
@@ -138,6 +146,24 @@ class GamePet:
         self.evolution_history = []  # Names of prior forms, oldest first
 
         self.bonus_stats = [0, 0, 0]  # HP, ATK, POWER bonuses from items
+
+    def hatching_device_version(self):
+        """The device_version an egg of this version gets when hatched: its
+        device's in the module's devices.json, else the gameplay version.
+
+        For pets made without hatching (passwords with no device, the debug
+        picker, the tutorial, Friend pets, tools): falling back to the
+        gameplay version announced the wrong device wherever the wire
+        numbers its devices differently -- an iC 20X pet (version 2) went
+        out as a Burst (2026-11-06).
+        """
+        try:
+            from models.journey import device_for_version
+            device = device_for_version(
+                getattr(get_module(self.module), "devices", None), int(self.version))
+        except Exception:
+            device = None
+        return int(self.version) if device is None else int(device)
 
     def set_data(self, data):
         self.module = data["module"]
@@ -150,7 +176,7 @@ class GamePet:
         if "device_version" in data:
             self.device_version = int(data["device_version"])
         elif not hasattr(self, "device_version"):
-            self.device_version = int(self.version)
+            self.device_version = self.hatching_device_version()
         self.special = data["special"]
         self.index = data.get("index", 0)
         if self.special:
@@ -275,6 +301,8 @@ class GamePet:
         self.form_minutes = 0
         self.evolution_failed = False
         self.tag_defeats = {}
+        # A `confirm` route met and waiting for the player (update_evolution).
+        self.evolution_offer = None
         self.special_encounter = False
 
         self.enemy_kills = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -392,6 +420,7 @@ class GamePet:
                 self.sleep_timer = 0
                 # Asleep: the bedtime call is over (update_care_mistakes)
                 self.care_sleep_mistake_timer = 0
+                self.lights_on_tonight = False
             elif self.state == "idle":
                 self.sleep_start_time = None
                 self.sleep_timer = 0
@@ -632,6 +661,9 @@ class GamePet:
             elif self.state == "nap" and getattr(get_module(self.module), 'count_evolution_while_sleeping', True):
                 self._evol_minutes += minutes_passed
                 self.update_evolution()
+            # The Mini's untreated sickness or injury counts on asleep (nhoko).
+            if self.state == "nap" and getattr(get_module(self.module), 'care_ailment_timer_while_sleeping', False):
+                ailments.tick_timers(self, False)
             if self.state != "nap":
                 self.update_death_check(now)
 
@@ -642,7 +674,10 @@ class GamePet:
 
             if self.back_to_sleep > 0:
                 self.back_to_sleep -= 1
-                if self.back_to_sleep == 0 and self.state != "nap" and self.should_sleep():
+                # The Mini dozes off with the lights on and calls for them
+                # instead (utils.sleep_rules.call_held).
+                if (self.back_to_sleep == 0 and self.state != "nap" and self.should_sleep()
+                        and sleep_rules.sleeps_in_the_dark(get_module(self.module))):
                     self.set_state("nap")
 
     def android_offline_snapshot(self, wall_time, monotonic_time, restored=False):
@@ -793,14 +828,16 @@ class GamePet:
             if elapsed_sec - (self.time * 60) >= -5:
                 self.set_state("hatch")
 
-    def evolve_to(self, name, version, reward=True):
+    def evolve_to(self, name, version, reward=True, jingle=True):
         """Transform this pet into the given form.
 
         ``reward`` controls whether the Progress-Mode evolution coin is granted
         for this call.  It defaults to True (normal / armor evolutions and the
         kept pets of a jogress); a standard jogress passes reward=False for the
         absorbed second pet so a 2->1 fusion only scores once, while a PenC
-        jogress leaves both True to double the reward.
+        jogress leaves both True to double the reward. ``jingle`` False keeps
+        the device's evolution sound for the cutscene to play
+        (utils.evolution_shows).
         """
         # Resolve the target BEFORE changing anything. A module can name a
         # route whose target does not exist on that version — this used to
@@ -818,7 +855,8 @@ class GamePet:
             return False
 
         runtime_globals.game_console.log(f"Evolving to {name}")
-        runtime_globals.game_sound.play("evolution")
+        if jingle:
+            runtime_globals.game_sound.play("evolution")
         # The DNA fed into an egg hatches with it - a DigiSoul Plate's, so
         # the Baby I always has a way to evolve; any other evolution starts
         # the new form with none, as the devices do.
@@ -893,7 +931,8 @@ class GamePet:
             if target.get("special") and key and not is_unlocked(self.module, None, key):
                 continue
             runtime_globals.game_console.log(f"[GamePet] {self.name} evolves with {item_name}: {evo['to']}")
-            self._apply_evolution(evo)
+            # The route says how it is shown: an item evolution, an armor one...
+            self._apply_evolution(evo, kind="item", item=item_name)
             return evo["to"]
         runtime_globals.game_console.log(
             f"[GamePet] {item_name} used on {self.name} ({uses[item_name]} so far)")
@@ -1270,6 +1309,7 @@ class GamePet:
             if self.protein_feedings % 4 == 0:
                 self.protein_overdose = min(get_module(self.module).protein_overdose_max, self.protein_overdose + 1)
                 self.protein_feedings = 0
+                self.move_injury_chance("protein")
                 if self.dp < self.energy:
                     self.dp = min(self.energy, self.dp + module.protein_dp_gain)
             self.care_strength_mistake_timer = 0
@@ -1385,14 +1425,9 @@ class GamePet:
                    if wanted is None or dna.casefold() in wanted)
 
     def leading_dna(self):
-        """The DNA this Digimon's evolution reads: the type it holds most of
-        among the remembered feeds, the one fed latest on a tie. None when it
-        holds none.
-
-        One feed is enough, and the latest feed decides a tie, so a Digimon
-        that has taken Beast and then Bird goes the Bird way (owner,
-        2026-10-05).
-        """
+        """The type this Digimon holds most of among the remembered feeds,
+        the one fed latest on a tie; None when it holds none. For the log:
+        routes read groups of types (evolution_rules.dna_route_leads)."""
         queue = list(getattr(self, "dna", None) or [])
         if not queue:
             return None
@@ -1404,12 +1439,9 @@ class GamePet:
         return max(counts, key=lambda dna: (counts[dna], last_fed[dna]))
 
     def _dna_evolution_requirement_met(self, evolution):
-        """A DNA route is taken when the leading DNA is one of its types."""
-        if not self._has_dna_evolution_criterion(evolution):
-            return True
-        leading = self.leading_dna()
-        return leading is not None and leading.casefold() in {
-            str(t).casefold() for t in evolution["digisoul_dna"]}
+        """A DNA route is taken when its group of types leads the DNA fed
+        (evolution_rules.dna_route_leads)."""
+        return evolution_rules.dna_route_leads(self.evolve, evolution, getattr(self, "dna", None))
 
     def _ordered_normal_evolution_routes(self):
         """The routes in their JSON order: the first one met wins. A route
@@ -1419,14 +1451,19 @@ class GamePet:
 
     def update_evolution(self):
         # A defeat-count route (`defeat_tag`) evolves the pet as soon as its
-        # count is reached, whatever the timer says.
-        before = (getattr(self, "name", None), getattr(self, "version", None),
-                  int(getattr(self, "stage", 0) or 0))
+        # count is reached, whatever the timer says. An evolution on its own
+        # raises no call: the iC's Digimon "simply evolve, nothing indicates
+        # any input is needed" (owner, 2026-11-06).
         if any(evolution_rules.is_immediate_route(e) for e in (self.evolve or [])):
             match = self.find_evolution(kind="immediate")
+            # A `confirm` route waits for the player: the main screen offers
+            # it (accept_offer, decline_offer), and nothing else evolves the
+            # pet on its own meanwhile.
+            self.evolution_offer = match[0] if match and evolution_rules.asks_first(match[0]) else None
+            if self.evolution_offer:
+                return
             if match is not None:
                 self._apply_evolution(match[0])
-                self._raise_evolution_call(before)
                 return
 
         if self._evol_minutes < self.time or self.need_care():
@@ -1449,28 +1486,30 @@ class GamePet:
                 runtime_globals.game_console.log(f"{self.name} failed to evolve.")
             return
         self._apply_evolution(match[0])
-        self._raise_evolution_call(before)
 
-    def _raise_evolution_call(self, before):
-        """A Digimon that evolved on its own calls its tamer, on a module
-        that pays for an answered call (the iC: "answer a call +1",
-        playbook p.043). *before*: (name, version, stage) before the try.
-        The call stands as long as the module's hunger call does (its
-        care_meat_care_mistake_time, three minutes on the iC) and any press
-        on the main screen answers it (answer_call "evolution"). A hatch,
-        and an evolution the player made (item, jogress, armor), call
-        nothing. INFERENCE: no source says how the evolution call is
-        answered or how long it lasts."""
-        name, version, stage = before
-        if (getattr(self, "name", None), getattr(self, "version", None)) == (name, version) or stage == 0:
-            return
-        module = get_module(self.module)
-        if not module or not getattr(module, 'reliability_answering_call', 0):
-            return
-        self.evolution_call = max(0, int(getattr(module, 'meat_care_mistake_time', 0) or 0))
+    def accept_offer(self):
+        """Take the route the player was offered (``confirm``). The player
+        made this evolution, so it calls nothing. True when the pet evolved."""
+        evo = getattr(self, "evolution_offer", None)
+        self.evolution_offer = None
+        if not evo:
+            return False
+        self._apply_evolution(evo)
+        return True
 
-    def _apply_evolution(self, evo):
-        """Evolve along a route that has been taken: its unlocks, then the form."""
+    def decline_offer(self):
+        """Refuse the offered route: its defeats are spent, so it is offered
+        again only after another win over its tag (the Mini Xros Wars)."""
+        evo = getattr(self, "evolution_offer", None)
+        self.evolution_offer = None
+        if evo and evo.get("defeat_tag"):
+            self.tag_defeats.pop(evo["defeat_tag"], None)
+
+    def _apply_evolution(self, evo, kind="evolution", item=""):
+        """Evolve along a route that has been taken: its unlocks, then the form,
+        with its cutscene (utils.evolution_shows: *kind* "evolution", or an
+        item route's "item" and *item*; the route's `cutscene` chooses the
+        sequence)."""
         # A `virus` route spends the virus (World's Sukamon empties the bar).
         if "virus" in evo:
             self.virus = 0
@@ -1500,7 +1539,7 @@ class GamePet:
         if self.stage == 0 and self.shake_counter >= 99 and get_module(self.module).enable_shaken_egg:
             self.shook = True
 
-        self.evolve_to(evo["to"], evo.get("version", self.version))
+        evolution_shows.evolve(self, evo["to"], evo.get("version", self.version), kind=kind, item=item, route=evo)
 
         # Update quest progress for normal evolution
         from utils.quest_event_utils import update_evolution_quest_progress
@@ -1610,9 +1649,10 @@ class GamePet:
                 # roll falls through to the next entry, which is how the
                 # device presents a coin flip between two outcomes: give the
                 # first one a chance and leave the second without one.
-                # -1 (or absent) means the criterion is unused.
+                # -1 (or absent) means the criterion is unused. A traited pet
+                # adds the module's bonus (evolution_rules.route_chance).
                 (roll_chance and "chance" in evo and evo["chance"] >= 0 and
-                 random.random() * 100 >= evo["chance"])
+                 random.random() * 100 >= evolution_rules.route_chance(evo, self, module_obj))
             ):
                 continue
             # Then the module's win-ratio table and a death route's chance.
@@ -1754,31 +1794,31 @@ class GamePet:
             self.strength_empty_minutes = getattr(self, 'strength_empty_minutes', 0) + 1
 
         # Sickness and injury left untreated: each timer pauses while
-        # sleeping and clears once healed.
-        ailments.tick_timers(self, sleeping)
+        # sleeping, unless the module's runs on (the Mini), and clears once
+        # healed.
+        ailments.tick_timers(self, sleeping and not getattr(module, 'care_ailment_timer_while_sleeping', False))
 
         #sleep call — one care mistake a call, as hunger's (owner, 2026-10-17;
         # it repeated every care_sleep_care_mistake_timer minutes): the timer
         # stops at the threshold and starts again only when the call ends, the
         # pet going to sleep (set_state "nap") or its sleep window closing.
         if sleeping:
-            if self.care_sleep_mistake_timer < module.sleep_care_mistake_timer:
+            if (self.care_sleep_mistake_timer < module.sleep_care_mistake_timer
+                    and not sleep_rules.call_held(self, module)):
                 self.care_sleep_mistake_timer += 1
                 if self.care_sleep_mistake_timer == module.sleep_care_mistake_timer:
                     if not self._reliability_sleep_call_resolved:
                         self._apply_reliability_event('reliability_ignoring_call')
                         self._reliability_sleep_call_resolved = True
                     self.add_care_mistake("sleep")
+                    sleep_rules.later(self, module)
                     sound_alert = True
         else:
             # The window closed: the next bedtime is a new call.
             self.care_sleep_mistake_timer = 0
             self._reliability_sleep_call_resolved = False
-
-        # An evolution's call runs out unanswered (_raise_evolution_call).
-        # No source gives it a penalty, so it just ends.
-        if getattr(self, 'evolution_call', 0) > 0:
-            self.evolution_call -= 1
+            self._wake_delay_answered = False
+            self.lights_on_tonight = False
 
         if sound_alert:
             runtime_globals.game_sound.play("alarm")
@@ -1849,9 +1889,8 @@ class GamePet:
             return True
         elif self.strength_empty() and self.care_strength_mistake_timer < get_module(self.module).protein_care_mistake_time:
             return True
-        elif self.should_sleep() and self.care_sleep_mistake_timer < get_module(self.module).sleep_care_mistake_timer:
-            return True
-        elif getattr(self, 'evolution_call', 0) > 0:
+        elif (self.should_sleep() and self.care_sleep_mistake_timer < get_module(self.module).sleep_care_mistake_timer
+              and not sleep_rules.call_held(self, get_module(self.module))):
             return True
         return False
 
@@ -1861,8 +1900,7 @@ class GamePet:
         A call pays once. Hunger is pending only before its care-mistake
         deadline; bedtime additionally has an episode guard because the
         existing sleep-penalty counter may fire more than once overnight.
-        The evolution call (_raise_evolution_call) is answered by a press
-        while it stands. The dying call is the death save's: near death
+        An evolution raises no call (owner, 2026-11-06). The dying call is the death save's: near death
         the call sounds for about a minute while Confirm is mashed (Master
         Book p.048), so the presses made in time answer it, before the
         save's roll (update_death_save).
@@ -1888,9 +1926,6 @@ class GamePet:
             if pending:
                 self._reliability_sleep_call_resolved = True
                 self.care_sleep_mistake_timer = 0
-        elif call_type == "evolution":
-            pending = getattr(self, 'evolution_call', 0) > 0 and self.state != "dead"
-            self.evolution_call = 0
         elif call_type == "dying":
             pending = (
                 bool(getattr(self, 'dying', False)) and
@@ -1951,6 +1986,7 @@ class GamePet:
           None                       never
           Stage V                    stage V or higher, always
           Stage V and Battles        stage V or higher and 100+ battles
+          Stage V and Over 100 Battles  stage V or higher and more than 100
           Stage V Chance             stage V or higher, 30% roll
           Win Ratio (Stage 4)        stage IV or higher and a 60% win ratio
           Win Ratio (Stage 5)        the same from stage V
@@ -1974,10 +2010,12 @@ class GamePet:
                 self._grant_traited_egg()
             return
 
-        if rule == "Stage V and Battles":
-            # The Digimon Twin adds a battle record to the same rule: Perfect
-            # or above *and* more than 100 battles.
-            if self.stage >= 5 and self.battles >= 100:
+        if rule in ("Stage V and Battles", "Stage V and Over 100 Battles"):
+            # A battle record on top of the same rule: Perfect or above and
+            # 100 or more battles on the Digimon Twin (nhoko: 100回以上), more
+            # than 100 on the Digimon Mini (nhoko: 100回を越えていた).
+            needed = 101 if rule == "Stage V and Over 100 Battles" else 100
+            if self.stage >= 5 and self.battles >= needed:
                 self._grant_traited_egg()
             return
 
@@ -2048,7 +2086,7 @@ class GamePet:
         else:  # DP
             return self.dp >= cost_amount
 
-    def _deduct_battle_cost(self):
+    def _deduct_battle_cost(self, won=True):
         module = get_module(self.module)
         cost_type = getattr(module, 'battle_cost_type', 'DP')
         cost_amount = getattr(module, 'battle_cost_amount', 1.0)
@@ -2058,8 +2096,10 @@ class GamePet:
             self.dp = max(0, self.dp - cost_amount)
 
         # Weight shed per battle, independent of the cost resource (0 for
-        # modules that don't use it).
+        # modules that don't use it); a lost battle's is its own field.
         weight_loss = getattr(module, 'battle_weight_loss', 0)
+        if not won:
+            weight_loss = getattr(module, 'battle_weight_loss_lose', weight_loss)
         if weight_loss and self.stage > 1:
             self.weight = max(self.weight_floor(), self.weight - weight_loss)
             self.update_99g_effect()
@@ -2126,6 +2166,23 @@ class GamePet:
         from utils.pet_utils import pay_training_cost
         return pay_training_cost(self)
 
+    def answer_bedtime(self):
+        """Lights out while the bedtime call still stands: a late wake time
+        walks back an hour (utils.sleep_rules), once a night, so waking the
+        pet and putting it back down does not undo the whole delay."""
+        module = get_module(self.module)
+        if (self.should_sleep() and not getattr(self, "_wake_delay_answered", False)
+                and self.care_sleep_mistake_timer < module.sleep_care_mistake_timer):
+            sleep_rules.earlier(self)
+            self._wake_delay_answered = True
+
+    def lights_on(self):
+        """The player woke the pet with the lights (the sleep menu). In its
+        sleep window that answers the night's bedtime call for a module with
+        the Mini's lights (utils.sleep_rules.call_held)."""
+        if self.should_sleep():
+            self.lights_on_tonight = True
+
     def set_back_to_sleep(self):
         self.back_to_sleep = get_module(self.module).back_to_sleep_time
 
@@ -2136,6 +2193,13 @@ class GamePet:
             self.set_state("idle")
             self.sleep_disturbances += 1
             self.disturbance_penalty += 2
+            module = get_module(self.module)
+            # A penalty in itself on the Digimon Mini (nhoko), and it wakes
+            # the pet an hour later (utils.sleep_rules).
+            if getattr(module, 'care_disturbance_mistake', False):
+                self.add_care_mistake("disturbance")
+            sleep_rules.later(self, module)
+            self.move_injury_chance("disturbance")
             self.set_back_to_sleep()
             self._check_disturbance_sickness()
 
@@ -2324,6 +2388,7 @@ class GamePet:
             self._apply_reliability_event('reliability_minigame_success')
             if self.disturbance_penalty >= 2:
                 self.disturbance_penalty -= 2
+            self.move_injury_chance("training")
 
             # Add training activity for vital_values (only once)
             if "training" not in self.vital_activities:
@@ -2350,7 +2415,7 @@ class GamePet:
         # 2026-10-15). Its wins stay out of pvp_wins, which the connection
         # unlocks count: two of the player's own pets could farm them.
         self.pvp_battles = (getattr(self, "pvp_battles", 0) or 0) + 1
-        self._deduct_battle_cost()
+        self._deduct_battle_cost(won)
         self.totalBattles += 1
         if won:
             self.set_state("happy3")
@@ -2384,20 +2449,30 @@ class GamePet:
         return max(0, min(100, base + offset))
 
     def _step_injury_chance(self, won):
-        """A battle's result moves the injury chance: down a step after a
-        win, up one after a loss (the iC: one point each way), never past
-        0 or 100."""
-        step = get_module(self.module).injury_chance_step
+        """A battle's result moves the injury chance (move_injury_chance)."""
+        self.move_injury_chance("win" if won else "loss")
+
+    def move_injury_chance(self, event):
+        """Move the injury chance a step for *event* ("win", "loss",
+        "training" won, "disturbance", "protein": the fourth), as the
+        module's `injury_chance_rule` has it (INJURY_CHANCE_MOVES), never past
+        0 or 100. The iC moves it one point each way on battles; the Digimon
+        Mini down on wins and successful trainings, up on disturbances and
+        every four proteins (nhoko)."""
+        module = get_module(self.module)
+        step = getattr(module, "injury_chance_step", 0)
         base = getattr(self, "injury_probability", 0) or 0
-        if step <= 0 or base <= 0:
+        rule = getattr(module, "injury_chance_rule", "Battle Result")
+        sign = INJURY_CHANCE_MOVES.get(rule, INJURY_CHANCE_MOVES["Battle Result"]).get(event, 0)
+        if step <= 0 or base <= 0 or not sign:
             return
-        offset = (getattr(self, "injury_chance_offset", 0) or 0) + (-step if won else step)
+        offset = (getattr(self, "injury_chance_offset", 0) or 0) + sign * step
         self.injury_chance_offset = max(-base, min(100 - base, offset))
 
     def finish_battle(self, won, enemy, area, final = False, is_special_encounter=False,
                       enemy_module=None):
         self.battles += 1
-        self._deduct_battle_cost()
+        self._deduct_battle_cost(won)
         self.totalBattles += 1
         if won:
             if final:
@@ -2488,7 +2563,17 @@ class GamePet:
         if random.random() < sick_chance:
             self.add_ailment("injury")
 
+    def tracks_experience(self):
+        """Whether this pet earns experience: its module shows "Experience"
+        (pet_stats.tracks_experience). A module not loaded is taken to."""
+        module = runtime_globals.game_modules.get(getattr(self, "module", None))
+        return module is None or pet_stats.tracks_experience(getattr(module, "visible_stats", []))
+
     def add_experience(self, xp):
+        """*xp* experience, levelling up when it fills; a pet whose module
+        does not use experience gains none."""
+        if not self.tracks_experience():
+            return
         self.experience += xp
         if self.level == constants.MAX_LEVEL[self.stage]:
             self.experience = 0
@@ -2514,12 +2599,14 @@ class GamePet:
                 sleep_time = global_sleep
                 wake_time = global_wake
             elif self.sleeps and self.wakes:
-                # Cache parsing whenever sleeps/wakes change
-                if not hasattr(self, '_cached_sleep_time') or self._last_sleeps != self.sleeps or self._last_wakes != self.wakes:
+                # Cache parsing whenever sleeps/wakes change; the wake time
+                # is the form's moved by any late waking (utils.sleep_rules).
+                wakes = sleep_rules.wakes(self)
+                if not hasattr(self, '_cached_sleep_time') or self._last_sleeps != self.sleeps or self._last_wakes != wakes:
                     self._cached_sleep_time = datetime.strptime(self.sleeps.strip(), "%H:%M").time()
-                    self._cached_wake_time = datetime.strptime(self.wakes.strip(), "%H:%M").time()
+                    self._cached_wake_time = datetime.strptime(wakes.strip(), "%H:%M").time()
                     self._last_sleeps = self.sleeps
-                    self._last_wakes = self.wakes
+                    self._last_wakes = wakes
                 sleep_time = self._cached_sleep_time
                 wake_time = self._cached_wake_time
             else:
@@ -2562,10 +2649,11 @@ class GamePet:
             if global_wake is not None:
                 wake_time = global_wake
             elif self.wakes:
-                # Cache parsing if wakes change
-                if not hasattr(self, '_cached_wake_time') or self._last_wakes != self.wakes:
-                    self._cached_wake_time = datetime.strptime(self.wakes.strip(), "%H:%M").time()
-                    self._last_wakes = self.wakes
+                # Cache parsing if wakes change (late waking included)
+                wakes = sleep_rules.wakes(self)
+                if not hasattr(self, '_cached_wake_time') or self._last_wakes != wakes:
+                    self._cached_wake_time = datetime.strptime(wakes.strip(), "%H:%M").time()
+                    self._last_wakes = wakes
                 wake_time = self._cached_wake_time
             else:
                 return
@@ -2644,6 +2732,12 @@ class GamePet:
             self.evolution_failed = False
         if not hasattr(self, 'tag_defeats'):
             self.tag_defeats = {}
+        if not hasattr(self, 'evolution_offer'):
+            self.evolution_offer = None
+        if not hasattr(self, 'wake_delay'):
+            self.wake_delay = 0
+        if not hasattr(self, 'lights_on_tonight'):
+            self.lights_on_tonight = False
         if not hasattr(self, 'accessory'):
             self.accessory = None
         if not hasattr(self, 'nap_until'):
@@ -2710,8 +2804,6 @@ class GamePet:
             self.virus = 0
         if not hasattr(self, "_reliability_sleep_call_resolved"):
             self._reliability_sleep_call_resolved = False
-        if not hasattr(self, "evolution_call"):
-            self.evolution_call = 0
         if not hasattr(self, "trophies"):
             self.trophies = 0
         if not hasattr(self, "vital_values"):
@@ -3056,16 +3148,22 @@ class GamePet:
         return self.injury_rate - old
 
     def devolve(self):
-        """Return to the form this pet evolved from (an item's `devolve`).
+        """Go back a stage (an item's `devolve`, the iC's Level Reverse).
 
         `evolution_history` lists the forms the pet has been, oldest first.
         A jogress also records its partner there, at the stage the pet then
-        had, so the form to return to is the latest entry of a lower stage
+        had, so the stage to return to is the latest entry of a lower stage
         than the current one -- never an egg. That entry and everything
         after it leave the history, which is then as it stood while the pet
-        was that form. The pet takes the form as an evolution does
-        (`set_data`, `reset_variables`), without the evolution's sound,
+        was that form. The pet takes a form of that stage as an evolution
+        does (`set_data`, `reset_variables`), without the evolution's sound,
         Digidex entry or reward.
+
+        Which form: one at random of those no item is needed for
+        (`item_effects.ordinary_forms`; owner, 2026-11-06: "it goes to a
+        random previous one but not the special evos like agumon expert",
+        as the Master Book says), else -- a module whose routes name none --
+        the form it came from.
 
         Returns False, changing nothing, when no such form is found in the
         pet's module.
@@ -3083,6 +3181,12 @@ class GamePet:
                 break
         else:
             return False
+
+        from utils import item_effects
+        forms = item_effects.ordinary_forms(module, self.version, stage)
+        if forms:
+            name, version = random.choice(forms)
+            data = module.get_monster(name, version) or data
 
         runtime_globals.game_console.log(f"Devolving {self.name} to {data['name']}")
         self.dna = []

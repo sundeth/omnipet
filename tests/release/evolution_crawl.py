@@ -88,10 +88,11 @@ COUNTERS = {
 RATIOS = {"win_ratio": ("win", "battles"), "total_win_ratio": ("totalWin", "totalBattles")}
 GCELL_KEYS = ("blue_gcells", "yellow_gcells", "red_gcells", "gcell_level", "gcells")
 NOT_TESTED = {"event_communication": "TWIN's Event Communications are not tested for 1.0 (owner)"}
-#: Keys that only describe a route or its partner, not the pet.
+#: Keys that only describe a route or its partner, not the pet (and how the
+#: evolution is shown: its cutscene and that cutscene's song).
 ROUTE_ONLY = {"to", "version", "chance", "at_death", "jogress", "jogress_name", "jogress_prefix",
               "jogress_stage", "jogress_version", "jogress_attribute", "defeat_tag_amount",
-              "item_use_amount", "stage", "attribute"}
+              "confirm", "item_use_amount", "stage", "attribute", "cutscene", "music"}
 BATTLE_KEYS = {"battles", "win_count", "win_ratio", "total_battles", "total_win_ratio", "pvp",
                "area", "defeat_tag", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"}
 
@@ -604,6 +605,9 @@ def take(bench, form, route, kind, state, partner=None, index=None):
     target = route.get("to")
     if kind in ("normal", "immediate"):
         pet.update_evolution()
+        # A `confirm` route is offered, not taken: the player accepts it.
+        if getattr(pet, "evolution_offer", None):
+            pet.accept_offer()
     elif kind == "death":
         pet._death_evolution()
     elif kind == "item":
@@ -894,6 +898,8 @@ def take_pet(pet, route, kind):
     target = route.get("to")
     if kind in ("normal", "immediate"):
         pet.update_evolution()
+        if getattr(pet, "evolution_offer", None):
+            pet.accept_offer()
     elif kind == "death":
         pet._death_evolution()
     return pet.name == target

@@ -212,6 +212,13 @@ def _get_sections():
                 {"key": "volume",  "label": "Volume",  "type": "cycle",
                  "get": lambda: f"{cfg.sound_volume * 10}%",
                  "set": _cycle_volume},
+                # Off: the device's own evolution and xros sounds instead.
+                {"key": "evolution_music", "label": "Evolution Music", "type": "toggle",
+                 "get": lambda: "OFF" if cfg.disable_evolution_music else "ON",
+                 "set": lambda inc: setattr(cfg, 'disable_evolution_music', not cfg.disable_evolution_music)},
+                {"key": "battle_music", "label": "Battle Music", "type": "toggle",
+                 "get": lambda: "OFF" if cfg.disable_battle_music else "ON",
+                 "set": lambda inc: setattr(cfg, 'disable_battle_music', not cfg.disable_battle_music)},
             ],
         },
         {

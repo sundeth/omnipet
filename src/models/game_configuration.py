@@ -98,6 +98,10 @@ class GameConfiguration:
         
         # Audio settings
         self.sound_volume = 3  # 0-10
+        # Music off: an evolution plays the device's evolution jingle and a
+        # temporary evolution its xros sounds; battles play only their sounds.
+        self.disable_evolution_music = False
+        self.disable_battle_music = False
         
         # Screen behavior
         self.screen_timeout = 60  # seconds, 0 = disabled
@@ -317,6 +321,8 @@ class GameConfiguration:
             "debug_file_logging": self.debug_file_logging,
             "debug_battle_logging": self.debug_battle_logging,
             "sound_volume": self.sound_volume,
+            "disable_evolution_music": self.disable_evolution_music,
+            "disable_battle_music": self.disable_battle_music,
             "screen_timeout": self.screen_timeout,
             "rotated": self.rotated,
             "wake_time": self.wake_time,

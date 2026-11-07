@@ -254,12 +254,12 @@ def _build_friend_event(module_name, pet_name):
         event_id=f"friend:{module_name}:{name}", name=name,
         module=module_name, global_event=False,
         event_type=EventType.ENEMY_BATTLE, chance_percent=100,
-        area=enc["area"], round_num=enc["round"],
+        area=enc["area"], round_num=enc["round"], journey=enc.get("journey", ""),
     )
 
 
 def find_friend_encounter(module, name):
-    """The special encounter that awards ``name``, as {name, area, round}."""
+    """The round that awards ``name``, as {name, area, round, journey}."""
     if not module or not name:
         return None
     for enc in module.get_friend_encounters():

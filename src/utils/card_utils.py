@@ -580,10 +580,12 @@ def apply_card_effects(module_name, effects, pet=None):
                     f"[Cards] Unlocked '{name}' ({module_name})")
 
         elif etype == "Encounter":
+            # area/round of its `journey` (the module's first special one)
             outcome["encounter"] = (
                 module_name,
                 effect.get("area") or 1,
                 effect.get("round") or 1,
+                effect.get("journey") or None,
             )
 
     if unlock_seen:

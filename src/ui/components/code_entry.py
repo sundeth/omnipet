@@ -83,6 +83,9 @@ class CodeEntry(UIComponent):
         # click-activation guard (activate_on_click).
         self.activate_on_click = False
 
+        # Android native keyboard (open while focused)
+        self._android_active = False
+
         runtime_globals.game_console.log(f"[CodeEntry] Created length={length} numeric={numeric}")
 
     def reset(self):
@@ -98,13 +101,39 @@ class CodeEntry(UIComponent):
         self.needs_redraw = True
 
     def on_focus_gained(self):
-        """Notify the host scene so it can clear any prior error state."""
+        """Open the phone's keyboard (Android) and notify the host scene so it
+        can clear any prior error state.
+
+        Android draws no on-screen keypad (the scenes skip the overlay there),
+        so without the native keyboard the only way to enter a code was
+        tapping each box through its digits.
+        """
+        if runtime_globals.IS_ANDROID and not self._android_active:
+            self._open_android_keyboard()
         if self.on_focus_callback:
             try:
                 self.on_focus_callback()
             except Exception as exc:
                 runtime_globals.game_console.log(
                     f"[CodeEntry] on_focus_callback error: {exc}")
+
+    def _open_android_keyboard(self):
+        try:
+            pygame.key.start_text_input()
+            self._android_active = True
+        except Exception as exc:
+            runtime_globals.game_console.log(
+                f"[CodeEntry] Failed to open Android keyboard: {exc}")
+
+    def on_focus_lost(self):
+        """Close the phone's keyboard (Android)."""
+        if runtime_globals.IS_ANDROID and self._android_active:
+            try:
+                pygame.key.stop_text_input()
+            except Exception as exc:
+                runtime_globals.game_console.log(
+                    f"[CodeEntry] Failed to close Android keyboard: {exc}")
+            self._android_active = False
 
     def get_text(self):
         """Get current code as string."""
@@ -238,6 +267,10 @@ class CodeEntry(UIComponent):
                     local_x = mouse_pos[0] - self.rect.x
                     clicked_index = int(local_x // (self.base_char_w + self.base_spacing))
                     if 0 <= clicked_index < self.length:
+                        if runtime_globals.IS_ANDROID:
+                            # Back hides the keyboard while the entry keeps
+                            # its focus; a tap on a box brings it back.
+                            self._open_android_keyboard()
                         direction = 1 if event_type == "LCLICK" else -1
                         runtime_globals.game_console.log(
                             f"[CodeEntry] {event_type} box {clicked_index} dir={direction}")

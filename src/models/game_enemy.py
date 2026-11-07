@@ -45,6 +45,9 @@ class GameEnemy:
     # The quest tables of the Pendulum Colors name one per round; absent,
     # the enemy's pattern comes from its stage as before.
     attack_pattern: list = None
+    # The experience beating it pays (battle.json round pet `experience`,
+    # the device's table); None: the game's formula.
+    experience: int = None
 
     def load_sprite(self, module_path: str, boss: bool = False):
         """

@@ -25,7 +25,6 @@ modules of the current party's pets have their shops listed, as with the
 Specials menu's passwords.
 """
 
-import os
 from dataclasses import dataclass
 
 from core import game_globals, runtime_globals
@@ -256,59 +255,27 @@ def any_party_shop() -> bool:
     return bool(party_shops())
 
 
-def _round_versions(enemies, area, round_):
-    return {int(e.get("version", -1)) for e in enemies
-            if int(e.get("area", -1)) == int(area) and int(e.get("round", -1)) == int(round_)
-            and not e.get("special_encounter")}
-
-
-def entry_cost(module, area, pets=None):
-    """``(currency, cost)`` for entering *area*, or ``("", 0)``.
-
-    The fee sits on the area's round 1 enemies (``currency_cost``). Which
-    of them a battle meets depends on the pets' versions -- a pet whose
-    version has no enemy there meets a random one of the area's -- so the
-    fee is the highest among the enemies the party can meet.
-    """
+def entry_cost(module, area, pets=None, journey=None):
+    """``(currency, cost)`` for entering *area* of *journey* (the module's
+    first adventure), or ``("", 0)``: the area's `currency` and
+    `entry_cost` (battle.json, utilities/claude/docs/journeys.md). *pets*
+    is kept for callers; the fee no longer depends on them."""
     if module is None:
         return "", 0
-    enemies = module._parse_battle_json(os.path.join(module.folder_path, "battle.json"))
-    in_round = _round_versions(enemies, area, 1)
-    met = set()
-    for pet in pets or []:
-        version = getattr(pet, "version", None)
-        met |= {version} if version in in_round else in_round
-    if not pets:
-        met = in_round
-    currency, cost = "", 0
-    for enemy in enemies:
-        if (int(enemy.get("area", -1)) != int(area) or int(enemy.get("round", -1)) != 1
-                or enemy.get("special_encounter") or int(enemy.get("version", -1)) not in met):
-            continue
-        fee = int(enemy.get("currency_cost", 0) or 0)
-        if fee > cost and enemy.get("currency"):
-            currency, cost = enemy["currency"], fee
-    return currency, cost
+    journey = module.resolve_journey(journey)
+    found = journey.area_at(area) if journey else None
+    if found is None or found.entry_cost <= 0 or not found.currency:
+        return "", 0
+    return found.currency, found.entry_cost
 
 
-def pay_entry(module, area, pets=None) -> bool:
+def pay_entry(module, area, pets=None, journey=None) -> bool:
     """Charge *area*'s entry fee; False, charging nothing, when the balance
     is short. An area with no fee is always entered."""
-    currency, cost = entry_cost(module, area, pets)
+    currency, cost = entry_cost(module, area, pets, journey)
     if cost <= 0:
         return True
     return spend(module.name, currency, cost)
-
-
-def battle_reward(enemies):
-    """``(currency, amount)`` a won battle pays: the biggest
-    ``currency_reward`` among *enemies*, once, however many there were."""
-    currency, amount = "", 0
-    for enemy in enemies or []:
-        reward = int(getattr(enemy, "currency_reward", 0) or 0)
-        if reward > amount and getattr(enemy, "currency", ""):
-            currency, amount = enemy.currency, reward
-    return currency, amount
 
 
 def buy(module, shop, offer):

@@ -68,7 +68,7 @@ class QuestProgress(unittest.TestCase):
         view.selected_armor_item = SimpleNamespace(name="Digimental of Courage", id="i1")
         with patch("utils.evolution_items.use", return_value=(True, True)), \
                 patch("utils.inventory_utils.remove_from_inventory"), \
-                patch.object(armor_view, "change_scene"), \
+                patch.object(armor_view.evolution_shows, "leave"), \
                 patch.object(runtime_globals, "game_sound", Mock(), create=True):
             view._on_confirm()
         self.assertEqual(armor.status, QuestStatus.SUCCESS)

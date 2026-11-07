@@ -5,7 +5,10 @@ Handles device linking, auto-login, and API communication with Omninet server.
 import json
 import os
 import threading
+import time
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from urllib.parse import urljoin
 from typing import Optional, Tuple, Dict, Any
 
@@ -15,13 +18,65 @@ from core import runtime_globals, constants
 #: JSON (an HTML error page from a proxy, a cut-off body): the parser's own
 #: text ("Expecting value: line 1 column 1") meant nothing to anyone.
 UNREADABLE_ANSWER = "Omninet is not answering properly, try again later"
+#: The request never reached Omninet (no connection, refused, or the
+#: connection could not be made in time): nothing happened on the server.
+CANNOT_CONNECT = "Cannot connect to server"
+#: The request reached Omninet but its answer did not come in time: it may
+#: still have taken effect (a code e-mailed, a code used up, a key made).
+TIMED_OUT = "Connection timeout"
+#: A login code bought a device key, but Omninet did not confirm the account
+#: in time. The key is kept; asking again finishes the login without a code.
+LOGIN_UNCONFIRMED = "Signed in, but Omninet did not confirm it in time"
+
+#: Seconds to wait for Omninet: (to connect, for the answer). The server runs
+#: in Brazil behind Cloudflare; players far from it waited past the 5 s the
+#: client used to allow, and the login and its e-mails answer only once the
+#: mail is sent, so a login timed out while the server still sent the code
+#: and a verification timed out after spending it (2026-10-31).
+TIMEOUT = (10, 45)
+#: The availability probe (/health): a quick answer, but not a near one.
+HEALTH_TIMEOUT = (5, 10)
 
 
 def _readable(exc):
     """A message for the player from an exception caught around a request."""
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return CANNOT_CONNECT                # never reached Omninet
+    if isinstance(exc, requests.exceptions.Timeout):
+        return TIMED_OUT                     # reached it, no answer in time
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return CANNOT_CONNECT
     if isinstance(exc, ValueError):          # json.JSONDecodeError and kin
         return UNREADABLE_ANSWER
     return "Omninet request failed, try again later"
+
+
+def _detail(data, fallback):
+    """The text of a FastAPI error answer: its ``detail`` string, or the first
+    message of a validation error list (422), which is not a string."""
+    detail = data.get('detail') if isinstance(data, dict) else None
+    if isinstance(detail, str) and detail:
+        return detail
+    if isinstance(detail, list) and detail and isinstance(detail[0], dict):
+        return str(detail[0].get('msg') or fallback)
+    return fallback
+
+
+def _http_session():
+    """One keep-alive session for every request (no new connection and TLS
+    handshake per call). A connection that cannot be made is tried twice
+    more: the request was never sent, so even a login is safe to repeat. A
+    GET that meets a gateway error (Cloudflare's 52x while the server is
+    slow to reach) is asked again too; other requests never are."""
+    retry = Retry(total=None, connect=2, read=0, redirect=0, other=0,
+                  status=2, status_forcelist=(502, 503, 504, 520, 521, 522, 523, 524),
+                  allowed_methods=frozenset({'GET', 'HEAD'}),
+                  backoff_factor=0.5, raise_on_status=False)
+    session = requests.Session()
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount('http://', adapter)
+    session.mount('https://', adapter)
+    return session
 
 
 class OmninetService:
@@ -57,8 +112,9 @@ class OmninetService:
         self.last_purchase_id: Optional[str] = None  # the row purchase_item made
         self.last_coins_remaining: Optional[int] = None  # the balance it left
         self.last_points_remaining: Optional[int] = None  # contribution points it left
-        self._timeout = 5  # seconds
-        
+        self._timeout = TIMEOUT
+        self._http = _http_session()
+
         # Path for storing device credentials
         self._credentials_path = self._get_credentials_path()
         
@@ -141,133 +197,130 @@ class OmninetService:
     def check_availability(self) -> bool:
         """Check if Omninet server is available."""
         try:
-            base_url = self._get_base_url()
-            response = requests.get(urljoin(base_url, '/health'), timeout=2)
+            response = self._http.get(urljoin(self._get_base_url(), '/health'),
+                                      timeout=HEALTH_TIMEOUT)
             return response.status_code == 200
         except Exception:
             return False
-    
+
+    def _post(self, endpoint: str, payload: dict = None, headers: dict = None,
+              params: dict = None):
+        """POST *payload* to Omninet: (status code, answer dict), or (None, a
+        message for the player) when no readable answer came."""
+        try:
+            response = self._http.post(urljoin(self._get_base_url(), endpoint),
+                                       json=payload if payload is not None else {},
+                                       headers=headers, params=params, timeout=self._timeout)
+        except Exception as exc:
+            runtime_globals.game_console.log(f"[OmninetService] POST {endpoint} failed: {exc!r}")
+            return None, _readable(exc)
+        try:
+            data = response.json() if response.content else {}
+        except ValueError:
+            runtime_globals.game_console.log(
+                f"[OmninetService] POST {endpoint}: unreadable answer ({response.status_code})")
+            return None, UNREADABLE_ANSWER
+        return response.status_code, data if isinstance(data, dict) else {}
+
+    def _take_key(self, data: dict) -> Tuple[bool, str]:
+        """Keep the device key a code (or pairing code) bought, then confirm
+        the account behind it (finish_login).
+
+        The code is spent once the key is issued, so a slow confirmation must
+        not lose the login: the key stays saved whatever the answer, and
+        finish_login() can complete it later without a new code.
+        """
+        self._device_key = data.get('secret_key')
+        self._device_id = data.get('device_id')
+        self._user_info = None
+        self._save_credentials()
+        return self.finish_login()
+
+    def has_unconfirmed_login(self) -> bool:
+        """A key was issued but the account behind it is not confirmed yet."""
+        return self._device_key is not None and self._user_info is None
+
+    def finish_login(self, attempts: int = 3) -> Tuple[bool, str]:
+        """Confirm the account behind the saved key (validate_device: the user
+        info and player id the game needs), asking again after an answer that
+        did not come. A key the server refuses is dropped.
+
+        Returns (True, message) or (False, LOGIN_UNCONFIRMED) while the key is
+        kept, (False, the server's reason) once it is refused.
+        """
+        for attempt in range(attempts):
+            ok, msg, _info = self.validate_device()
+            if ok:
+                return True, msg
+            if self._device_key is None:      # refused (401/403): cleared
+                return False, msg
+            if attempt + 1 < attempts:
+                time.sleep(1.5 * (attempt + 1))
+        return False, LOGIN_UNCONFIRMED
+
     def validate_pairing_code(self, code: str) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """
         Validate a pairing code and link this device.
-        
+
         Args:
             code: The 4-character pairing code from Module Editor
-            
+
         Returns:
             Tuple of (success, message, user_info)
         """
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, '/api/v1/auth/validate-pairing-code')
-            
-            runtime_globals.game_console.log(f"[OmninetService] Validating pairing code: {code}")
-            
-            response = requests.post(
-                url,
-                json={'code': code.upper()},
-                timeout=self._timeout
-            )
-            
-            runtime_globals.game_console.log(f"[OmninetService] Response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                self._device_key = data.get('secret_key')
-                self._device_id = data.get('device_id')
-                
-                # Save credentials
-                self._save_credentials()
-                
-                # Validate the device to get user info
-                success, msg, user_info = self.validate_device()
-                if success and user_info:
-                    return True, data.get('message', 'Device linked successfully!'), user_info
-                
-                return True, data.get('message', 'Device linked successfully!'), None
-            else:
-                try:
-                    error_msg = response.json().get('detail', 'Invalid or expired code')
-                except ValueError:
-                    error_msg = UNREADABLE_ANSWER
-                runtime_globals.game_console.log(f"[OmninetService] Pairing failed: {error_msg}")
-                return False, error_msg, None
-                
-        except requests.exceptions.Timeout:
-            runtime_globals.game_console.log("[OmninetService] Request timeout")
-            return False, "Connection timeout", None
-        except requests.exceptions.ConnectionError:
-            runtime_globals.game_console.log("[OmninetService] Connection error")
-            return False, "Cannot connect to server", None
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] Error: {e}")
-            return False, _readable(e), None
-    
+        runtime_globals.game_console.log(f"[OmninetService] Validating pairing code: {code}")
+        status, data = self._post('/api/v1/auth/validate-pairing-code', {'code': code.upper()})
+        if status is None:
+            return False, data, None
+        runtime_globals.game_console.log(f"[OmninetService] Response status: {status}")
+        if status == 200 and data.get('secret_key'):
+            ok, msg = self._take_key(data)
+            if ok:
+                return True, data.get('message', 'Device linked successfully!'), self._user_info
+            return False, msg, None
+        error_msg = _detail(data, 'Invalid or expired code')
+        runtime_globals.game_console.log(f"[OmninetService] Pairing failed: {error_msg}")
+        return False, error_msg, None
+
     def validate_device(self) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """
         Validate saved device credentials and get user info.
         Used for auto-login on startup.
-        
+
         Returns:
             Tuple of (success, message, user_info)
         """
         if not self._device_key:
             return False, "No device credentials", None
-        
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, '/api/v1/auth/validate-device')
-            
-            runtime_globals.game_console.log("[OmninetService] Validating device credentials")
-            
-            headers = {
-                'X-Device-Key': self._device_key,
-                'Content-Type': 'application/json'
-            }
-            
-            response = requests.post(
-                url,
-                headers=headers,
-                json={},
-                timeout=self._timeout
-            )
-            
-            runtime_globals.game_console.log(f"[OmninetService] Response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                self._user_info = response.json()
-                # Cache player_id from server response
-                server_player_id = self._user_info.get('id')
-                if server_player_id:
-                    self._player_id = str(server_player_id)
-                    self._save_credentials()
-                runtime_globals.game_console.log(f"[OmninetService] Logged in as: {self._user_info.get('nickname')}")
-                return True, "Device validated", self._user_info
-            else:
-                try:
-                    error_msg = response.json().get('detail', 'Device validation failed')
-                except ValueError:
-                    error_msg = UNREADABLE_ANSWER
-                runtime_globals.game_console.log(f"[OmninetService] Validation failed: {error_msg}")
-                # Only a refused key is forgotten: a server error (500, a
-                # restart) used to log the player out and send them through
-                # the e-mailed code again.
-                if response.status_code in (401, 403):
-                    self._clear_credentials()
-                return False, error_msg, None
-                
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout", None
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server", None
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] Error: {e}")
-            return False, _readable(e), None
-    
+
+        runtime_globals.game_console.log("[OmninetService] Validating device credentials")
+        status, data = self._post('/api/v1/auth/validate-device', {},
+                                  headers={'X-Device-Key': self._device_key})
+        if status is None:
+            return False, data, None
+        runtime_globals.game_console.log(f"[OmninetService] Response status: {status}")
+        if status == 200:
+            self._user_info = data
+            # Cache player_id from server response
+            server_player_id = data.get('id')
+            if server_player_id:
+                self._player_id = str(server_player_id)
+                self._save_credentials()
+            runtime_globals.game_console.log(f"[OmninetService] Logged in as: {data.get('nickname')}")
+            return True, "Device validated", self._user_info
+        error_msg = _detail(data, 'Device validation failed')
+        runtime_globals.game_console.log(f"[OmninetService] Validation failed: {error_msg}")
+        # Only a refused key is forgotten: a server error (500, a
+        # restart) used to log the player out and send them through
+        # the e-mailed code again.
+        if status in (401, 403):
+            self._clear_credentials()
+        return False, error_msg, None
+
     def logout(self) -> bool:
         """
         Logout and clear device credentials.
-        
+
         Returns:
             True if logout was successful
         """
@@ -279,7 +332,7 @@ class OmninetService:
             try:
                 base_url = self._get_base_url()
                 url = urljoin(base_url, f'/api/v1/users/me/devices/{self._device_id}')
-                response = requests.delete(
+                response = self._http.delete(
                     url,
                     headers={'X-Device-Key': self._device_key},
                     timeout=self._timeout
@@ -287,14 +340,18 @@ class OmninetService:
                 runtime_globals.game_console.log(f"[OmninetService] Logout response: {response.status_code}")
             except Exception as e:
                 runtime_globals.game_console.log(f"[OmninetService] Logout error: {e}")
-        
+
         # Clear local credentials regardless of server response
         self._clear_credentials()
         return True
-    
+
     # =========================================================================
     # Account Auth Methods (register, login, verify, resend)
     # =========================================================================
+    # Omninet answers register, login and resend only once the code's e-mail
+    # is sent, and verify-registration after a welcome e-mail. A TIMED_OUT
+    # answer there means the request was received: the code may still arrive
+    # (or, for a verification, may be spent).
 
     def register(self, nickname: str, email: str, password: str) -> Tuple[bool, str]:
         """
@@ -309,29 +366,17 @@ class OmninetService:
         Returns:
             (success, message) — message is the server detail string.
         """
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, '/api/v1/auth/register')
-            response = requests.post(
-                url,
-                json={'nickname': nickname, 'email': email, 'password': password},
-                timeout=self._timeout,
-            )
-            data = response.json() if response.content else {}
-            if response.status_code == 200:
-                msg = data.get('message', 'Verification code sent')
-                runtime_globals.game_console.log(f"[OmninetService] Register OK: {msg}")
-                return True, msg
-            detail = data.get('detail', 'Registration failed')
-            runtime_globals.game_console.log(f"[OmninetService] Register fail: {detail}")
-            return False, detail
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout"
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server"
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] Register error: {e}")
-            return False, _readable(e)
+        status, data = self._post('/api/v1/auth/register',
+                                  {'nickname': nickname, 'email': email, 'password': password})
+        if status is None:
+            return False, data
+        if status == 200:
+            msg = data.get('message', 'Verification code sent')
+            runtime_globals.game_console.log(f"[OmninetService] Register OK: {msg}")
+            return True, msg
+        detail = _detail(data, 'Registration failed')
+        runtime_globals.game_console.log(f"[OmninetService] Register fail: {detail}")
+        return False, detail
 
     def verify_registration(self, email: str, code: str) -> Tuple[bool, str]:
         """
@@ -339,36 +384,22 @@ class OmninetService:
         On success, a device key is created and stored automatically.
 
         Returns:
-            (success, message)
+            (success, message); (False, LOGIN_UNCONFIRMED) when the key was
+            issued but the account not confirmed in time (finish_login).
         """
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, '/api/v1/auth/verify-registration')
-            response = requests.post(
-                url,
-                json={'email': email, 'code': code},
-                timeout=self._timeout,
-            )
-            data = response.json() if response.content else {}
-            if response.status_code == 200:
-                self._device_key = data.get('secret_key')
-                self._device_id = data.get('device_id')
-                self._save_credentials()
-                # Validate device to get full user info + player_id
-                self.validate_device()
-                msg = data.get('message', 'Account verified')
-                runtime_globals.game_console.log(f"[OmninetService] VerifyReg OK: {msg}")
-                return True, msg
-            detail = data.get('detail', 'Verification failed')
-            runtime_globals.game_console.log(f"[OmninetService] VerifyReg fail: {detail}")
-            return False, detail
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout"
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server"
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] VerifyReg error: {e}")
-            return False, _readable(e)
+        status, data = self._post('/api/v1/auth/verify-registration', {'email': email, 'code': code})
+        if status is None:
+            return False, data
+        if status == 200 and data.get('secret_key'):
+            ok, msg = self._take_key(data)
+            if not ok:
+                return False, msg
+            msg = data.get('message', 'Account verified')
+            runtime_globals.game_console.log(f"[OmninetService] VerifyReg OK: {msg}")
+            return True, msg
+        detail = _detail(data, 'Verification failed')
+        runtime_globals.game_console.log(f"[OmninetService] VerifyReg fail: {detail}")
+        return False, detail
 
     def login_request(self, email: str, password: str) -> Tuple[bool, str]:
         """
@@ -378,29 +409,16 @@ class OmninetService:
         Returns:
             (success, message)
         """
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, '/api/v1/auth/login')
-            response = requests.post(
-                url,
-                json={'email': email, 'password': password},
-                timeout=self._timeout,
-            )
-            data = response.json() if response.content else {}
-            if response.status_code == 200:
-                msg = data.get('message', 'Verification code sent')
-                runtime_globals.game_console.log(f"[OmninetService] Login OK: {msg}")
-                return True, msg
-            detail = data.get('detail', 'Login failed')
-            runtime_globals.game_console.log(f"[OmninetService] Login fail: {detail}")
-            return False, detail
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout"
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server"
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] Login error: {e}")
-            return False, _readable(e)
+        status, data = self._post('/api/v1/auth/login', {'email': email, 'password': password})
+        if status is None:
+            return False, data
+        if status == 200:
+            msg = data.get('message', 'Verification code sent')
+            runtime_globals.game_console.log(f"[OmninetService] Login OK: {msg}")
+            return True, msg
+        detail = _detail(data, 'Login failed')
+        runtime_globals.game_console.log(f"[OmninetService] Login fail: {detail}")
+        return False, detail
 
     def verify_login(self, email: str, code: str,
                      clear_devices: bool = False) -> Tuple[bool, str]:
@@ -414,37 +432,23 @@ class OmninetService:
             clear_devices: If True, revoke all other device keys first.
 
         Returns:
-            (success, message)
+            (success, message); (False, LOGIN_UNCONFIRMED) when the key was
+            issued but the account not confirmed in time (finish_login).
         """
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, '/api/v1/auth/verify-login')
-            response = requests.post(
-                url,
-                json={'email': email, 'code': code,
-                      'clear_devices': clear_devices},
-                timeout=self._timeout,
-            )
-            data = response.json() if response.content else {}
-            if response.status_code == 200:
-                self._device_key = data.get('secret_key')
-                self._device_id = data.get('device_id')
-                self._save_credentials()
-                # Validate device to get full user info + player_id
-                self.validate_device()
-                msg = data.get('message', 'Login verified')
-                runtime_globals.game_console.log(f"[OmninetService] VerifyLogin OK: {msg}")
-                return True, msg
-            detail = data.get('detail', 'Verification failed')
-            runtime_globals.game_console.log(f"[OmninetService] VerifyLogin fail: {detail}")
-            return False, detail
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout"
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server"
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] VerifyLogin error: {e}")
-            return False, _readable(e)
+        status, data = self._post('/api/v1/auth/verify-login',
+                                  {'email': email, 'code': code, 'clear_devices': clear_devices})
+        if status is None:
+            return False, data
+        if status == 200 and data.get('secret_key'):
+            ok, msg = self._take_key(data)
+            if not ok:
+                return False, msg
+            msg = data.get('message', 'Login verified')
+            runtime_globals.game_console.log(f"[OmninetService] VerifyLogin OK: {msg}")
+            return True, msg
+        detail = _detail(data, 'Verification failed')
+        runtime_globals.game_console.log(f"[OmninetService] VerifyLogin fail: {detail}")
+        return False, detail
 
     def resend_code(self, email: str) -> Tuple[bool, str]:
         """
@@ -453,25 +457,18 @@ class OmninetService:
         Returns:
             (success, message)
         """
-        try:
-            base_url = self._get_base_url()
-            url = urljoin(base_url, f'/api/v1/auth/resend-code?email={email}')
-            response = requests.post(url, timeout=self._timeout)
-            data = response.json() if response.content else {}
-            if response.status_code == 200:
-                msg = data.get('message', 'Code resent')
-                runtime_globals.game_console.log(f"[OmninetService] Resend OK: {msg}")
-                return True, msg
-            detail = data.get('detail', 'Failed to resend code')
-            runtime_globals.game_console.log(f"[OmninetService] Resend fail: {detail}")
-            return False, detail
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout"
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server"
-        except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] Resend error: {e}")
-            return False, _readable(e)
+        # As a query parameter, encoded: put in the URL as typed, the "+" of
+        # an address like name+omnipet@gmail.com reached the server as a space.
+        status, data = self._post('/api/v1/auth/resend-code', params={'email': email})
+        if status is None:
+            return False, data
+        if status == 200:
+            msg = data.get('message', 'Code resent')
+            runtime_globals.game_console.log(f"[OmninetService] Resend OK: {msg}")
+            return True, msg
+        detail = _detail(data, 'Failed to resend code')
+        runtime_globals.game_console.log(f"[OmninetService] Resend fail: {detail}")
+        return False, detail
 
     def is_logged_in(self) -> bool:
         """Check if device is linked and has valid credentials."""
@@ -536,11 +533,11 @@ class OmninetService:
             
             timeout = timeout or self._timeout
             if method.upper() == 'GET':
-                response = requests.get(url, headers=headers, timeout=timeout)
+                response = self._http.get(url, headers=headers, timeout=timeout)
             elif method.upper() == 'POST':
-                response = requests.post(url, headers=headers, json=json_data or {}, timeout=timeout)
+                response = self._http.post(url, headers=headers, json=json_data or {}, timeout=timeout)
             elif method.upper() == 'DELETE':
-                response = requests.delete(url, headers=headers, timeout=timeout)
+                response = self._http.delete(url, headers=headers, timeout=timeout)
             else:
                 return False, f"Unsupported method: {method}"
             
@@ -569,13 +566,9 @@ class OmninetService:
                     return False, error_data.get('detail', f'Request failed: {response.status_code}')
                 except:
                     return False, f'Request failed: {response.status_code}'
-                
-        except requests.exceptions.Timeout:
-            return False, "Connection timeout"
-        except requests.exceptions.ConnectionError:
-            return False, "Cannot connect to server"
+
         except Exception as e:
-            runtime_globals.game_console.log(f"[OmninetService] Request error: {e}")
+            runtime_globals.game_console.log(f"[OmninetService] Request error: {e!r}")
             return False, _readable(e)
     
     def get_shop_modules(self, category: str = None) -> Tuple[bool, list]:
@@ -692,7 +685,7 @@ class OmninetService:
                 headers['X-Device-Key'] = self._device_key
             # Long timeout for the connect phase; per-chunk reads use the
             # same stream so a slow Android connection won't 5-second-out.
-            response = requests.get(url, headers=headers, timeout=60, stream=True)
+            response = self._http.get(url, headers=headers, timeout=(10, 60), stream=True)
             if response.status_code != 200:
                 return False, f"Server returned {response.status_code}"
             total = int(response.headers.get('Content-Length', 0) or 0)
@@ -730,7 +723,7 @@ class OmninetService:
         try:
             base_url = self._get_base_url()
             url = urljoin(base_url, f'/api/v1/modules/{module_id}/{sprite_type}')
-            response = requests.get(url, timeout=self._timeout)
+            response = self._http.get(url, timeout=self._timeout)
             if response.status_code == 200:
                 return pygame.image.load(io.BytesIO(response.content)).convert_alpha()
         except Exception as e:
@@ -778,7 +771,7 @@ class OmninetService:
         try:
             base_url = self._get_base_url()
             url = urljoin(base_url, f'/api/v1/shop/{kind}/{item_id}/sprite')
-            response = requests.get(url, timeout=self._timeout)
+            response = self._http.get(url, timeout=self._timeout)
             if response.status_code == 200 and response.content:
                 return response.content
         except Exception as e:
@@ -839,7 +832,7 @@ class OmninetService:
         try:
             base_url = self._get_base_url()
             url = urljoin(base_url, f'/api/v1/shop/special/{item_id}/sprite')
-            response = requests.get(url, params={'size': 'small'} if small else None,
+            response = self._http.get(url, params={'size': 'small'} if small else None,
                                     timeout=self._timeout)
             if response.status_code == 200 and response.content:
                 return pygame.image.load(io.BytesIO(response.content)).convert_alpha()

@@ -11,7 +11,7 @@ from ui.components.label import Label
 from ui.components.code_entry import CodeEntry
 from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
-from services.omninet_service import omninet_service
+from services.omninet_service import omninet_service, LOGIN_UNCONFIRMED
 
 
 class OmninetLinkView:
@@ -100,8 +100,11 @@ class OmninetLinkView:
         
         # Get code from code entry
         code = ''.join(self.code_entry.chars) if hasattr(self.code_entry, 'chars') else ""
-        
-        if len(code) != 4:
+        # The code already bought a key that Omninet did not confirm in time:
+        # finish with it (the code is spent).
+        unconfirmed = omninet_service.has_unconfirmed_login()
+
+        if len(code) != 4 and not unconfirmed:
             self.instruction_label.set_text("Enter 4-character code")
             return
         
@@ -116,8 +119,12 @@ class OmninetLinkView:
         
         # Validate in background thread
         def validate_async():
-            success, message, user_info = omninet_service.validate_pairing_code(code)
-            
+            if unconfirmed:
+                success, message = omninet_service.finish_login()
+                user_info = omninet_service.get_user_info()
+            else:
+                success, message, user_info = omninet_service.validate_pairing_code(code)
+
             # Schedule UI update on main thread
             self._on_validation_complete(success, message, user_info)
         
@@ -140,6 +147,8 @@ class OmninetLinkView:
         else:
             runtime_globals.game_console.log(f"[OmninetLinkView] Link failed: {message}")
             runtime_globals.game_sound.play("cancel")
+            if message == LOGIN_UNCONFIRMED:
+                message = "Linked. Tap Confirm to finish"
             self.instruction_label.set_text(message[:32])  # Truncate long messages
     
     def _on_cancel(self):

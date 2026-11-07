@@ -112,6 +112,12 @@ class ModeSwitchSave(unittest.TestCase):
                 patch.object(module_utils, "sync_owned_modules"), \
                 patch.object(navigation_utils, "route_to_next_scene"):
             boot._validate_progress_mode()
+            # Its requests run in workers; update() goes on with each answer.
+            deadline = time.monotonic() + 10
+            while boot._progress_phase is not None and time.monotonic() < deadline:
+                boot._poll_progress_mode()
+                time.sleep(0.01)
+            self.assertIsNone(boot._progress_phase, "the account check never finished")
         self.assertTrue(gg.holds_save_dir())
         self.assertEqual(gg.pet_list, [])
         self.assertFalse(gg.purchases.owns_module_name(MODULE))

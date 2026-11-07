@@ -247,7 +247,9 @@ class ExchangeRegression(unittest.TestCase):
         data = json.loads(manifest.read_text(encoding='utf-8'))
         self.assertEqual(data['battle_protocol'], 'DMXW')
         self.assertEqual(data['battle_minigame'], pc.DMXW.MINIGAME)
-        self.assertEqual(data['battle_global_hit_points'], pc.DMXW.FIXED_HP)
+        # the protocol owns the battle HP (journeys, 2026-10-27)
+        self.assertNotIn('battle_global_hit_points', data)
+        self.assertEqual(pc.fixed_hp(data['battle_protocol']), pc.DMXW.FIXED_HP)
 
         for stage, effort, band in ((3, 0, 0), (4, 12, 2), (5, 25, 3)):
             sim = GlobalBattleSimulator(battle_format='DMXW', charge=band)

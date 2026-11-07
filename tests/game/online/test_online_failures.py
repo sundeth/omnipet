@@ -146,7 +146,7 @@ class OnlineFailureTests(unittest.TestCase):
             game = env.game("login")
             env.frames(game, 1)
             scene = game.scene
-            self.assertTrue(wait_for(lambda: "No internet" in scene._conn_label.text, timeout=10))
+            self.assertTrue(wait_for(lambda: "Cannot reach Omninet" in scene._conn_label.text, timeout=15))
             tap_button(env, game, "Link Device")
             type_into(env, game, scene.code_entry, "AB12")
             tap_button(env, game, "Confirm", frames=0)
@@ -173,7 +173,9 @@ class OnlineFailureTests(unittest.TestCase):
         tap_button(env, game, "Confirm", frames=0)
         self.assertTrue(wait_for(lambda: scene._async_result is not None, timeout=10))
         env.frames(game, 2)
-        self.assertIn("Connection timeout", labels(game))
+        # The answer came late: the code may be spent, and the player is told so.
+        from scenes.scene_login import SLOW_PAIRING
+        self.assertIn(SLOW_PAIRING, labels(game))
         # the server consumed the code after the client gave up: a new one works
         code = self.fake.pairing_code(acc)
         scene.code_entry.reset()

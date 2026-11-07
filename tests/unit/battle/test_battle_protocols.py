@@ -6022,7 +6022,10 @@ class BattleProtocolTester:
         battle_path = os.path.join(root, 'modules', 'PENC', 'battle.json')
         if os.path.exists(battle_path):
             with open(battle_path, encoding='utf-8') as handle:
-                enemies = json.load(handle).get('enemies', [])
+                data = json.load(handle)
+            # every round pet of every journey (battle.json format 2)
+            enemies = [p for j in data.get('journeys', []) for a in j.get('areas', [])
+                       for r in a.get('rounds', []) for p in r.get('pets', [])]
             handicapped = [e for e in enemies if e.get('handicap')]
             self.check("PENC's quest enemies carry handicaps to apply",
                        len(handicapped) > 0,
@@ -6267,16 +6270,18 @@ class BattleProtocolTester:
                        get_colour_pve_pattern(stage, 0)
                        == get_colour_pve_pattern(stage))
 
-        # The two modules fight at the HP their devices do.
+        # The two modules fight at the HP their devices do: their
+        # protocol's (journeys: the protocol owns the battle HP).
         import json
         import os
+        from battle.sim.protocol_constants import fixed_hp
         root = _REPO_ROOT
         for module, want in (("DMC", 5), ("PENC", 3)):
             path = os.path.join(root, "modules", module, "module.json")
             if not os.path.exists(path):
                 continue
             with open(path, encoding="utf-8") as handle:
-                hp = json.load(handle).get("battle_global_hit_points")
+                hp = fixed_hp(json.load(handle).get("battle_protocol"))
             self.check(f"{module} fights an adventure battle at {want} HP",
                        hp == want, str(hp))
             self.check(f"...which survives {module}'s hardest single round",

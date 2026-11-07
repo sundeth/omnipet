@@ -432,6 +432,7 @@ class SceneSleep:
             # Turning the lights off during the bedtime-call window answers
             # that call before the pet enters its nap state.
             pet.answer_call("sleep")
+            pet.answer_bedtime()
             pet.set_state("nap")
             pet.sleep_start_time = now
         runtime_globals.game_console.log("[SceneSleepMenu] Pets put to sleep manually.")
@@ -455,6 +456,9 @@ class SceneSleep:
                     slept_hours = (now - pet.sleep_start_time).total_seconds() // 3600
 
                 pet.set_state("idle")
+                # Lights on by choice: the Mini's night has no more calls
+                # (utils.sleep_rules.call_held).
+                pet.lights_on()
 
                 if slept_hours >= SLEEP_RECOVERY_HOURS:
                     pet.dp = pet.energy

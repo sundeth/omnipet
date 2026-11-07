@@ -10,7 +10,7 @@ android_offline.py. This is not a background service.
 from datetime import datetime
 from core import constants, pet_stats
 from utils.data_compat import availability as read_availability, get_data
-from utils import ailments, evolution_rules, gcell_rules, lifespan_rules
+from utils import ailments, evolution_rules, gcell_rules, lifespan_rules, sleep_rules
 
 
 class AndroidPetRules:
@@ -380,26 +380,10 @@ class AndroidPetRules:
         return sum(1 for d in (dna if isinstance(dna, list) else [])
                    if wanted is None or d.casefold() in wanted)
 
-    def leading_dna(self):
-        """The type held most among the remembered feeds, the latest fed on
-        a tie; None for none (GamePet.leading_dna)."""
-        dna = getattr(self, "dna", None)
-        queue = list(dna) if isinstance(dna, list) else []
-        if not queue:
-            return None
-        counts, last_fed = {}, {}
-        for position, d in enumerate(queue):
-            counts[d] = counts.get(d, 0) + 1
-            last_fed[d] = position
-        return max(counts, key=lambda d: (counts[d], last_fed[d]))
-
     def _dna_evolution_requirement_met(self, evolution):
-        """A DNA route is taken when the leading DNA is one of its types."""
-        if not self._has_dna_evolution_criterion(evolution):
-            return True
-        leading = self.leading_dna()
-        return leading is not None and leading.casefold() in {
-            str(t).casefold() for t in evolution["digisoul_dna"]}
+        """A DNA route is taken when its group of types leads the DNA fed
+        (GamePet; evolution_rules.dna_route_leads)."""
+        return evolution_rules.dna_route_leads(self.evolve, evolution, getattr(self, "dna", None))
 
     def _ordered_normal_evolution_routes(self):
         """The routes in their JSON order: the first one met wins."""
@@ -407,14 +391,15 @@ class AndroidPetRules:
 
     def update_evolution(self):
         """GamePet.update_evolution: defeat-count routes at once, the rest on
-        the timer, and a failed evolution is final."""
-        before = (getattr(self, "name", None), getattr(self, "version", None),
-                  int(getattr(self, "stage", 0) or 0))
+        the timer, and a failed evolution is final. It raises no call."""
         if any(evolution_rules.is_immediate_route(e) for e in (self.evolve or [])):
             evo = self.find_evolution(kind="immediate")
+            # GamePet.update_evolution: a `confirm` route waits for the
+            # player, who answers it on the main screen once the app opens.
+            if evo is not None and evolution_rules.asks_first(evo):
+                return
             if evo is not None:
                 self._apply_evolution(evo)
-                self._raise_evolution_call(before)
                 return
 
         if self._evol_minutes < self.time or self.need_care():
@@ -432,20 +417,6 @@ class AndroidPetRules:
                 self.world.log(f"{self.name} failed to evolve.")
             return
         self._apply_evolution(evo)
-        self._raise_evolution_call(before)
-
-    def _raise_evolution_call(self, before):
-        """GamePet._raise_evolution_call: an evolution on its own calls, for
-        the module's hunger-call minutes, on a module that pays answered
-        calls. Nobody answers while the app is closed; a call still standing
-        when it opens is answered by a press there."""
-        name, version, stage = before
-        if (getattr(self, "name", None), getattr(self, "version", None)) == (name, version) or stage == 0:
-            return
-        module = self.world.get_module(self.module)
-        if not module or not getattr(module, 'reliability_answering_call', 0):
-            return
-        self.evolution_call = max(0, int(getattr(module, 'meat_care_mistake_time', 0) or 0))
 
     def death_evolution(self):
         """GamePet._death_evolution: a death route (``at_death``) taken
@@ -542,9 +513,10 @@ class AndroidPetRules:
                 # roll falls through to the next entry, which is how the
                 # device presents a coin flip between two outcomes: give the
                 # first one a chance and leave the second without one.
-                # -1 (or absent) means the criterion is unused.
+                # -1 (or absent) means the criterion is unused. A traited pet
+                # adds the module's bonus (evolution_rules.route_chance).
                 (roll_chance and "chance" in evo and evo["chance"] >= 0 and
-                 self.world.rng.random() * 100 >= evo["chance"])
+                 self.world.rng.random() * 100 >= evolution_rules.route_chance(evo, self, module_obj))
             ):
                 continue
             # Then the module's win-ratio table and a death route's chance.
@@ -737,30 +709,31 @@ class AndroidPetRules:
         elif not sleeping:
             self.strength_empty_minutes = getattr(self, 'strength_empty_minutes', 0) + 1
 
-        # Sickness and injury left untreated (GamePet).
-        ailments.tick_timers(self, sleeping)
+        # Sickness and injury left untreated (GamePet), the Mini's clock
+        # running on asleep.
+        ailments.tick_timers(self, sleeping and not getattr(module, 'care_ailment_timer_while_sleeping', False))
 
         #sleep call — one care mistake a call, as hunger's (owner, 2026-10-17;
         # it repeated every care_sleep_care_mistake_timer minutes): the timer
         # stops at the threshold and starts again only when the call ends, the
         # pet going to sleep (set_state "nap") or its sleep window closing.
         if sleeping:
-            if self.care_sleep_mistake_timer < module.sleep_care_mistake_timer:
+            if (self.care_sleep_mistake_timer < module.sleep_care_mistake_timer
+                    and not sleep_rules.call_held(self, module)):
                 self.care_sleep_mistake_timer += 1
                 if self.care_sleep_mistake_timer == module.sleep_care_mistake_timer:
                     if not self._reliability_sleep_call_resolved:
                         self._apply_reliability_event('reliability_ignoring_call')
                         self._reliability_sleep_call_resolved = True
                     self.add_care_mistake("sleep")
+                    sleep_rules.later(self, module)
                     sound_alert = True
         else:
             # The window closed: the next bedtime is a new call.
             self.care_sleep_mistake_timer = 0
             self._reliability_sleep_call_resolved = False
-
-        # An evolution's call runs out unanswered (GamePet).
-        if getattr(self, 'evolution_call', 0) > 0:
-            self.evolution_call -= 1
+            self._wake_delay_answered = False
+            self.lights_on_tonight = False
 
         if sound_alert:
             self.world.sound("alarm")
@@ -832,9 +805,8 @@ class AndroidPetRules:
             return True
         elif self.strength_empty() and self.care_strength_mistake_timer < self.world.get_module(self.module).protein_care_mistake_time:
             return True
-        elif self.should_sleep() and self.care_sleep_mistake_timer < self.world.get_module(self.module).sleep_care_mistake_timer:
-            return True
-        elif getattr(self, 'evolution_call', 0) > 0:
+        elif (self.should_sleep() and self.care_sleep_mistake_timer < self.world.get_module(self.module).sleep_care_mistake_timer
+              and not sleep_rules.call_held(self, self.world.get_module(self.module))):
             return True
         return False
 
@@ -871,6 +843,7 @@ class AndroidPetRules:
           None                       never
           Stage V                    stage V or higher, always
           Stage V and Battles        stage V or higher and 100+ battles
+          Stage V and Over 100 Battles  stage V or higher and more than 100
           Stage V Chance             stage V or higher, 30% roll
           Win Ratio (Stage 4)        stage IV or higher and a 60% win ratio
           Win Ratio (Stage 5)        the same from stage V
@@ -894,10 +867,12 @@ class AndroidPetRules:
                 self._grant_traited_egg()
             return
 
-        if rule == "Stage V and Battles":
-            # The Digimon Twin adds a battle record to the same rule: Perfect
-            # or above *and* more than 100 battles.
-            if self.stage >= 5 and self.battles >= 100:
+        if rule in ("Stage V and Battles", "Stage V and Over 100 Battles"):
+            # A battle record on top of the same rule: Perfect or above and
+            # 100 or more battles on the Digimon Twin (nhoko: 100回以上), more
+            # than 100 on the Digimon Mini (nhoko: 100回を越えていた).
+            needed = 101 if rule == "Stage V and Over 100 Battles" else 100
+            if self.stage >= 5 and self.battles >= needed:
                 self._grant_traited_egg()
             return
 
@@ -1051,12 +1026,14 @@ class AndroidPetRules:
                 sleep_time = global_sleep
                 wake_time = global_wake
             elif self.sleeps and self.wakes:
-                # Cache parsing whenever sleeps/wakes change
-                if not hasattr(self, '_cached_sleep_time') or self._last_sleeps != self.sleeps or self._last_wakes != self.wakes:
+                # Cache parsing whenever sleeps/wakes change; late waking
+                # moves the wake time (utils.sleep_rules, as GamePet).
+                wakes = sleep_rules.wakes(self)
+                if not hasattr(self, '_cached_sleep_time') or self._last_sleeps != self.sleeps or self._last_wakes != wakes:
                     self._cached_sleep_time = datetime.strptime(self.sleeps.strip(), "%H:%M").time()
-                    self._cached_wake_time = datetime.strptime(self.wakes.strip(), "%H:%M").time()
+                    self._cached_wake_time = datetime.strptime(wakes.strip(), "%H:%M").time()
                     self._last_sleeps = self.sleeps
-                    self._last_wakes = self.wakes
+                    self._last_wakes = wakes
                 sleep_time = self._cached_sleep_time
                 wake_time = self._cached_wake_time
             else:

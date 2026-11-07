@@ -1,65 +1,73 @@
 """
-Scene Inventory - Modern UI version with inventory management
-Allows the player to browse inventory items and use/discard them.
+Scene Inventory (UI rework 3.0) - the inventory rebuilt on scenes.base_scene.
+
+The game's inventory (scene "feeding"), reworked 2026-11-07; the tutorial's
+TutorialInventory (tutorial_scenes) is this scene with its inputs gated.
+
+The layout (the owner's mockups in utilities/UIRework3.0/): the frame (title,
+EXIT, the description bar); the item list (ItemList: filter tabs on its left,
+every item's art at 48 px, a USE chip on the chosen row); the Digimon strip
+along the bottom (PetSelector at 2x with the chosen item's hearts, leaving
+Digimon out by hand, and its last cell the selection mode: ALL, ONLY those in
+need, SEL by hand). Discarding is gone (owner, 2026-11-07).
+
+Using an item: A on its row or its USE chip. The Digimon it goes to are the
+ones the strip lights (the mode's and the hand selection's takers,
+`_takers`): a plain food feeds them all; an item with a special effect goes
+to one, asking which when several could take it (`_start_pick`). Rows nobody
+can take now are dimmed and their USE too; an item with no use here (a battle
+item) has no USE.
+The filter and the item are remembered for the next visit (`_memory`).
 """
 
 import pygame
 import os
-import time
 
-from ui.ui_manager import UIManager
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.pet_selector import PetSelector
-from ui.components.background import Background
+from scenes.base_scene import BaseScene
 from ui.components.item_list import ItemList
-from ui.components.text_panel import TextPanel
-from ui.windows.window_background import WindowBackground
+from ui.components.pet_selector import PetSelector
 from core import runtime_globals, game_globals
+from core import pet_stats
 from utils import ailments
-import core.constants as constants
 from utils.module_utils import get_module
 from utils.pet_utils import get_selected_pets
-from utils.scene_utils import change_scene
 from utils.inventory_utils import get_inventory_value, remove_from_inventory, add_to_inventory, item_fits_pet
 from utils import item_effects
-from ui.ui_constants import BASE_RESOLUTION
 from utils.asset_utils import image_load
 
 #=====================================================================
 # SceneInventory
 #=====================================================================
-class SceneInventory:
-    """
-    Modern UI scene for inventory management and item usage.
-    """
+class SceneInventory(BaseScene):
+    """The inventory on the reworked frame."""
+
+    THEME = "BLUE"
+    TITLE = "INVENTORY"
+    #: No BACK: the inventory has no inner menus (owner, 2026-11-07). B and
+    #: EXIT leave; B also backs out of choosing a Digimon (handle_event).
+    HAS_BACK = False
+
+    #: The filter and the item shown when the inventory last closed (this
+    #: session): {"filter": key, "item": item id}
+    _memory = {"filter": None, "item": None}
+    # Defaults for a scene built without its UI (tests use the item logic
+    # alone through SceneInventory.__new__).
+    item_list = None
+    pet_selector = None
+    current_item = None
+    picking_item = None
 
     def __init__(self) -> None:
-        """Initialize the inventory scene with new UI system."""
-        
-        # Use BLUE theme for inventory
-        self.ui_manager = UIManager("BLUE")
-        
-        # UI Components
-        self.background = None
-        self.title_scene = None
         self.item_list = None
         self.pet_selector = None
-        self.text_panel = None
-        self.use_button = None
-        self.discard_button = None
-        self.selection_button = None
-        self.exit_button = None
+        self.current_item = None
         # An item of one module waiting for the player to choose which of
         # that module's Digimon takes it (`_start_pick`).
         self.picking_item = None
 
-        # Black background for areas not covered by UI
-        self.window_background = WindowBackground(False)
-        
-        self.setup_ui()
-        
-        runtime_globals.game_console.log("[SceneInventory] Modern inventory scene initialized.")
+        super().__init__()
+
+        runtime_globals.game_console.log("[SceneInventory] Inventory (UI rework) initialized.")
 
     def load_inventory_items(self):
         """Load items from inventory, similar to the old inventory menu."""
@@ -216,197 +224,341 @@ class SceneInventory:
             return cached
         return pygame.Surface((48, 48), pygame.SRCALPHA)
 
-    def setup_ui(self):
-        """Setup the UI components for the inventory scene."""
-        try:
-            # Use base 240x240 resolution for UI layout
-            ui_width = ui_height = BASE_RESOLUTION
-            
-            # Create and add the UI background that covers the full UI area
-            self.background = Background(ui_width, ui_height)
-            # Set single black region covering entire UI
-            self.background.set_regions([(0, ui_height, "black")])
-            self.ui_manager.add_component(self.background)
-            
-            # Create and add the title scene at top
-            self.title_scene = TitleScene(0, 9, "INVENTORY")
-            self.ui_manager.add_component(self.title_scene)
-            
-            # Create and add the item list positioned at 0, 27 with size 156x176
-            item_list_x = 0
-            item_list_y = 27
-            item_list_width = 156
-            item_list_height = 176
-            
-            self.item_list = ItemList(item_list_x, item_list_y, item_list_width, item_list_height, 
-                                     on_item_activated=self.on_item_activated)
-            
-            # Hide background and border for the inventory - we only want the items visible
-            self.item_list.set_background_visible(False)
-            self.item_list.set_border_visible(False)
-            
-            # Load actual inventory items
-            inventory_items = self.load_inventory_items()
-            self.item_list.set_items(inventory_items)
-            self.ui_manager.add_component(self.item_list)
-            
-            # Create and add the pet selector at bottom (150x46 size)
-            selector_width = 145
-            selector_height = 40
-            selector_x = 5  # Center horizontally
-            selector_y = 200  # Near bottom with margin
-            
-            self.pet_selector = PetSelector(selector_x, selector_y, selector_width, selector_height)
-            # Set pets and make it static for now
-            self.pet_selector.set_pets(game_globals.pet_list)
-            self.pet_selector.set_interactive(False)  # Static display for now
-            self.ui_manager.add_component(self.pet_selector)
-            
-            # Create and add the text panel for item descriptions
-            text_panel_x = 158
-            text_panel_y = 24
-            text_panel_width = 78
-            text_panel_height = 106
-            
-            self.text_panel = TextPanel(text_panel_x, text_panel_y, text_panel_width, text_panel_height)
-            self.text_panel.set_text("")
-            self.ui_manager.add_component(self.text_panel)
-            
-            # Create buttons positioned at 135x160 and below
-            button_width = 80
-            button_height = 23
-            button_x = 158
-            button_y = 134
-            button_spacing = 3  # Vertical spacing between buttons
-            
-            # USE button
-            self.use_button = Button(
-                button_x, button_y, button_width, button_height,
-                "USE", self.on_use_button
-            )
-            self.ui_manager.add_component(self.use_button)
-            
-            # DISCARD button
-            self.discard_button = Button(
-                button_x, button_y + button_height + button_spacing, button_width, button_height,
-                "DISCARD", self.on_discard_button
-            )
-            self.ui_manager.add_component(self.discard_button)
-            
-            # SELECTION button - starts with appropriate icon based on current strategy
-            #strategy_icon = "All" if runtime_globals.strategy_index == 0 else "Need"
-            self.selection_button = Button(
-                button_x, button_y + ((button_height + button_spacing) * 2), button_width, button_height,
-                f"SEL-{'ALL' if runtime_globals.strategy_index == 0 else 'NEED'}", self.on_selection_button, #icon_name=strategy_icon, icon_prefix="Inventory"
-            )
-            self.ui_manager.add_component(self.selection_button)
-            
-            # EXIT button
-            self.exit_button = Button(
-                button_x, button_y + ((button_height + button_spacing) * 3), button_width, button_height,
-                "EXIT", self.on_exit_button
-            )
-            self.ui_manager.add_component(self.exit_button)
-            
-            runtime_globals.game_console.log("[SceneInventory] UI setup completed successfully")
+    #: The item list: x, y, width, height at 1x. The filter tabs take its
+    #: left 26 px, the scrollbar its right 3; three 50 px rows fill the rest.
+    LIST_RECT = (4, 24, 232, 156)
+    #: The list's filters: key, tab icon, what the description bar says.
+    FILTERS = (
+        ("all", "Icon_Filter_All", "All items"),
+        ("food", "Icon_Filter_Food", "Food: fills hunger and strength"),
+        ("care", "Icon_Filter_Care", "Care: medicine, stats and training"),
+        ("battle", "Icon_Filter_Battle", "Battle: used before a battle, tickets"),
+        ("evolve", "Icon_Filter_Evolve", "Evolution: evolving items, DigiSoul, data"),
+        ("other", "Icon_Filter_Other", "Other: accessories, sets, currency"),
+    )
+    #: The Digimon strip along the bottom: x, y, width, height at 1x. Pets at
+    #: 2x (32x32) in hexagons of radius 20, with their hearts right under
+    #: them; then the selection-mode cell. Five pets and the mode cell fit;
+    #: more scroll.
+    SELECTOR_RECT = (4, 182, 232, 42)
+    #: Frames between the cells' reactions when the selection mode changes
+    MODE_STAGGER = 3
+    #: What the description bar says of each selection mode
+    MODE_NOTES = {
+        "all": "ALL: every Digimon takes the item",
+        "only": "ONLY: the Digimon that need the item take it",
+        "sel": "SEL: the Digimon you chose take the item",
+        "pick": "Choose a Digimon",
+    }
 
-            if runtime_globals.food_index >= len(inventory_items):
-                runtime_globals.food_index = 0
-            self.item_list.set_selected_index(runtime_globals.food_index, instant_scroll=True)
-            if inventory_items:
-                # Set initial item description and update pet selector
-                initial_item = inventory_items[runtime_globals.food_index]
-                self.text_panel.set_text(initial_item.game_item.description)
-                self._update_pet_selector_for_item(initial_item)
-            else:
-                self.text_panel.set_text("No items")
-            
-        except Exception as e:
-            runtime_globals.game_console.log(f"[SceneInventory] ERROR in setup_ui: {e}")
-            import traceback
-            runtime_globals.game_console.log(f"[SceneInventory] Traceback: {traceback.format_exc()}")
-            raise
-        
-        # Focus on the item list initially
+    def setup_content(self):
+        """The inventory's content (BaseScene), inside content_rect(): the
+        item list with its filters and USE, then the Digimon strip with its
+        selection mode. The list comes first, so it has the focus."""
+        self.item_list = ItemList(*self.LIST_RECT, on_item_activated=self.on_item_activated)
+        self.item_list.use_label = "USE"
+        self.item_list.item_has_use = self._has_use
+        self.item_list.item_dimmed = lambda item: self._has_use(item) and not self._can_use(item)
+        self.item_list.item_usable = self._can_use
+        self.item_list.on_selection_changed_callback = self._on_item_chosen
+        self.item_list.filter_callback = self._on_filter
+        self.item_list.empty_text = "No items here"
+        self.item_list.set_items(self.load_inventory_items())
+        memory = type(self)._memory
+        self.item_list.set_filters(self.FILTERS, self._in_filter, key=memory.get("filter"))
+        if self.item_list.filter_count(self.item_list.filter_key) <= 0:
+            self.item_list.set_filter("all", sound=False)
+        if memory.get("item") is not None:
+            self.item_list.select_item(lambda it: it.id == memory["item"])
+        self.ui_manager.add_component(self.item_list)
+        self.current_item = self.item_list.selected_item()
+        self.set_description(self._item_text(self.current_item))
+
+        # The Digimon: A or a tap leaves one out or takes it back (SEL); the
+        # last cell switches between ALL and ONLY.
+        self.pet_selector = PetSelector(*self.SELECTOR_RECT)
+        self.pet_selector.pet_scale = 2
+        self.pet_selector.mode_cell = True
+        self.pet_selector.show_hearts_row = True
+        self.pet_selector.animate = True
+        self.pet_selector.mode_callback = self.on_selection_button
+        self.pet_selector.set_pets(game_globals.pet_list)
+        self._strip_toggles()
+        self.ui_manager.add_component(self.pet_selector)
+
+        # A selection made elsewhere (the main screen) is the SEL mode, which
+        # gives the item to the chosen Digimon without the NEED filter.
+        if self._mode() == "sel":
+            runtime_globals.strategy_index = 0
+        self._refresh_pets()
+        self.pet_selector.settle()
+
+    # ------------------------------------------------------------ item list
+    @staticmethod
+    def item_category(game_item):
+        """The filter an item belongs to besides "all": "food" fills hunger
+        or strength, "care" heals or changes another stat, "battle" is used
+        before a battle (or starts one), "evolve" evolves or feeds evolution,
+        "other" is the rest (accessories, switches, sets, currency)."""
+        effect = getattr(game_item, "effect", "") or ""
+        status = getattr(game_item, "status", "") or ""
+        if effect in ("status_boost", "encounter"):
+            return "battle"
+        if effect in ("evolve", "random_evolve", "devolve", "dna", "component", "digimental"):
+            return "evolve"
+        if effect in ("cure", "bedding", "multiplier", "training_limit"):
+            return "care"
+        if effect in ("", "status_change") and status in ("hunger", "strength"):
+            return "food"
+        if effect == "status_change" and status:
+            return "care"
+        return "other"
+
+    def _in_filter(self, item, key):
+        return key == "all" or self.item_category(item.game_item) == key
+
+    @staticmethod
+    def _item_text(item):
+        """What the description bar says of an item."""
+        if item is None:
+            return "No items"
+        return item.game_item.description or item.game_item.name
+
+    @staticmethod
+    def _has_use(item):
+        """Whether *item* can be used from the inventory at all: a battle item
+        is chosen before a battle, and an item whose effect is not built has
+        no use yet. Such rows show no USE (owner, 2026-11-07)."""
+        gi = item.game_item
+        if gi.effect == "status_boost":
+            return False
+        return not (gi.effect in item_effects.NOT_IMPLEMENTED_EFFECTS or (not gi.effect and not gi.status))
+
+    def _can_use(self, item):
+        """Whether using *item* now would give it to someone (or, for an item
+        that acts once, whether it can act): a row that cannot is dimmed and
+        its USE too."""
+        return self._has_use(item) and bool(self._takers(item, self._chosen()))
+
+    def _on_item_chosen(self, item, index):
+        """The list's selection moved: the hearts, who takes it, the bar."""
+        self.current_item = item
+        self.set_description(self._item_text(item))
+        self._refresh_pets()
+
+    def _on_filter(self, key):
+        type(self)._memory["filter"] = key
+
+    # ------------------------------------------------------------ Digimon strip
+    def _strip_toggles(self):
+        """The strip's taps and A leave a Digimon out or take it back."""
+        self.pet_selector.set_interactive(True)
+        self.pet_selector.max_selection = None
+        self.pet_selector.activation_callback = self._on_pet_activated
+        self.pet_selector.disabled_callback = self._toggle_pet
+
+    @staticmethod
+    def _chosen():
+        """The Digimon the items go to: the selection (all when none)."""
+        return get_selected_pets()
+
+    def _takers(self, item, chosen):
+        """Who of *chosen* takes *item* now."""
+        if item is None or item.game_item.effect == "status_boost":
+            return []
+        if self._item_module(item) is not None:
+            chosen = [pet for pet in self._module_pool(item) if any(pet is c for c in chosen)]
+        return self._eligible_pets(item, chosen)
+
+    def _item_stat(self, item):
+        """The heart meter an item fills ("hunger", "strength", "effort"), or
+        None for an item that fills none."""
+        if item is None:
+            return None
+        gi = item.game_item
+        if (gi.effect in ("component", "status_boost", "dna", "currency", "devolve", "bundle")
+                or gi.effect in item_effects.PET_EFFECTS
+                or gi.effect in item_effects.NOT_IMPLEMENTED_EFFECTS):
+            return None
+        status = getattr(gi, "status", "")
+        return status if status in ("hunger", "strength", "effort") else None
+
+    @staticmethod
+    def _hearts_for(pet, stat):
+        """The hearts the status screen shows for *stat* of *pet*."""
+        if not stat or getattr(pet, "stage", 0) <= 0 or pet.state == "dead":
+            return None
+        module = get_module(pet.module)
+        meter = pet_stats.heart_meter(
+            stat, getattr(pet, stat, 0), getattr(pet, "stomach", 4),
+            pet_stats.parse_visible_stats(getattr(module, "visible_stats", []) if module else []),
+            getattr(module, "care_fixed_4_hearts", True) if module else True,
+            getattr(module, "strength_max", 0) if module else 0)
+        if not meter or not meter[1]:
+            return None
+        return pet_stats.heart_fill(*meter)
+
+    def _refresh_pets(self, stagger=0, from_right=False):
+        """Show the selection mode, who is left out, who takes the current
+        item and the hearts of the stat it fills."""
+        if not self.pet_selector or self.picking_item is not None:
+            return
+        party = game_globals.pet_list
+        chosen = self._chosen()
+        takers = self._takers(self.current_item, chosen)
+        stat = self._item_stat(self.current_item)
+        self.pet_selector.set_mode(self._mode())
+        self.pet_selector.set_excluded_pets(
+            [i for i, pet in enumerate(party) if not any(pet is c for c in chosen)],
+            stagger=stagger, from_right=from_right)
+        self.pet_selector.set_enabled_pets(
+            [i for i, pet in enumerate(party) if any(pet is t for t in takers)],
+            stagger=stagger, from_right=from_right)
+        item = self.current_item
+        self.pet_selector.set_hearts({i: self._hearts_for(pet, stat) if item and self._fits(item, pet) else None
+                                      for i, pet in enumerate(party)})
+        self.pet_selector.set_cell_themes({i: self._cell_theme(item, pet) for i, pet in enumerate(party)})
         if self.item_list:
-            self.ui_manager.set_focused_component(self.item_list)
+            self.item_list.refresh()            # who can use what changed too
 
-                
-    def update(self) -> None:
-        """Update the inventory scene."""
-        self.window_background.update()
-        self.ui_manager.update()
-        
-    def draw(self, surface: pygame.Surface) -> None:
-        """Draw the inventory scene."""
-        # Fill with black background first
-        surface.fill((0, 0, 0))
-        
-        # Draw window background (for texture/pattern if needed)
-        self.window_background.draw(surface)
-        
-        # Draw UI components on top
-        self.ui_manager.draw(surface)
-        
-    def handle_event(self, event) -> None:
-        """Handle events in the inventory scene."""        
-        event_type, event_data = event
+    def _on_pet_activated(self):
+        """A or a tap on a Digimon that takes the item."""
+        self._toggle_pet(self.pet_selector.get_activation_cell())
+        return True
 
+    @staticmethod
+    def _living():
+        return [p for p in game_globals.pet_list if p.state != "dead" and p.stage > 0]
+
+    def _mode(self):
+        """The selection mode: "sel" while Digimon are chosen by hand (the
+        game's selection, shared with the main screen), else "only" with the
+        NEED setting, else "all". A single Digimon is always "all"."""
+        if len(self._living()) <= 1:
+            return "all"
+        get_selected_pets()                  # drops a stale selection
+        if runtime_globals.selected_pets:
+            return "sel"
+        return "only" if runtime_globals.strategy_index != 0 else "all"
+
+    def _toggle_pet(self, cell):
+        """Leave the Digimon out, or take it back: the mode becomes SEL,
+        starting from the Digimon that were lit (everyone in ALL, those that
+        take the item in ONLY). At least one stays in; a lone Digimon stays."""
+        party = game_globals.pet_list
+        if not 0 <= cell < len(party):
+            return
+        pet = party[cell]
+        if pet.stage <= 0 or pet.state == "dead" or len(self._living()) <= 1:
+            runtime_globals.game_sound.play("cancel")
+            self.pet_selector.react(cell, "nope")
+            return
+        mode = self._mode()
+        if mode == "sel":
+            chosen = self._chosen()
+        elif mode == "only":
+            chosen = self._takers(self.current_item, self._living())
+        else:
+            chosen = self._living()
+        if any(pet is c for c in chosen):
+            chosen = [c for c in chosen if c is not pet]
+            if not chosen:
+                runtime_globals.game_sound.play("cancel")
+                self.pet_selector.react(cell, "nope")
+                return
+        else:
+            chosen = chosen + [pet]
+        runtime_globals.selected_pets = [p for p in party if any(p is c for c in chosen)]
+        runtime_globals.strategy_index = 0
+        runtime_globals.game_sound.play("menu")
+        self._refresh_pets()
+
+    def _pet_note(self, pet):
+        """What the description bar says of the focused Digimon."""
+        name = pet.name
+        if pet.state == "dead":
+            return f"{name} cannot take items"
+        if pet.stage <= 0:
+            return f"{name} is still an egg"
+        chosen = self._chosen()
+        if not any(pet is c for c in chosen):
+            return f"{name} is left out"
+        item = self.current_item
+        if item is None:
+            return name
+        gi = item.game_item
+        if any(pet is t for t in self._takers(item, chosen)):
+            return f"{name} takes the {gi.name}"
+        if gi.effect == "status_boost":
+            return "Battle items are used before a battle"
+        module = self._item_module(item)
+        food = self._is_food_item(item)
+        if module is not None and not self._in_pool(item, pet) and not item_effects.plain_food(gi):
+            return f"The {gi.name} is for {module} Digimon"
+        if food and not item_effects.shows_stat(pet, gi.status):
+            return f"{name} has no {gi.status.capitalize()} to fill"
+        if pet._is_blocked_by_sleep():
+            return f"{name} is asleep"
+        if self._is_food_item(item) and pet.stomach <= 0:
+            return f"{name} cannot eat"
+        if not item_fits_pet(gi, pet):
+            return f"{name} cannot use the {gi.name}"
+        if runtime_globals.strategy_index != 0:
+            return f"{name} does not need it"
+        return f"{name} cannot take it now"
+
+    def update(self):
+        selector = self.pet_selector
+        if selector and selector.pets:
+            if selector.focused_cell == selector.mode_index:
+                selector.description = self.MODE_NOTES.get(selector.mode, "")
+            elif 0 <= selector.focused_cell < len(selector.pets):
+                selector.description = self._pet_note(selector.pets[selector.focused_cell])
+        super().update()
+
+    def handle_event(self, event) -> bool:
+        event_type, _ = event
         if self.picking_item is not None and event_type == "B":
-            # Back out of choosing a Digimon: the item is kept.
+            # Back out of choosing a Digimon before the selector takes the B.
+            self.on_back()
+            return True
+        if event_type == "SELECT":
+            self.on_selection_button()
+            return True
+        if event_type in ("L", "R") and self.picking_item is None and self.item_list:
+            # The shoulder buttons step through the filters from anywhere.
+            if not self.item_list.step_filter(-1 if event_type == "L" else 1):
+                runtime_globals.game_sound.play("cancel")
+            return True
+        return super().handle_event(event)
+
+    def on_back(self):
+        """BACK and B: out of choosing a Digimon (the item is kept), else
+        leave the inventory."""
+        if self.picking_item is not None:
             runtime_globals.game_sound.play("cancel")
             self._end_pick()
             return
+        super().on_back()
 
-        # Handle events through UI manager first
-        if self.ui_manager.handle_event(event):
-            return
-        
-        if event_type == "B":
-            runtime_globals.game_sound.play("cancel")
-            # Preserve the currently selected food index before leaving the scene
-            if self.item_list:
-                runtime_globals.food_index = self.item_list.selected_index
-            else:
-                runtime_globals.food_index = 0
-            change_scene("game")
-            return
-        elif event_type == "SELECT":
-            # Handle SELECT key same as SELECTION button
-            self.on_selection_button()
-            return
+    def on_leave(self):
+        """Remember the filter and the item for the next visit."""
+        item = self.item_list.selected_item() if self.item_list else None
+        type(self)._memory["item"] = item.id if item is not None else None
+        if self.item_list:
+            type(self)._memory["filter"] = self.item_list.filter_key
 
     def on_item_activated(self, item, index, use_immediately=False):
-        """Called when an item is activated - use immediately for keyboard, just select for mouse"""
-        # Validate that we have a valid item and index
-        if not item or index < 0 or not self.item_list or index >= len(self.item_list.items):
-            runtime_globals.game_console.log(f"[SceneInventory] Invalid item activation: item={item}, index={index}")
+        """The list's A or USE: use the item."""
+        if not item or not self.item_list or not 0 <= index < len(self.item_list.items):
             return
-        
-        # Update text panel with item description
-        self._update_item_description(item)
-        
-        # Update pet selector based on current selection strategy and item requirements
-        self._update_pet_selector_for_item(item)
-        
+        if self.picking_item is not None:
+            runtime_globals.game_sound.play("cancel")
+            return
         if use_immediately:
-            # For keyboard activation (A button) or second click on same item, directly use the item
-            runtime_globals.game_console.log(f"[SceneInventory] Using item immediately: {item.game_item.name}")
+            runtime_globals.game_console.log(f"[SceneInventory] Using {item.game_item.name}")
             self._use_item(item, index)
-        else:
-            # For first mouse click on new item, just select the item (no focus change)
-            runtime_globals.game_console.log(f"[SceneInventory] Item '{item.game_item.name}' selected")
-            
-    def _update_item_description(self, item):
-        """Update the text panel with the selected item's description"""
-        if not self.text_panel:
-            return
-            
-        # Get item description
-        description = item.game_item.description
-            
-        self.text_panel.set_text(description)
-            
+
     def _is_food_item(self, item):
         """True if using the item feeds hunger/strength (capped by the pet's
         stomach).  A pet with stomach 0 cannot accept these, so they are
@@ -420,78 +572,6 @@ class SceneInventory:
             return False
         return gi.status in ("hunger", "strength")
 
-    def _update_pet_selector_for_item(self, item):
-        """Update pet selector enable/disable flags based on selection strategy and item requirements"""
-        if not self.pet_selector:
-            return
-
-        # Pet selector should always show ALL pets from game_globals.pet_list
-        all_pets = game_globals.pet_list
-        selected_pets = get_selected_pets()  # Pets that can interact with items
-
-        # Only set pets if the list has changed (to avoid unnecessary redraws)
-        if not hasattr(self, '_last_pet_count') or self._last_pet_count != len(all_pets):
-            self.pet_selector.set_pets(all_pets)
-            self._last_pet_count = len(all_pets)
-
-        # Create a mapping of selected pets for quick lookup
-        selected_pet_set = set(selected_pets)
-
-        if item.game_item.effect == "status_boost":
-            # A battle item is chosen before a battle, not here.
-            self.pet_selector.set_enabled_pets([])
-            return
-        if self._item_module(item) is not None:
-            # A module's item: that module's Digimon, whoever is selected.
-            eligible = self._eligible_pets(item, self._module_pool(item))
-            self.pet_selector.set_enabled_pets(
-                [i for i, pet in enumerate(all_pets) if pet in eligible])
-            return
-
-        # Food (hunger/strength) items can't be used by a pet with stomach 0.
-        is_food = self._is_food_item(item)
-
-        if runtime_globals.strategy_index == 0:
-            # Strategy 0: Enable all pets that are in selected_pets list
-            enabled_indices = []
-            for i, pet in enumerate(all_pets):
-                if pet in selected_pet_set and not pet._is_blocked_by_sleep():
-                    if is_food and pet.stomach <= 0:
-                        continue  # Can't eat — grey out
-                    if not item_fits_pet(item.game_item, pet):
-                        continue  # Another family's item — grey out
-                    enabled_indices.append(i)
-            self.pet_selector.set_enabled_pets(enabled_indices)
-        else:
-            # Strategy 1: Only pets that need this item AND are in selected_pets
-            item_status = item.game_item.status
-            enabled_indices = []
-            for i, pet in enumerate(all_pets):
-                if pet not in selected_pet_set:
-                    continue  # Skip pets not in selected_pets
-                if pet._is_blocked_by_sleep():
-                    continue  # Skip pets blocked by sleep window
-                if is_food and pet.stomach <= 0:
-                    continue  # Can't eat — grey out
-                if not item_fits_pet(item.game_item, pet):
-                    continue  # Another family's item — grey out
-
-                pet_needs_item = False
-                if item.game_item.effect in item_effects.PET_EFFECTS:
-                    pet_needs_item = self._pet_needs_effect(item.game_item, pet)
-                elif item_status == "hunger":
-                    pet_needs_item = pet.hunger < 4
-                elif item_status == "strength":
-                    pet_needs_item = pet.strength < 4
-                else:
-                    # For any other status, check if pet can battle
-                    pet_needs_item = pet.can_battle()
-
-                if pet_needs_item:
-                    enabled_indices.append(i)
-
-            self.pet_selector.set_enabled_pets(enabled_indices)
-            
     #: Effects that act once for the item, not on a Digimon: no one is
     #: chosen for them.
     ITEM_WIDE_EFFECTS = ("component", "bundle", "currency", "encounter")
@@ -506,20 +586,58 @@ class SceneInventory:
         name = getattr(gi, "module", None)
         return name if name in runtime_globals.game_modules else None
 
-    def _module_pool(self, item):
-        """The party's Digimon of the item's module."""
+    def _in_pool(self, item, pet):
+        """Whether *pet* is among those *item* is for: any Digimon for the
+        core foods and the shop's items; a module's item, that module's
+        Digimon, and for a plain food (item_effects.plain_food: it only
+        fills Hunger or Strength) also any other Digimon whose module shows
+        that stat (owner, 2026-11-07)."""
         module_name = self._item_module(item)
-        return [pet for pet in game_globals.pet_list
-                if pet is not None and getattr(pet, "module", None) == module_name]
+        if module_name is None or getattr(pet, "module", None) == module_name:
+            return True
+        gi = item.game_item
+        return item_effects.plain_food(gi) and item_effects.shows_stat(pet, gi.status)
+
+    def _module_pool(self, item):
+        """The party's Digimon the item is for (`_in_pool`)."""
+        return [pet for pet in game_globals.pet_list if pet is not None and self._in_pool(item, pet)]
+
+    def _fits(self, item, pet):
+        """Whether *pet* could take *item* at all, whoever is chosen and
+        whether awake or not: hatched and alive, among those it is for, its
+        module showing the stat a food fills, of the family a family item
+        names. The strip shows hearts only for these."""
+        if pet is None or getattr(pet, "stage", 0) <= 0 or pet.state == "dead":
+            return False
+        if not self._in_pool(item, pet):
+            return False
+        gi = item.game_item
+        if self._is_food_item(item) and (pet.stomach <= 0 or not item_effects.shows_stat(pet, gi.status)):
+            return False
+        return item_fits_pet(gi, pet)
+
+    def _cell_theme(self, item, pet):
+        """The colour of *pet*'s cell for *item*: a module's item shows
+        another module's Digimon YELLOW when it can eat it (a plain food),
+        RED when it cannot; the item's own module's, and every Digimon for
+        the core foods and the shop's items, keep the scene's."""
+        module_name = self._item_module(item) if item is not None else None
+        if (module_name is None or pet is None or getattr(pet, "module", None) == module_name
+                or getattr(pet, "stage", 0) <= 0 or pet.state == "dead"):
+            return None
+        return "YELLOW" if self._fits(item, pet) else "RED"
 
     def _eligible_pets(self, item, pool):
         """Who in *pool* can take the item now: awake, with room to eat a
-        food, of the family a family item names and, in NEED mode, needing
-        it."""
+        food and a module that shows the stat it fills, of the family a
+        family item names and, in NEED mode, needing it."""
         targets = [pet for pet in pool if not pet._is_blocked_by_sleep()]
-        # Food items (hunger/strength) can't be eaten by a pet with stomach 0.
+        # Food items (hunger/strength) can't be eaten by a pet with stomach
+        # 0, nor by one whose module has no such stat.
         if self._is_food_item(item):
-            targets = [pet for pet in targets if pet.stomach > 0]
+            status = item.game_item.status
+            targets = [pet for pet in targets
+                       if pet.stomach > 0 and item_effects.shows_stat(pet, status)]
         # A boost item that names a DigiSoul family is that family's only.
         targets = [pet for pet in targets
                    if item_fits_pet(item.game_item, pet)]
@@ -544,43 +662,50 @@ class SceneInventory:
         return targets
 
     def _use_item(self, item, index):
-        """Use an item: the core foods and shop items on the selected
-        Digimon; a module's item on one Digimon of that module, the player
-        choosing when there is more than one. A battle item is chosen before
-        a battle instead (`utils.battle_items`)."""
+        """Use an item on the Digimon the strip lights for it (`_takers`). A
+        plain food (item_effects.plain_food: only Hunger or Strength, its
+        weight aside) feeds all of them at once, one item used, as the
+        default Food does; an item with any other effect goes to one, asking
+        which when more than one could take it (owner, 2026-11-07). An item
+        that acts once (sets, currency, crafting, tickets) needs no Digimon
+        chosen. A battle item is chosen before a battle instead
+        (`utils.battle_items`)."""
         gi = item.game_item
         if gi.effect == "status_boost":
             runtime_globals.game_sound.play("cancel")
             self._show_notes(["Use it before a battle"])
             return
         module_name = self._item_module(item)
-        if module_name is None:
-            targets = self._eligible_pets(item, get_selected_pets())
-        else:
-            targets = self._eligible_pets(item, self._module_pool(item))
+        targets = self._takers(item, self._chosen())
         if not targets:
             runtime_globals.game_sound.play("cancel")
+            if self.pet_selector:
+                for i in range(len(self.pet_selector.pets)):
+                    self.pet_selector.react(i, "nope", delay=i)
             runtime_globals.game_console.log(
                 f"[SceneInventory] No Digimon can take {gi.name}"
                 + (f" ({module_name}'s item)" if module_name else ""))
             return
-        if module_name is not None and gi.effect not in self.ITEM_WIDE_EFFECTS and len(targets) > 1:
+        one_target = not item_effects.plain_food(gi) and gi.effect not in self.ITEM_WIDE_EFFECTS
+        if one_target and len(targets) > 1:
             self._start_pick(item, targets)
             return
         self._dispatch_item(item, targets)
 
     def _start_pick(self, item, targets):
-        """Let the player choose which of the module's Digimon takes it."""
+        """Let the player choose which Digimon takes an item with a special
+        effect (the pick mode, one to choose)."""
         self.picking_item = item
         all_pets = game_globals.pet_list
         self.pet_selector.set_enabled_pets([i for i, pet in enumerate(all_pets) if pet in targets])
         self.pet_selector.set_interactive(True)
         self.pet_selector.max_selection = 1
         self.pet_selector.activation_callback = self._on_pick
+        self.pet_selector.disabled_callback = None
+        self.pet_selector.set_mode("pick", pick_count=1)
         self.pet_selector.focused_cell = next(i for i, pet in enumerate(all_pets) if pet in targets)
         self.ui_manager.set_focused_component(self.pet_selector)
-        if self.text_panel:
-            self.text_panel.set_text(f"Choose a Digimon for {item.game_item.name}")
+        self.set_description(f"Choose a Digimon for the {item.game_item.name}")
         runtime_globals.game_sound.play("menu")
 
     def _on_pick(self):
@@ -596,15 +721,13 @@ class SceneInventory:
         return True
 
     def _end_pick(self):
-        item, self.picking_item = self.picking_item, None
-        self.pet_selector.set_interactive(False)
-        self.pet_selector.activation_callback = None
+        self.picking_item = None
+        self._strip_toggles()
         self.pet_selector.selected_pets = []
         if self.item_list:
             self.ui_manager.set_focused_component(self.item_list)
-        if item is not None:
-            self._update_item_description(item)
-            self._update_pet_selector_for_item(item)
+        self.set_description(self._item_text(self.current_item))
+        self._refresh_pets()
 
     def _dispatch_item(self, item, targets):
         """Hand the item to the handler for its effect."""
@@ -750,8 +873,9 @@ class SceneInventory:
             return
         self._show_notes(item_effects.finish_use(gi, affected))
         if gi.effect not in ("evolve", "random_evolve"):
-            # An evolution plays its own sound.
+            # An evolution plays its cutscene (_return_to_game).
             runtime_globals.game_sound.play("happy2")
+            self._setup_use_animation(item, affected, "effect")
         self._consume(item)
         runtime_globals.game_console.log(
             f"[SceneInventory] {gi.name} ({gi.effect}): {', '.join(pet.name for pet in affected)}")
@@ -772,16 +896,25 @@ class SceneInventory:
         self._return_to_game()
 
     def _use_devolve_item(self, item, targets):
-        """Handle devolve items: each pet returns to the form it evolved
-        from (`GamePet.devolve`); a pet with none is left alone."""
+        """Handle devolve items: each pet goes back a stage, to a random
+        form of it no item is needed for (`GamePet.devolve`); a pet with no
+        earlier stage is left alone."""
         gi = item.game_item
-        devolved = [pet for pet in targets if pet.devolve()]
+        devolved, old_frames = [], {}
+        for pet in targets:
+            # The form it is, for the devolution's animation (ui.item_use_anim)
+            sprites = runtime_globals.pet_sprites.get(pet) or []
+            frame = sprites[0].copy() if sprites and sprites[0] is not None else None
+            if pet.devolve():
+                devolved.append(pet)
+                old_frames[id(pet)] = {"old_frame": frame}
         if not devolved:
             runtime_globals.game_sound.play("cancel")
             runtime_globals.game_console.log(
                 f"[SceneInventory] {gi.name}: no selected pet has an earlier form")
             return
         self._show_notes(item_effects.finish_use(gi, devolved))
+        self._setup_use_animation(item, devolved, "devolve", old_frames)
         runtime_globals.game_sound.play("evolution")
         self._consume(item)
         runtime_globals.game_console.log(
@@ -802,9 +935,9 @@ class SceneInventory:
 
         for pet in affected_pets:
             pet.check_disturbed_sleep()
-            pet.set_state("eat", True)
         self._show_notes(item_effects.finish_use(item.game_item, affected_pets))
-        self._setup_eating_animation(item, affected_pets)
+        # Not a meal: the DigiSoul drops into the Digimon (ui.item_use_anim).
+        self._setup_use_animation(item, affected_pets, "effect")
 
         self._consume(item)
 
@@ -827,11 +960,10 @@ class SceneInventory:
 
         for pet in affected_pets:
             pet.check_disturbed_sleep()
-            pet.set_state("eat", True)
         self._show_notes(item_effects.finish_use(item.game_item, affected_pets))
 
-        # Set up eating animation for affected pets
-        self._setup_eating_animation(item, affected_pets)
+        # Not a meal: the item drops into the Digimon (ui.item_use_anim).
+        self._setup_use_animation(item, affected_pets, "effect")
         
         self._consume(item)
         
@@ -867,164 +999,51 @@ class SceneInventory:
             before_finish()
         self._show_notes(item_effects.finish_use(item.game_item, accepted_pets))
         
-        # Set up eating animation for pets that accepted the food
-        self._setup_eating_animation(item, accepted_pets)
+        # The meal, eaten bite by bite on the main screen
+        self._setup_use_animation(item, accepted_pets, "food")
         
         self._consume(item)
         
         runtime_globals.game_console.log(f"[SceneInventory] Fed {len(accepted_pets)} pets with {item.game_item.name}")
         self._return_to_game()
     
-    def _setup_eating_animation(self, item, pets):
-        """Set up eating animation for a list of pets"""
+    def _setup_use_animation(self, item, pets, kind, extras=None):
+        """What the main screen plays over each Digimon that took *item*
+        (ui.item_use_anim): "food", the item eaten bite by bite (its own
+        ``_anim`` sheet when it has one); "effect", the item dropping into
+        the Digimon and sparkling; "devolve", the item, then the forms
+        trading places backwards (*extras*: {id(pet): {"old_frame": the form
+        it was}})."""
+        sheet = None
+        if kind == "food" and getattr(item, "anim_path", None) and os.path.exists(item.anim_path):
+            try:
+                sheet = image_load(item.anim_path).convert_alpha()
+            except Exception:
+                sheet = None
         runtime_globals.game_pet_eating = {}
-        
         for pet in pets:
-            pet_index = game_globals.pet_list.index(pet)
-            
-            # Load animation frames if available
-            anim_frames = None
-            if hasattr(item, 'anim_path') and item.anim_path and os.path.exists(item.anim_path):
-                anim_image = image_load(item.anim_path).convert_alpha()
-                w, h = anim_image.get_width() // 4, anim_image.get_height()
-                anim_frames = [
-                    pygame.transform.scale(
-                        anim_image.subsurface((i * w, 0, w, h)).copy(),
-                        (int(runtime_globals.PET_WIDTH * 0.75), int(runtime_globals.PET_HEIGHT * 0.75))
-                    )
-                    for i in range(4)
-                ]
-            
-            # Create scaled sprite for item icon
-            if hasattr(item, 'icon') and item.icon:
-                scaled_sprite = pygame.transform.scale(
-                    item.icon, (int(runtime_globals.PET_WIDTH * 0.75), int(runtime_globals.PET_HEIGHT * 0.75))
-                )
-                runtime_globals.game_pet_eating[pet_index] = {
-                    "item": item,
-                    "sprite": scaled_sprite,
-                    "anim_frames": anim_frames
-                }
-    
+            if pet in game_globals.pet_list and getattr(item, "icon", None) is not None:
+                entry = {"item": item, "icon": item.icon, "anim_sheet": sheet, "kind": kind}
+                entry.update((extras or {}).get(id(pet), {}))
+                runtime_globals.game_pet_eating[game_globals.pet_list.index(pet)] = entry
+
     def _return_to_game(self):
-        """Save selection and return to game scene"""
-        if self.item_list:
-            runtime_globals.food_index = self.item_list.selected_index
-        else:
-            runtime_globals.food_index = 0
-        change_scene("game")
-        
-    # Button callback methods
-    def on_use_button(self):
-        """Handle USE button press - feed the selected item to pets."""
-        if not self.item_list or not self.item_list.items:
-            runtime_globals.game_sound.play("cancel")
-            return
-            
-        # Get the currently selected item
-        selected_index = self.item_list.selected_index
-        if selected_index < 0 or selected_index >= len(self.item_list.items):
-            runtime_globals.game_sound.play("cancel")
-            return
-            
-        item = self.item_list.items[selected_index]
-        self._use_item(item, selected_index)
-        
-    def on_discard_button(self):
-        """Handle DISCARD button press - remove item from inventory."""
-        if not self.item_list or not self.item_list.items:
-            runtime_globals.game_sound.play("cancel")
-            return
-            
-        # Get the currently selected item
-        selected_index = self.item_list.selected_index
-        if selected_index < 0 or selected_index >= len(self.item_list.items):
-            runtime_globals.game_sound.play("cancel")
-            return
-            
-        item = self.item_list.items[selected_index]
-        
-        # Don't allow discarding default items (Protein/Vitamin)
-        if hasattr(item, 'id') and item.id in [ditem.id for ditem in runtime_globals.default_items.values()]:
-            runtime_globals.game_sound.play("cancel")
-            #runtime_globals.game_console.log(f"[SceneInventory] Cannot discard default item: {item.name}")
-            return
-            
-        runtime_globals.game_sound.play("menu")
-        
-        # Remove 1 from inventory
-        if hasattr(item, 'id'):
-            remove_from_inventory(item.id, 1)
-            runtime_globals.game_console.log(f"[SceneInventory] Discarded 1x {item.game_item.name}")
-            
-            # Refresh the inventory items list
-            inventory_items = self.load_inventory_items()
-            self.item_list.set_items(inventory_items)
-            
-            # Ensure selection index is valid after item removal
-            if inventory_items:
-                # Keep the same index if possible, otherwise clamp to valid range
-                if selected_index >= len(inventory_items):
-                    selected_index = len(inventory_items) - 1
-                self.item_list.set_selected_index(selected_index)
-                
-                # Update description and pet selector for new selection
-                current_item = inventory_items[selected_index]
-                self._update_item_description(current_item)
-                self._update_pet_selector_for_item(current_item)
-            else:
-                # No items left
-                self.text_panel.set_text("No items")
-                
-            # Ensure focus returns to item list for continued navigation
-            self.ui_manager.set_focused_component(self.item_list)
-        else:
-            runtime_globals.game_console.log(f"[SceneInventory] Could not discard item - no ID found")
+        """Save selection and return to game scene, through the cutscene of
+        an item that evolved a pet (utils.evolution_shows)."""
+        self.on_leave()
+        from utils import evolution_shows
+        evolution_shows.leave()
         
     def on_selection_button(self):
-        """Handle SELECTION button press - toggle pet selection strategy."""
+        """The mode cell (or SELECT): ALL and ONLY switch; from SEL the hand
+        selection is dropped for ALL. The Digimon that start or stop taking
+        the item react one after another, from the mode cell's end."""
+        if self.picking_item is not None or len(self._living()) <= 1:
+            runtime_globals.game_sound.play("cancel")
+            return
         runtime_globals.game_sound.play("menu")
-        # Cycle through pet selection strategies
-        runtime_globals.strategy_index = (runtime_globals.strategy_index + 1) % 2
-        strategy_names = ["All Pets", "Need Only"]
-        current_strategy = strategy_names[runtime_globals.strategy_index]
-        runtime_globals.game_console.log(f"[SceneInventory] Switched to strategy: {current_strategy}")
-        
-        # Update button icon based on new strategy
-        #strategy_icon = "All" if runtime_globals.strategy_index == 0 else "Need"
-        #if self.selection_button:
-        #    self.selection_button.icon_name = strategy_icon
-        #    self.selection_button.needs_redraw = True
-        
-        self.selection_button.text = f"SEL-{'ALL' if runtime_globals.strategy_index == 0 else 'NEED'}"
-        self.selection_button.needs_redraw = True
-        # Update pet selector based on current item and new strategy
-        if self.item_list and self.item_list.items and self.item_list.selected_index >= 0:
-            current_item = self.item_list.items[self.item_list.selected_index]
-            self._update_pet_selector_for_item(current_item)
-        else:
-            # No item selected, enable pets based on strategy and selected_pets
-            if self.pet_selector:
-                all_pets = game_globals.pet_list
-                selected_pets = get_selected_pets()
-                selected_pet_set = set(selected_pets)
-                
-                if runtime_globals.strategy_index == 0:
-                    # Enable all pets that are in selected_pets
-                    enabled_indices = []
-                    for i, pet in enumerate(all_pets):
-                        if pet in selected_pet_set:
-                            enabled_indices.append(i)
-                else:
-                    enabled_indices = []  # No item selected, so no pets need anything
-                self.pet_selector.set_enabled_pets(enabled_indices)
-        
-    def on_exit_button(self):
-        """Handle EXIT button press."""
-        runtime_globals.game_sound.play("cancel")
-        # Preserve the currently selected food index before leaving the scene
-        if self.item_list:
-            runtime_globals.food_index = self.item_list.selected_index
-        else:
-            runtime_globals.food_index = 0
-        change_scene("game")
+        mode = self._mode()
+        runtime_globals.selected_pets = []
+        runtime_globals.strategy_index = 1 if mode == "all" else 0
+        runtime_globals.game_console.log(f"[SceneInventory] Selection mode: {self._mode()}")
+        self._refresh_pets(stagger=self.MODE_STAGGER, from_right=True)

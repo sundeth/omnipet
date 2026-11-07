@@ -33,6 +33,8 @@ from battle.sim.models import Digimon, BattleProtocol
 from battle.sim import protocol_constants
 from models.game_module import sprite_load
 from utils.module_utils import get_module
+from utils import journey_progress
+from ui import battle_music
 from utils.pet_utils import (distribute_pets_evenly, get_battle_targets,
                              get_battle_continue_targets)
 from utils.pygame_utils import blit_with_cache, get_font, load_attack_sprites, load_crit_attack_sprites, module_attack_sprites, module_crit_attack_sprites, sprite_load_percent
@@ -100,7 +102,7 @@ class BattleEncounter:
     #========================
 
     def __init__(self, module, area=0, round=0, version=1, pvp_mode=False, is_special_encounter=False,
-                 encounter_name=None):
+                 encounter_name=None, journey=None):
         """
         Initializes the BattleEncounter, loading graphics and setting initial state.
         """
@@ -127,6 +129,20 @@ class BattleEncounter:
         self.module_attack_sprites = {}
         self.module_crit_attack_sprites = {}
         self.module = get_module(module)
+        #: The journey fought (models.journey): the one named; for a special
+        #: encounter, the special or event journey holding it; else the
+        #: module's first adventure. None in a PvP battle.
+        self.journey = None
+        if not pvp_mode and self.module is not None:
+            if journey is not None:
+                self.journey = self.module.journey(journey)
+            elif is_special_encounter:
+                self.journey = self.module.journey_for_encounter(area, round, encounter_name)
+            else:
+                self.journey = self.module.default_journey()
+        #: A temporary evolution's song holds the music for the rest of the
+        #: battle (ui.battle_music.yield_to_song).
+        self._evolution_song = False
         self.set_initial_state(area, round, version)
 
         # Initialize UI Manager and AnimatedSprite component for battle result animations
@@ -242,11 +258,14 @@ class BattleEncounter:
             skip_effect = self.get_battle_effect("skip_to_boss")
             if skip_effect and skip_effect.get("amount", 0) > 0:
                 # Find the next boss round for this area
-                current_area = game_globals.battle_area[self.module.name] if area == 0 else area
-                round_to_check = game_globals.battle_round[self.module.name] if round == 0 else round
-                # Only skip if not already at boss
-                while not self.module.is_boss(current_area, round_to_check, version):
-                    round_to_check += 1
+                saved_area, saved_round = (journey_progress.position(self.journey)
+                                           if self.journey else (1, 1))
+                current_area = saved_area if area == 0 else area
+                round_to_check = saved_round if round == 0 else round
+                # Only skip if not already at boss: to the area's boss round
+                boss_round = self.journey.boss_round(current_area) if self.journey else None
+                if boss_round is not None and boss_round > round_to_check:
+                    round_to_check = boss_round
                 # Use local variables for area and round
                 area = current_area
                 round = round_to_check  # Set round to boss round
@@ -292,14 +311,15 @@ class BattleEncounter:
             self.enemy_entry_counter = 0
         else:
             # Use self.area and self.round, not the global values
-            self.area = area if area != 0 else game_globals.battle_area[self.module.name]
-            self.round = round if round != 0 else game_globals.battle_round[self.module.name]
+            saved_area, saved_round = (journey_progress.position(self.journey)
+                                       if self.journey else (1, 1))
+            self.area = area if area != 0 else saved_area
+            self.round = round if round != 0 else saved_round
 
-            self.boss = self.module.is_boss(self.area, self.round, version)
-            # For "Next and Reset" style, only flag as boss on the very last area
-            if self.boss and getattr(self.module, 'adventure_style', 'Area Selection') == "Next and Reset":
-                if self.module.area_exists(self.area + 1):
-                    self.boss = False
+            # battle.json marks its bosses (a "Next and Reset" journey only
+            # its last area's).
+            self.boss = bool(self.journey and self.journey.is_boss(self.area, self.round))
+            self._update_battle_music()
             self.enemy_entry_counter = runtime_globals.PET_WIDTH + (2 * runtime_globals.UI_SCALE)
 
             # --- Apply XAI roll boost (Seven Switch) ---
@@ -699,15 +719,6 @@ class BattleEncounter:
         Loads enemy data for the current area and round, sets up enemy positions and health.
         """
         selected_pets = self._current_targets()
-        version_range = self.module.get_enemy_versions(self.area, self.round, special_encounter=self.is_special_encounter)
-        versions = []
-        for p in selected_pets:
-            if not version_range:
-                versions.append(p.version)
-            elif p.version not in version_range:
-                versions.append(random.choice(version_range))
-            else:
-                versions.append(p.version)
 
         # New enemy objects invalidate the per-entity draw caches.
         self._enemy_flip_cache = {}
@@ -716,9 +727,12 @@ class BattleEncounter:
         if self.card_battle:
             self.enemies = [self._card_battle_enemy()]
         else:
-            self.enemies = self.module.get_enemies(self.area, self.round, versions,
+            # Each pet meets a pet of the round: an OEM pet its device's,
+            # anyone else a random one (models.journey.pick).
+            self.enemies = self.module.get_enemies(self.area, self.round,
                                                    special_encounter=self.is_special_encounter,
-                                                   encounter_name=self.encounter_name)
+                                                   encounter_name=self.encounter_name,
+                                                   journey=self.journey, pets=selected_pets)
         if self.boss:
             # If it's a boss, ensure we have only one enemy
             self.enemies = [self.enemies[0]] if self.enemies else []
@@ -1411,8 +1425,7 @@ class BattleEncounter:
 
         # A minigame that owns its ready phase has to exist before the alert
         # phase draws, so build it here rather than in setup_charge.
-        ready = READY_PHASE_MINIGAMES.get(
-            getattr(self.module, 'battle_minigame', ''))
+        ready = READY_PHASE_MINIGAMES.get(self._minigame())
         if ready:
             attribute, minigame_class = ready
             pets = self._current_targets()
@@ -1487,7 +1500,11 @@ class BattleEncounter:
             # party pets themselves are left exactly as they are.
             from ui.components.xros_animation import XrosAnimation
             from utils.xros_utils import make_xros_pet
-            self.xros_animation = XrosAnimation(selections)
+            self.xros_animation = XrosAnimation(selections, keep_song=True)
+            if self.xros_animation.song:
+                # Its song goes on into the battle, for its own length.
+                self._evolution_song = True
+                battle_music.yield_to_song()
             for pet, evo in selections:
                 form = make_xros_pet(pet, evo)
                 if form is not None:
@@ -1623,7 +1640,7 @@ class BattleEncounter:
                                  "Count Match Z", "Count Match Classic", "Xai Roll+Bar",
                                  "Xai Bar", "Punch", "Mogera"
         """
-        minigame = getattr(self.module, 'battle_minigame', 'Dummy Bar')
+        minigame = self._minigame()
         pets = self._current_targets()
         
         if minigame == "None":
@@ -1703,7 +1720,7 @@ class BattleEncounter:
         """
         Update logic for the charge phase, handles input and transitions to pet_charge phase.
         """
-        minigame = getattr(self.module, 'battle_minigame', 'Dummy Bar')
+        minigame = self._minigame()
         
         # Update minigames based on battle_minigame setting
         if minigame == "None":
@@ -1898,7 +1915,7 @@ class BattleEncounter:
         round_items = battle_items.item_use_timing(self.module) == battle_items.BATTLE_ITEM_USE_ROUND
         if defeat and not round_items:
             return
-        if not (self.boss or not self.module.battle_sequential_rounds or round_items):
+        if not (self.boss or not self._sequential() or round_items):
             return
         to_remove = []
         for status, effect in game_globals.battle_effects.items():
@@ -1913,6 +1930,162 @@ class BattleEncounter:
             runtime_globals.game_console.log(f"[BattleEncounter] Removing expired boosts: {', '.join(to_remove)}")
         for status in to_remove:
             del game_globals.battle_effects[status]
+
+    # ------------------------------------------------------------------
+    # Journeys (models.journey)
+    # ------------------------------------------------------------------
+
+    def _round(self):
+        """The journey round being fought, or None."""
+        journey = getattr(self, "journey", None)
+        return journey.round_at(self.area, self.round) if journey and self.area is not None else None
+
+    def _minigame(self):
+        """The battle minigame: the journey's, else the module's."""
+        journey = getattr(self, "journey", None)
+        if journey is not None and journey.minigame:
+            return journey.minigame
+        return getattr(self.module, 'battle_minigame', 'Dummy Bar')
+
+    def _sequential(self):
+        """Whether the journey's rounds are fought in a row."""
+        journey = getattr(self, "journey", None)
+        return bool(journey and journey.sequential_rounds)
+
+    def _sets_special_flag(self):
+        """Only a win in a special journey sets the pet's special encounter
+        flag (owner, 2026-10-27; a card battle as before)."""
+        journey = getattr(self, "journey", None)
+        return bool(getattr(self, "card_battle", None)) or bool(
+            self.is_special_encounter and journey is not None and journey.type == "special")
+
+    def _pet_area(self, pet):
+        """The area a win raises *pet*'s `area` to: this adventure journey's
+        when it is the pet's own module's, else 0 (owner, 2026-10-27: the
+        furthest area won in a journey of its own module)."""
+        journey = getattr(self, "journey", None)
+        if journey is None or journey.type != "adventure" or self.is_special_encounter:
+            return 0
+        if getattr(pet, "module", None) != self.module.name:
+            return 0
+        return int(self.area or 0)
+
+    def _area_icon(self):
+        """The level screen's area icon: the area's `icon` (the module's
+        icons/ folder), or None for the default building."""
+        journey = getattr(self, "journey", None)
+        area = journey.area_at(self.area) if journey and not self.is_special_encounter else None
+        if area is None or not area.icon:
+            return None
+        cache = getattr(self, "_area_icons", None)
+        if cache is None:
+            cache = self._area_icons = {}
+        if area.icon not in cache:
+            from utils.asset_utils import image_load
+            path = os.path.join(self.module.folder_path, "icons", area.icon + ".png")
+            try:
+                cache[area.icon] = image_load(path).convert_alpha()
+            except Exception as exc:
+                runtime_globals.game_console.log(f"[BattleEncounter] area icon {path}: {exc}")
+                cache[area.icon] = None
+        return cache[area.icon]
+
+    def _update_battle_music(self):
+        """Play the round's battle music (ui.battle_music); a temporary
+        evolution's song, once started, keeps the stream."""
+        if self.pvp_mode or getattr(self, "_evolution_song", False) or self.journey is None:
+            return
+        battle_music.play(battle_music.song_for(self.journey, self._round(), self.boss), self.module.name)
+
+    def _grant_round_prizes(self):
+        """Roll each of the round's prizes: items go to the inventory, card
+        packs open, currency is paid into the module's wallet, unlocks are
+        granted. The result shows the first item, pack and currency; the
+        others are announced as they drop."""
+        rnd = self._round()
+        if rnd is None:
+            return
+        from utils import currency_utils
+        for prize in rnd.prizes:
+            if random.random() * 100 >= prize.chance:
+                runtime_globals.game_console.log(f"[BattleEncounter] {prize.name} did not drop ({prize.chance}%)")
+                continue
+            if prize.type == "item":
+                item = next((it for it in (getattr(self.module, "items", None) or []) if it.name == prize.name), None)
+                if item is None:
+                    runtime_globals.game_console.log(f"[BattleEncounter] no item {prize.name}")
+                    continue
+                inventory_utils.add_to_inventory(item.id, prize.amount)
+                runtime_globals.game_console.log(f"Received item: {item.name}")
+                if self.prize_item is None:
+                    self.prize_item = item
+                else:
+                    self._announce(f"{item.name} obtained!")
+            elif prize.type == "card_pack":
+                from utils.card_utils import announce_cards, find_pack, open_pack
+                for _ in range(prize.amount):
+                    cards = open_pack(self.module.name, prize.name)
+                    if cards:
+                        self.prize_pack = self.prize_pack or find_pack(self.module.name, prize.name)
+                        announce_cards(cards, self.module.name, prize.name, wait_for_main=True)
+            elif prize.type == "currency":
+                paid = currency_utils.add_currency(self.module.name, prize.name, prize.amount)
+                if self.currency_reward is None:
+                    self.currency_reward = (prize.name, paid)
+                else:
+                    self._announce(f"{paid} {prize.name}!")
+                runtime_globals.game_console.log(f"[BattleEncounter] Paid {paid} {prize.name} for the win")
+            elif prize.type == "unlock":
+                self._grant_unlock(prize.name)
+
+    def _announce(self, text):
+        runtime_globals.game_message.add_slide(
+            text, (255, 255, 0), 56 * runtime_globals.UI_SCALE, runtime_globals.FONT_SIZE_SMALL)
+
+    def _winner_versions(self):
+        return {getattr(p, "version", None) for p in (self.battle_player.team1 or []) if p is not None}
+
+    def _unlock_fits_versions(self, unlock):
+        """An unlock with a version is that version's (VBE's
+        area_<n>_ver_<v>, DMX's area_36_ver_4): the versions of the pets that
+        won. No version is every version, and so is 0 on a module with no
+        version-0 Digimon (D-3's backgrounds). BAT-F9: any version's clear
+        granted every version's unlocks."""
+        version = unlock.get("version")
+        if version is None:
+            return True
+        has_version_0 = any(m.get("version") == 0 for m in (self.module.get_all_monsters() or []))
+        return (version == 0 and not has_version_0) or version in self._winner_versions()
+
+    def _grant_unlock(self, name):
+        """A round's unlock prize: the module's unlock of that name, of the
+        type it declares (an adventure one when it declares none: a boss's
+        key, an Xros Wars Event Battle's encounter unlock, a Digimon World
+        recruit's), for the winners' versions."""
+        unlocks = [u for u in (getattr(self.module, "unlocks", None) or [])
+                   if isinstance(u, dict) and u.get("name") == name]
+        fitting = [u for u in unlocks if self._unlock_fits_versions(u)]
+        if unlocks and not fitting:
+            return
+        kind = (fitting[0].get("type") if fitting else None) or "adventure"
+        unlock_item(self.module.name, kind, name)
+        runtime_globals.game_console.log(f"[Adventure] Unlocked: {name} ({kind})")
+
+    def _grant_area_unlocks(self):
+        """The module's adventure unlocks of the area just cleared by beating
+        its boss (module.json `unlocks`: type adventure, `area`, optional
+        `version` and `journey`)."""
+        for unlock in (getattr(self.module, "unlocks", None) or []):
+            if not isinstance(unlock, dict) or unlock.get("type") != "adventure":
+                continue
+            if unlock.get("area") != self.area:
+                continue
+            if unlock.get("journey") and unlock["journey"] != self.journey.id:
+                continue
+            if not self._unlock_fits_versions(unlock):
+                continue
+            unlock_item(self.module.name, "adventure", unlock["name"])
+            runtime_globals.game_console.log(f"[Adventure] Unlocked: {unlock['name']}")
 
     def process_battle_results(self):
         """
@@ -1935,7 +2108,7 @@ class BattleEncounter:
             self.battle_player.bonus = 0
             # Call finish_battle here to update DP, battle number, and win rate for a loss.
             for i, pet in enumerate(self.battle_player.team1):
-                pet.finish_battle(self.victory_status == "Victory", self.battle_player.team2[0], self.area, (self.boss or not self.module.battle_sequential_rounds), is_special_encounter=self.is_special_encounter, enemy_module=self.module.name)
+                pet.finish_battle(self.victory_status == "Victory", self.battle_player.team2[0], self._pet_area(pet), (self.boss or not self._sequential()), is_special_encounter=self._sets_special_flag(), enemy_module=self.module.name)
             self._battle_vital_values(False)
             self._expire_battle_effects(defeat=True)
             return
@@ -1947,12 +2120,22 @@ class BattleEncounter:
             xp_multiplier = exp_effect.get("amount", 1)
         boss = self.boss
 
-        self.battle_player.xp = int((2.83 * self.battle_player.team2[0].stage) + (0.81 * self.battle_player.team2[0].power) + (0.17 * self.round) + ((0.67 * self.area) * (6.39 if boss else 0))) * xp_multiplier
+        # The round pet's `experience` is the device's own table (DMX XA/XB):
+        # paid as it is, with no all-alive bonus. Without one, the formula.
+        device_xp = getattr(self.battle_player.team2[0], "experience", None)
+        if device_xp is not None:
+            self.battle_player.xp = int(device_xp) * xp_multiplier
+        else:
+            self.battle_player.xp = int((2.83 * self.battle_player.team2[0].stage) + (0.81 * self.battle_player.team2[0].power) + (0.17 * self.round) + ((0.67 * self.area) * (6.39 if boss else 0))) * xp_multiplier
         #total_xp = int(self.battle_player.xp * len(self.battle_player.team1))
 
-        if all(digimonstatus.alive for digimonstatus in self.global_battle_log.device1_final):
+        if device_xp is None and all(digimonstatus.alive for digimonstatus in self.global_battle_log.device1_final):
             # If all pets are alive, apply bonus XP
             self.battle_player.bonus = int(self.battle_player.xp * 0.1)
+        # Only the modules that show Experience earn it (DMX, PENZ): a party
+        # with none of their pets is paid none (GamePet.add_experience).
+        if not any(getattr(p, "tracks_experience", lambda: True)() for p in self.battle_player.team1):
+            self.battle_player.xp = self.battle_player.bonus = 0
 
         for i, pet in enumerate(self.battle_player.team1):
             prev_level = getattr(pet, "level", 1)
@@ -1963,57 +2146,21 @@ class BattleEncounter:
             else:
                 self.battle_player.level_up[i] = False
 
-            pet.finish_battle(self.victory_status == "Victory", self.battle_player.team2[0], self.area, (self.boss or not self.module.battle_sequential_rounds), is_special_encounter=self.is_special_encounter, enemy_module=self.module.name)
+            pet.finish_battle(self.victory_status == "Victory", self.battle_player.team2[0], self._pet_area(pet), (self.boss or not self._sequential()), is_special_encounter=self._sets_special_flag(), enemy_module=self.module.name)
         self._battle_vital_values(True)
 
-        # --- Prize logic for Victory ---
-        # One prize is drawn at random from those the round's enemies carry
-        # (an item, or a card pack), then its drop chance is rolled.
+        # --- Prizes for Victory: each of the round's (battle.json `prizes`)
+        # is rolled on its own ---
         self.prize_item = None
         self.prize_pack = None
         if self.victory_status == "Victory":
-            prizes = []
-            for e in self.battle_player.team2:
-                if getattr(e, "prize", None):
-                    prizes.append((e, "item", e.prize))
-                if getattr(e, "prize_card_pack", None):
-                    prizes.append((e, "card_pack", e.prize_card_pack))
-            if prizes:
-                chosen_enemy, kind, prize_name = random.choice(prizes)
-                chance = getattr(chosen_enemy, "prize_chance", None)
-                chance = 100 if chance is None else chance
-                if random.random() * 100 >= chance:
-                    runtime_globals.game_console.log(
-                        f"[BattleEncounter] {prize_name} did not drop ({chance}%)")
-                elif kind == "card_pack":
-                    from utils.card_utils import announce_cards, find_pack, open_pack
-                    cards = open_pack(self.module.name, prize_name)
-                    if cards:
-                        self.prize_pack = find_pack(self.module.name, prize_name)
-                        announce_cards(cards, self.module.name, prize_name, wait_for_main=True)
-                elif hasattr(self.module, "items") and self.module.items:
-                    matching_items = [item for item in self.module.items if item.name == prize_name]
-                    if matching_items:
-                        self.prize_item = random.choice(matching_items)
-                        inventory_utils.add_to_inventory(self.prize_item.id, 1)
-                        runtime_globals.game_console.log(f"Received item: {self.prize_item.name}")
+            self._grant_round_prizes()
 
             # --- Recruits: a friend-flagged adventure enemy becomes a Friend
             # when beaten (Digimon World's recruits); special encounters
             # register theirs when the battle ends ---
             if not self.is_special_encounter:
                 self._register_round_friends()
-
-            # --- Currency for Victory: the biggest reward among the round's
-            # enemies, paid once however many there were ---
-            from utils import currency_utils
-            currency, amount = currency_utils.battle_reward(
-                [e for e in self.battle_player.team2 if e is not None])
-            if amount > 0:
-                paid = currency_utils.add_currency(self.module.name, currency, amount)
-                self.currency_reward = (currency, paid)
-                runtime_globals.game_console.log(
-                    f"[BattleEncounter] Paid {paid} {currency} for the win")
 
         self._expire_battle_effects()
 
@@ -2882,107 +3029,57 @@ class BattleEncounter:
         area_advanced = False
         cleared_area = self.area
         pets = get_battle_continue_targets()
-        # The saved round is the round of the furthest area reached
-        # (battle_area): a battle in an older area, replayed from the area
-        # selection, must not move it. Winning one used to write its round
-        # there, clearing one reset it to 1, and so did losing one.
-        progress_area = game_globals.battle_area.get(self.module.name, 1)
-        on_progress_area = self.area >= progress_area
+        journey = self.journey
+        # The saved round is the round of the furthest area reached: a
+        # battle in an older area, replayed from the area selection, must not
+        # move it.
+        on_progress_area = journey_progress.is_furthest(journey, self.area)
         if self.victory_status == "Victory":
-            if not self.boss:
+            next_round = None if self.boss else journey.next_round(self.area, self.round)
+            if next_round is not None:
                 # The win is recorded first, even when it spent the last of
                 # the battle cost: retiring here used to lose the round won,
                 # the victory and its unlocks, and played "fail".
-                self.round += 1
-                # Check if the new round has enemies; if not, the area is cleared
-                next_versions = self.module.get_enemy_versions(self.area, self.round, special_encounter=self.is_special_encounter)
-                if not next_versions:
-                    # Area cleared — advance to next area
-                    cleared_area = self.area
-                    self.area += 1
-                    self.round = 1
-                    area_advanced = True
-                    target = self._next_open_area(self.area)
-                    if target is not None:
-                        self.area = target
-                        if self.area > progress_area:
-                            game_globals.battle_round[self.module.name] = self.round
-                        game_globals.battle_area[self.module.name] = max(self.area, game_globals.battle_area.get(self.module.name, 0))
-                    # Fall through to total victories, unlocks, and return_to_main_scene
-                else:
-                    if on_progress_area and self.round > game_globals.battle_round[self.module.name]:
-                        game_globals.battle_round[self.module.name] = self.round
-                    if len(pets) == 0 and self.module.battle_sequential_rounds:
-                        # Won, but no pet can pay for the next round: the run
-                        # ends here with this round kept.
-                        self._start_retire_animation()
+                self.round = next_round
+                if on_progress_area and self.round > journey_progress.position(journey)[1]:
+                    journey_progress.set_position(journey, self.area, self.round)
+                if len(pets) == 0 and self._sequential():
+                    # Won, but no pet can pay for the next round: the run
+                    # ends here with this round kept.
+                    self._start_retire_animation()
+                    return
+                if len(pets) > 0:
+                    self.victory_status = None
+                if len(pets) > 0 and self._sequential():
+                    # A feeding stop comes before the next round
+                    if self._should_trigger_feeding():
+                        self._start_feeding_phase()
                         return
-                    if len(pets) > 0:
-                        self.victory_status = None
-                    if len(pets) > 0 and self.module.battle_sequential_rounds:
-                        # Check if feeding phase should trigger before next round
-                        if self._should_trigger_feeding():
-                            self._start_feeding_phase()
-                            return
-                        self._check_retire_or_proceed()
-                        return
+                    self._check_retire_or_proceed()
+                    return
             else:
-                # --- Unlock adventure items of the area just won ---
-                unlocks = getattr(self.module, "unlocks", None)
-                if isinstance(unlocks, list):
-                    # An unlock with a version is that version's (VBE's
-                    # area_<n>_ver_<v>, DMX's area_36_ver_4): the versions of
-                    # the pets that won, as the encounter is built with
-                    # version 1 whatever the area. No version is every
-                    # version, and so is 0 on a module with no version-0
-                    # Digimon (D-3's backgrounds). BAT-F9: any version's
-                    # clear granted every version's unlocks.
-                    pet_versions = {getattr(p, "version", None) for p in (self.battle_player.team1 or []) if p is not None}
-                    has_version_0 = any(m.get("version") == 0 for m in (self.module.get_all_monsters() or []))
-                    for unlock in unlocks:
-                        unlocked = False
-                        version = unlock.get("version")
-                        if version is not None and (version != 0 or has_version_0) and version not in pet_versions:
-                            continue
-
-                        # Check for area-based unlocks
-                        if unlock.get("type") == "adventure" and unlock.get("area") == self.area:
-                            unlocked = True
-
-                        # Check for boss-specific unlock keys
-                        if not unlocked and unlock.get("type") == "adventure" and "name" in unlock:
-                            unlock_name = unlock["name"]
-                            # Check if any defeated enemy has this unlock key
-                            for enemy in self.battle_player.team2:
-                                if hasattr(enemy, 'unlock') and enemy.unlock == unlock_name:
-                                    unlocked = True
-                                    runtime_globals.game_console.log(f"[Adventure] Boss {enemy.name} dropped unlock key: {unlock_name}")
-                                    break
-                        
-                        if unlocked:
-                            unlock_item(self.module.name, "adventure", unlock["name"])
-                            runtime_globals.game_console.log(f"[Adventure] Unlocked: {unlock['name']}")
-
+                if self.boss:
+                    self._grant_area_unlocks()
+                # The area is cleared: progress moves into the next open one
+                # (a locked area is skipped, or not moved into when it is
+                # the last; _next_open_area).
                 cleared_area = self.area
-                self.area += 1
-                self.round = 1
                 area_advanced = True
-
-                # A locked area is skipped, or not moved into when it is the
-                # last (_next_open_area).
-                target = self._next_open_area(self.area)
+                target = self._next_open_area(journey.next_area(self.area))
                 if target is not None:
                     self.area = target
-                    if self.area > progress_area:
-                        game_globals.battle_round[self.module.name] = self.round
-                    game_globals.battle_area[self.module.name] = max(self.area, game_globals.battle_area[self.module.name])
-            
+                    first = journey.area_at(target)
+                    self.round = first.rounds[0].round if first and first.rounds else 1
+                    journey_progress.reach_area(journey, target)
+                else:
+                    self.area = None
+
             # Increment total victories for this module
             if self.module.name not in game_globals.total_victories:
                 game_globals.total_victories[self.module.name] = 0
             game_globals.total_victories[self.module.name] += 1
             runtime_globals.game_console.log(f"[Battle] Total victories for {self.module.name}: {game_globals.total_victories[self.module.name]}")
-            
+
             # Check for battle unlocks
             try:
                 module_unlocks = getattr(self.module, 'unlocks', []) or []
@@ -3001,10 +3098,12 @@ class BattleEncounter:
                 runtime_globals.game_console.log(f"[Battle] Error processing battle unlocks: {e}")
         else:
             runtime_globals.game_sound.play("fail")
-            # Lost: back to round 1 of the furthest area, when it was fought
-            # there.
+            # Lost: back to the first round of the furthest area, when it
+            # was fought there.
             if on_progress_area:
-                game_globals.battle_round[self.module.name] = 1
+                first = journey.area_at(self.area)
+                journey_progress.set_position(journey, self.area,
+                                              first.rounds[0].round if first and first.rounds else 1)
 
         if area_advanced:
             # The module's "area_clear" events: DMXW promises a Friend
@@ -3018,16 +3117,15 @@ class BattleEncounter:
             # Adventure coin rewards (Progress Mode only; no-op otherwise).
             # Special/random encounters already returned earlier, so anything
             # here is real adventure progression.
-            style = getattr(self.module, 'adventure_style', 'Area Selection')
-            if style in ("Next and Reset", "Area Selection"):
+            if journey.style in ("Next and Reset", "Area Selection"):
                 from utils.reward_utils import (reward_area_clear,
                                                 reward_adventure_complete)
                 # 1 coin the first time an area is cleared by beating its boss.
                 if self.boss:
                     reward_area_clear(self.module.name, cleared_area)
-                # 10 coins the first time the module's whole adventure is
-                # finished — i.e. the area just cleared was the last one.
-                if not self.module.area_exists(self.area):
+                # 10 coins the first time the journey is finished: the area
+                # just cleared was its last.
+                if self.area is None:
                     reward_adventure_complete(self.module.name)
 
         self.return_to_main_scene()
@@ -3047,24 +3145,16 @@ class BattleEncounter:
         Returns None when there is no area to move into.
         """
         version = getattr(self, "version", None)
-        while self.module.area_exists(area) and not self.module.is_area_unlocked(area, version):
-            area += 1
-        return area if self.module.area_exists(area) else None
+        while area is not None and self.journey.has_area(area) \
+                and not self.module.is_area_unlocked(area, version, self.journey):
+            area = self.journey.next_area(area)
+        return area if area is not None and self.journey.has_area(area) else None
 
     def _should_trigger_feeding(self):
-        """Check if the feeding phase should trigger before the next round."""
-        if not getattr(self.module, 'battle_enable_feeding', False):
-            return False
-        if not self.module.battle_sequential_rounds:
-            return False
-        area_rounds = self.module.get_area_round_counts()
-        total_rounds = area_rounds.get(self.area, 0)
-        completed_round = self.round - 1  # round was already incremented
-        if total_rounds == 5 and completed_round == 3:
-            return True
-        if total_rounds >= 6 and completed_round == 4:
-            return True
-        return False
+        """Whether the round reached is a feeding stop (battle.json
+        `feeding`): the party eats before the next battle."""
+        rnd = self._round()
+        return bool(rnd and rnd.feeding)
 
     def _start_feeding_phase(self):
         """Transition to the feeding phase — menu is managed by the view."""
@@ -3082,6 +3172,13 @@ class BattleEncounter:
     def end_feeding_and_proceed(self):
         """End the feeding phase and proceed to retire check or next round."""
         runtime_globals.game_console.log("[BattleEncounter] Feeding phase ended")
+        # On past the feeding stop, to the round after it
+        next_round = self.journey.next_round(self.area, self.round) if self.journey else None
+        if next_round is not None:
+            self.round = next_round
+            if journey_progress.is_furthest(self.journey, self.area) \
+                    and self.round > journey_progress.position(self.journey)[1]:
+                journey_progress.set_position(self.journey, self.area, self.round)
         self._check_retire_or_proceed()
 
     def update_feeding(self):
@@ -3112,10 +3209,9 @@ class BattleEncounter:
     #========================
 
     def _special_run_rounds(self):
-        """The special-encounter rounds of this run's area, in order."""
-        enemies = self.module._parse_battle_json(os.path.join(self.module.folder_path, "battle.json"))
-        return sorted({int(e.get("round", 1)) for e in enemies
-                       if e.get("special_encounter") and int(e.get("area", -1)) == int(self.area)})
+        """The rounds of this run's area, in order."""
+        area = self.journey.area_at(self.area) if self.journey else None
+        return [r.round for r in area.rounds if not r.feeding] if area else []
 
     def _advance_special_run(self) -> bool:
         """After a won round of a battle run: pay its reward if this is the
@@ -3314,7 +3410,7 @@ class BattleEncounter:
         """
         # Check if we need to start the battle level animation
         if not self.animated_sprite.is_animation_playing():
-            self.animated_sprite.play_battle_level(duration_seconds=1.0)
+            self.animated_sprite.play_battle_level(duration_seconds=1.0, area_icon=self._area_icon())
         
         # Draw the animated sprite (just the Combat_Level sprite)
         self.animated_sprite.draw(surface)
@@ -3326,17 +3422,19 @@ class BattleEncounter:
         elif self.is_special_encounter:
             area_text = "SPECIAL ENCOUNTER"
         else:
-            adventure_style = getattr(self.module, 'adventure_style', 'Area Selection')
+            adventure_style = self.journey.style if self.journey else "Area Selection"
+            area = self.journey.area_at(self.area) if self.journey else None
+            label = area.label if area else str(self.area)
             if adventure_style == "Next and Reset":
-                area_text = f"AREA {self.area}"
+                area_text = f"AREA {label}"
             elif adventure_style == "Random":
                 # Show first enemy name for Random style
                 if self.enemies and self.enemies[0] and hasattr(self.enemies[0], 'name'):
                     area_text = self.enemies[0].name
                 else:
-                    area_text = f"AREA {self.area}-{self.round}"
+                    area_text = f"AREA {label}-{self.round}"
             else:
-                area_text = f"AREA {self.area}-{self.round}"
+                area_text = f"AREA {label}-{self.round}"
         
         # Position: 6 pixels from left in UI space, accounting for UI offset
         text_x = self.ui_manager.ui_offset_x + int(6 * runtime_globals.UI_SCALE)
@@ -3381,8 +3479,7 @@ class BattleEncounter:
         if not self.pvp_mode and not getattr(self, "_ready_sound_started", True):
             return
 
-        ready = READY_PHASE_MINIGAMES.get(
-            getattr(self.module, 'battle_minigame', ''))
+        ready = READY_PHASE_MINIGAMES.get(self._minigame())
         instance = getattr(self, ready[0], None) if ready else None
         if instance is not None:
             self.animated_sprite.stop()
@@ -3416,7 +3513,7 @@ class BattleEncounter:
         hit a minigame instance that was never created. Each branch is also
         None-guarded for the frame between phase entry and setup.
         """
-        minigame = getattr(self.module, 'battle_minigame', 'Dummy Bar')
+        minigame = self._minigame()
 
         # Punch/Mogera (shake punch) render full screen and draw their own
         # pets, and Count Bar fills the screen with its RPM gauge; every other
@@ -3525,7 +3622,7 @@ class BattleEncounter:
                 battle_may_continue = (
                     self.victory_status == "Victory"
                     and not self.boss
-                    and getattr(self.module, 'battle_sequential_rounds', False)
+                    and self._sequential()
                 )
                 reverted = []
                 if not battle_may_continue:
@@ -4277,7 +4374,7 @@ class BattleEncounter:
             return
         
         event_type, event_data = event
-        minigame = getattr(self.module, 'battle_minigame', 'Dummy Bar')
+        minigame = self._minigame()
 
         # Temporary-evolution phases get first crack at the input.
         if self.phase == "xros_select":
@@ -4454,6 +4551,10 @@ class BattleEncounter:
         self._clear_xros_forms()
 
         runtime_globals.game_console.log(f"[Scene_Battle] exiting to main game")
+        battle_music.stop()
+        if self._evolution_song:
+            from ui.evolution import audio
+            audio.fade_music(600)
         distribute_pets_evenly()
         change_scene("game")
 
@@ -4476,7 +4577,7 @@ class BattleEncounter:
         The band is still what `get_minigame_strength` returns and what the
         packets carry; this is only for the tables keyed on the raw score.
         """
-        minigame = getattr(self.module, 'battle_minigame', 'Dummy Bar')
+        minigame = self._minigame()
         if minigame == "Count Match Color":
             return self.super_hits
         if minigame == "Count Match Z":
@@ -4491,7 +4592,7 @@ class BattleEncounter:
         scores identically.
         """
         from ui.minigames.minigame_session import minigame_result
-        minigame = getattr(self.module, 'battle_minigame', 'Dummy Bar')
+        minigame = self._minigame()
         pet = getattr(self.count_match_z, "pet", None)
         if minigame == "Count Bar":
             # The Mini grades the row the count throws, and that row is the
