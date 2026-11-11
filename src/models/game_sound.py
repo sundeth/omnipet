@@ -63,6 +63,32 @@ class GameSound:
             33: "card_pack_open",
             34: "card_reveal",
             35: "card_shiny",
+            # The Digimon Twin's call before a charge (utilities/TWIN/make_twin_sounds.py).
+            36: "twin_call",
+            37: "twin_shot",
+            # The iC's key chirp and its shot (utilities/IC/make_ic_sounds.py).
+            38: "ic_menu",
+            39: "ic_shot",
+            40: "ic_crit",
+            # The Twin's double shot (utilities/claude/device_sound_extract.py).
+            41: "twin_shot2",
+            # The Twin's READY, press, window closing, happy and lose
+            # (utilities/TWIN/make_twin_sounds.py).
+            42: "twin_ready",
+            43: "twin_press",
+            44: "twin_charged",
+            45: "twin_happy",
+            46: "twin_lose",
+            # The Digimon Mini's READY, press, a round won and lost, its
+            # Single, Double/Triple and Hyper shots (lifted from a recording:
+            # utilities/claude/device_sound_extract.py).
+            47: "dmm_ready",
+            48: "dmm_press",
+            49: "dmm_happy",
+            50: "dmm_lose",
+            51: "dmm_shot",
+            52: "dmm_shot2",
+            53: "dmm_crit",
         }
 
         # Initialize pygame mixer with a small buffer to minimise playback latency.
@@ -106,12 +132,13 @@ class GameSound:
 
     
 
-    def play(self, name: str):
+    def play(self, name: str, loops: int = 0):
         """
         Plays a sound by its label.
 
         Args:
             name (str): The sound label to play (e.g., 'menu', 'fail', 'evolution').
+            loops (int): Times it repeats after the first; -1 until stopped.
 
         Returns:
             The pygame Channel used for a sound effect, or None when playback
@@ -128,7 +155,7 @@ class GameSound:
         if name in self.sounds:
             if isinstance(self.sounds[name], pygame.mixer.Sound):
                 self.sounds[name].set_volume(game_globals.configuration.sound_volume / 10)
-                return self.sounds[name].play()
+                return self.sounds[name].play(loops=loops)
         else:
             print(f"[!] Sound '{name}' not found.")
         return None

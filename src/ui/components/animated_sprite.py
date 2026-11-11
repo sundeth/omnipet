@@ -396,8 +396,9 @@ class AnimatedSprite(UIComponent):
         sprite = self._load_combat_sprite("MegaHit")
         self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)
     
-    def play_ready(self, duration_seconds=1.0):
-        """Play ready animation."""
+    def play_ready(self, duration_seconds=1.0, sound=None):
+        """Play ready animation (*sound*: whose beats a banner keeps to;
+        MinigameBanners)."""
         sprite = self._load_combat_sprite("Ready")
         self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)
     
@@ -456,74 +457,3 @@ class AnimatedSprite(UIComponent):
         """Play retire animation (Combat_Retire with combat blue background)."""
         sprite = self._load_combat_sprite("Retire")
         self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)
-    
-    # Special countdown mode
-    def setup_countdown_ready(self):
-        """Set up countdown ready mode (ready0, ready1, ready2, ready3)."""
-        sprites = self._load_combat_sprites("Ready0", "Ready1", "Ready2", "Ready3")
-        backgrounds = [self.COMBAT_BLUE] * 4
-        self.set_animation_data(sprites, backgrounds)
-        self.manual_mode = True
-        self.is_playing = True
-        self.current_frame = 0
-    
-    def setup_countdown_count(self):
-        """Set up countdown count mode (count1, count2, count3, count4)."""
-        sprites = self._load_combat_sprites("Count1", "Count2", "Count3", "Count4")
-        backgrounds = [self.COMBAT_BLUE] * 4
-        self.set_animation_data(sprites, backgrounds)
-        self.manual_mode = True
-        self.is_playing = True
-        self.current_frame = 0
-    
-    def setup_countdown_ready_bw(self):
-        """Set up countdown ready mode for BW (black and white) sprites - Combat_ReadyBW_1."""
-        sprites = self._load_combat_sprites("ReadyBW")
-        backgrounds = [self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds)
-        self.manual_mode = True
-        self.is_playing = True
-        self.current_frame = 0
-    
-    def setup_countdown_count_bw(self):
-        """Set up countdown count mode for BW (black and white) sprites - Combat_CountBW_1."""
-        sprites = self._load_combat_sprites("CountBW")
-        backgrounds = [self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds)
-        self.manual_mode = True
-        self.is_playing = True
-        self.current_frame = 0
-    
-    def setup_countdown_classic(self):
-        """Set up countdown classic mode - Combat_CountClassic_1."""
-        sprites = self._load_combat_sprites("CountClassic")
-        backgrounds = [self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds)
-        self.manual_mode = True
-        self.is_playing = True
-        self.current_frame = 0
-    
-    def next_countdown_frame(self):
-        """Advance to the next frame in countdown mode."""
-        if self.manual_mode and self.sprites:
-            self.current_frame = (self.current_frame + 1) % len(self.sprites)
-            # Clear surface cache to force redraw
-            self._surface_cache.clear()
-    
-    def previous_countdown_frame(self):
-        """Go back to the previous frame in countdown mode."""
-        if self.manual_mode and self.sprites:
-            self.current_frame = (self.current_frame - 1) % len(self.sprites)
-            # Clear surface cache to force redraw
-            self._surface_cache.clear()
-    
-    def set_countdown_frame(self, frame_index):
-        """Set specific frame in countdown mode."""
-        if self.manual_mode and self.sprites and 0 <= frame_index < len(self.sprites):
-            self.current_frame = frame_index
-            # Clear surface cache to force redraw
-            self._surface_cache.clear()
-    
-    def get_countdown_frame(self):
-        """Get current frame index in countdown mode."""
-        return self.current_frame if self.manual_mode else 0

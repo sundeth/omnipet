@@ -29,16 +29,17 @@ CAP = 4
 
 
 def compose(palette, width, text, icon=None, label_role="line", lit=False, pressed=False,
-            enabled=True, icon_highlight=None, icon_x=5, label_gap=2, centered=False):
+            enabled=True, icon_highlight=None, icon_x=5, label_gap=2, centered=False, active=False):
     """The button's picture at 1x (21 px high, *width* wide), or None when the
     frame sprite is missing. *centered* centres the icon and label instead of
-    starting them at *icon_x*."""
+    starting them at *icon_x*. *active*: a toggle that is on, its label and
+    icon in the title colour."""
     import pygame
     frame = pixel_art.base_sprite("Header_Button")
     if frame is None:
         return None
     palette = dict(palette)
-    label_color = palette[label_role]
+    label_color = palette["title" if active else label_role]
     if lit:
         palette["line"] = label_color = palette["highlight"]
     if pressed:
@@ -57,6 +58,8 @@ def compose(palette, width, text, icon=None, label_role="line", lit=False, press
             icon_surface = pixel_art.tint(icon_surface, (110, 110, 110))
         elif lit and icon_highlight:
             icon_surface = pixel_art.recolor(icon_surface, {ICON_COLOR[0]: icon_highlight})
+        elif active:
+            icon_surface = pixel_art.recolor(icon_surface, {ICON_COLOR[0]: palette["title"]})
     text_surface = base_font(TEXT_FONT, 16).render(text, False, label_color) if text else None
     ink = pixel_art.ink_rect(text_surface) if text_surface else pygame.Rect(0, 0, 0, 0)
 
@@ -89,6 +92,8 @@ class FrameButton(Button):
         self.icon_highlight = None
         #: Shown in the scene's description bar while focused (BaseScene).
         self.description = ""
+        #: A toggle that is on: label and icon in the title colour.
+        self.active = False
 
     def render(self):
         import pygame
@@ -101,7 +106,8 @@ class FrameButton(Button):
                 self.base_rect.width if self.base_rect else self.rect.width,
                 self.text, self.icon_sprite_name, self.label_role,
                 lit=pressed or self.focus_visible(), pressed=pressed, enabled=self.enabled,
-                icon_highlight=self.icon_highlight, icon_x=self.icon_x, label_gap=self.label_gap)
+                icon_highlight=self.icon_highlight, icon_x=self.icon_x, label_gap=self.label_gap,
+                active=self.active)
         if canvas is None:
             return pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
         return pixel_art.upscale(canvas, scale)

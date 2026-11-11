@@ -16,7 +16,9 @@ On the 240 canvas:
 
 A scene sets THEME, TITLE, HAS_BACK and HAS_DESCRIPTION, builds its content in
 setup_content(), and overrides on_back() where BACK steps back inside it and
-on_leave() for what it keeps when it is left. EXIT always leaves for
+on_leave() for what it keeps when it is left. header_buttons() adds the
+scene's own header actions (FrameButtons, each HeaderButton.WIDTH wide), left
+of BACK/EXIT in the order given right to left (training's LOOP). EXIT always leaves for
 EXIT_SCENE (the main screen); B is BACK where there is one, otherwise EXIT.
 """
 import pygame
@@ -32,10 +34,26 @@ from ui.windows.window_background import WindowBackground
 from utils.scene_utils import change_scene
 
 
+class SceneBackdrop(Background):
+    """The frame's background: the scene's faint motif (ui.scene_backdrop),
+    drawn once into the static UI layer."""
+
+    def render(self):
+        from ui import scene_backdrop
+        picture = scene_backdrop.backdrop(self.manager, getattr(self.manager, "scene_motif", None))
+        if picture.get_size() != self.rect.size:
+            return super().render()
+        return picture.copy()
+
+
 class BaseScene:
     #: UIManager theme; the frame takes its colours from it (ui.scene_palette).
     THEME = "BLUE"
     TITLE = ""
+    #: The faint motif behind the content (ui.scene_backdrop.MOTIFS: "dots",
+    #: "grid", "hatch"; None for a plain background): a scene's own, in its
+    #: theme's tones (owner, 2026-11-10)
+    MOTIF = "dots"
     #: A BACK button left of EXIT (a scene with levels to step back through).
     HAS_BACK = False
     #: The description bar along the bottom.
@@ -62,7 +80,8 @@ class BaseScene:
         #: The scene's own description, shown when no focused control has one.
         self.description = ""
 
-        self.background = Background(BASE_RESOLUTION, BASE_RESOLUTION)
+        self.ui_manager.scene_motif = self.MOTIF
+        self.background = SceneBackdrop(BASE_RESOLUTION, BASE_RESOLUTION)
         self.background.set_regions([(0, BASE_RESOLUTION, "black")])
         self.ui_manager.add_component(self.background)
         # Content first: the first focusable component added takes the focus,
@@ -85,14 +104,25 @@ class BaseScene:
         if self.HAS_BACK:
             x -= self.HEADER_GAP + HeaderButton.WIDTH
             self.back_button = HeaderButton(x, 0, "back", self.on_back)
+        extras = list(self.header_buttons())
+        for button in extras:
+            x -= self.HEADER_GAP + HeaderButton.WIDTH
+            button.set_position(x, 0)
         self.title_bar = TitleBar(self.title, x - self.HEADER_GAP)
         self.ui_manager.add_component(self.title_bar)
+        for button in reversed(extras):
+            self.ui_manager.add_component(button)
         if self.back_button:
             self.ui_manager.add_component(self.back_button)
         self.ui_manager.add_component(self.exit_button)
         if self.HAS_DESCRIPTION:
             self.description_bar = DescriptionBar()
             self.ui_manager.add_component(self.description_bar)
+
+    def header_buttons(self):
+        """The scene's own header buttons, right to left from BACK/EXIT
+        (override; their x is set here)."""
+        return ()
 
     def set_title(self, text) -> None:
         self.title = text

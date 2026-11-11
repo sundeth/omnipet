@@ -400,6 +400,40 @@ def get_dm20_tag_battle_attack_pattern(bar1: int, bar2: int, taps: int) -> list:
     # Extend to 5 attacks by duplicating first attack (as per DM20 spec)
     return single_pattern + [single_pattern[0]]
 
+#: The Ver.20th's fifth attack, which only tag battles reach.
+DM20_CRITICAL = 5
+
+
+def get_dm20_tag_pattern(first_meter: int, taps: int) -> list:
+    """The five attacks of a Ver.20th tag battle, with their double shots.
+
+    `tag_grid` in DM20.json: the guide's table as the owner's picture has it
+    (utilities/minigames/DM20TagPattern.PNG), a row for each stop of the
+    first meter (1-4 arrows) and a column for the tap count. Values as the
+    single table's -- 1 single weak, 2 single strong, 3 double weak, 4 double
+    strong -- and 5, the critical. Tag Training plays it; the tag battle's
+    protocol is not implemented, and `get_dm20_tag_battle_attack_pattern`
+    above still reads the older list without the doubles.
+
+    Args:
+        first_meter: where the first meter stopped, 1-4 arrows.
+        taps: presses on the strength bar, 0-14.
+
+    Returns:
+        Five values, 1-5. The single table's row when the grid is missing.
+    """
+    grid = _dm20_table().get("tag_grid") if isinstance(_dm20_table(), dict) else None
+    taps = max(0, min(14, int(taps or 0)))
+    if not grid:
+        return get_dm20_single_battle_attack_pattern(taps)
+    rows = grid["rows"]
+    row = rows[max(1, min(len(rows), int(first_meter or 1))) - 1]
+    for column, (low, high) in enumerate(grid["taps"]):
+        if low <= taps <= high:
+            return list(row[column])
+    return list(row[-1])
+
+
 #: The lines whose table is keyed on (stage, level band, charge), each in
 #: its own file. They share the shape and nothing else -- see
 #: `get_attack_pattern`.

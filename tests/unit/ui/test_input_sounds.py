@@ -45,7 +45,7 @@ class InputSoundTests(unittest.TestCase):
         sound = runtime_globals.game_sound
         original = sound.play
 
-        def record(name):
+        def record(name, *args, **kwargs):
             self.played.append(name)
             sound.play_requests += 1
         sound.play = record

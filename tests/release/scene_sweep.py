@@ -53,7 +53,7 @@ SCENES = {
     "error": ("scenes.scene_error", "SceneError"),
     "status": ("scenes.scene_status", "SceneStatus"),
     "feeding": ("scenes.scene_inventory", "SceneInventory"),
-    "training": ("scenes.scene_training", "SceneTraining"),
+    "training": ("scenes.scene_training_new", "SceneTrainingNew"),
     "sleepmenu": ("scenes.scene_sleep", "SceneSleep"),
     "healing": ("scenes.scene_healing", "SceneHealing"),
     "battle": ("scenes.scene_battle", "SceneBattle"),
@@ -123,10 +123,10 @@ def child(res, scene_names, out_path):
         game_globals.background_module_name = "DMC"
         sounds = []
         real_play = runtime_globals.game_sound.play
-        def record(name):
+        def record(name, *args, **kwargs):          # loops=-1: the Twin's press ticking
             sounds.append(name)
             try:
-                return real_play(name)
+                return real_play(name, *args, **kwargs)
             except Exception:
                 return None
         runtime_globals.game_sound.play = record

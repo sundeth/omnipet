@@ -32,13 +32,14 @@ class TrainingPlaysThrough(unittest.TestCase):
         game = env.game("training")
         env.frames(game, 4)
         scene = game.scene
-        button = scene.mode_buttons[key]
-        while not button.visible:            # the second page
-            with quiet():
-                scene.on_more()
-            env.frames(game, 2)
-        env.tap(game, button.rect.center)
-        env.frames(game, 10)
+        # The reworked menu's grid (UI rework 3.0): its page, then a tap on
+        # the tile; it swells, then the minigame starts.
+        grid = scene.grid
+        with quiet():
+            grid.go_to(next(i for i, c in enumerate(grid.cards) if c.key == key))
+        env.frames(game, 30)
+        env.tap(game, grid.card_rect(grid.index()).center)
+        env.frames(game, 40)
         phase = TRAINING_MODES[key]["phase"]
         self.assertEqual(getattr(game.scene, "phase", None), phase, f"{key} did not start")
         from harness import focusables

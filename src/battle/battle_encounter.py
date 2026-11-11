@@ -14,6 +14,7 @@ from ui.minigames.count_match_z import CountMatchZ
 from ui.minigames.dummy_charge import DummyCharge
 from ui.minigames.rpm import RPM
 from ui.minigames.shake_punch import ShakePunch
+from ui.minigames import twin_charge
 from ui.minigames.xai_roll import XaiRoll
 from ui.minigames.xai_bar import XaiBar
 from ui.ui_manager import UIManager
@@ -446,6 +447,7 @@ class BattleEncounter:
         self.count_match_classic = None
         self.count_match_z = None
         self.dummy_charge = None
+        self.twin_charge = None
         self.shake_punch = None
         self.xai_roll = None
         self.xai_bar = None
@@ -1065,18 +1067,22 @@ class BattleEncounter:
                 return dot_sprite
         return self.crit_attack_sprites.get(str(attack_id))
 
-    #: Where the Nth sprite of a multi-sprite shot sits, relative to the
-    #: first, before UI scaling. The first three are the spacing the DMX
-    #: ladder already drew its doubles and triples with; an enemy negates
-    #: them, since it fires the other way.
-    PROJECTILE_OFFSETS = ((0, 0), (-20, -10), (-40, 10), (-60, -20), (-80, 20))
+    #: The most copies of one sprite a shot draws
+    MAX_PROJECTILES = 5
 
-    def _count_offsets(self, count, scale, mirrored=False):
-        """Offsets for a shot drawn as *count* copies of one sprite."""
-        count = max(1, min(int(count), len(self.PROJECTILE_OFFSETS)))
+    def _count_offsets(self, count, scale, mirrored=False, sprite=None):
+        """Offsets for a shot drawn as *count* copies of *sprite*: the
+        training's formation (combat_constants.shot_formation; owner,
+        2026-11-11: a pair one under the other, a third behind them, none
+        overlapping; they were a zig-zag 20 px apart). Its back leaves where
+        a single shot would, its front ahead; an enemy's is mirrored, since
+        it fires the other way."""
+        count = max(1, min(int(count), self.MAX_PROJECTILES))
+        w, h = sprite.get_size() if sprite is not None else (int(24 * scale), int(24 * scale))
+        places = combat_constants.shot_formation(count, w, h, scale)
+        back = max(x for x, _y in places)
         sign = -1 if mirrored else 1
-        return [(ox * scale * sign, oy * scale * sign)
-                for ox, oy in self.PROJECTILE_OFFSETS[:count]]
+        return [((x - back) * sign, y) for x, y in places]
 
     def _paired_shot(self, entity, anim_hits):
         """The Ver.20th's shot for a damage value: ``(atk_id, count, double)``.
@@ -1577,12 +1583,12 @@ class BattleEncounter:
             return
 
         if not self._ready_sound_triggered:
-            duration = runtime_globals.game_sound.get_duration(TRAINING_READY_SOUND)
+            duration = runtime_globals.game_sound.get_duration(self._ready_sound())
             if duration > 0:
                 self.alert_duration_frames = max(
                     1, int(round(duration * game_globals.configuration.frame_rate)))
 
-            channel = runtime_globals.game_sound.play(TRAINING_READY_SOUND)
+            channel = runtime_globals.game_sound.play(self._ready_sound())
             self._ready_sound_triggered = True
 
             # Muted audio or an unavailable mixer has no playback start to
@@ -1595,13 +1601,13 @@ class BattleEncounter:
         if not self._ready_sound_started:
             # The mixer can lag behind play(); hold the phase at frame 0 until
             # the sound is actually audible.
-            if runtime_globals.game_sound.is_playing(TRAINING_READY_SOUND):
+            if runtime_globals.game_sound.is_playing(self._ready_sound()):
                 self._ready_sound_started = True
             self.frame_counter = 0
             return
 
         if (not self._ready_sound_fallback
-                and not runtime_globals.game_sound.is_playing(TRAINING_READY_SOUND)):
+                and not runtime_globals.game_sound.is_playing(self._ready_sound())):
             self._finish_alert_phase()
             return
 
@@ -1610,7 +1616,7 @@ class BattleEncounter:
 
     def _finish_alert_phase(self):
         """Leave READY for the charge minigame."""
-        runtime_globals.game_sound.stop(TRAINING_READY_SOUND)
+        runtime_globals.game_sound.stop(self._ready_sound())
 
         # A DCom battle already played its charge in the connection flow and
         # sent the result to the real device; playing it again here would ask
@@ -1636,7 +1642,7 @@ class BattleEncounter:
     def setup_charge(self):
         """
         Setup logic for the charge phase, varies by module's battle_minigame setting.
-        battle_minigame options: "None", "Dummy Bar", "Count Bar", "RPM", "Count Match Color",
+        battle_minigame options: "None", "Dummy Bar", "Count Bar", "RPM", "Command", "Count Match Color",
                                  "Count Match Z", "Count Match Classic", "Xai Roll+Bar",
                                  "Xai Bar", "Punch", "Mogera"
         """
@@ -1652,6 +1658,15 @@ class BattleEncounter:
             self.bar_level = 14
             self.battle_player.reset_frame_counters()
             self.dummy_charge = DummyCharge(self.ui_manager, "RED")
+        elif minigame == "Command":
+            # The Digimon Twin's charge: the call, then two seconds of
+            # mashing; the presses are the result (minigame_result reads the
+            # shot they give the first Digimon). One charge before the fight,
+            # as every battle minigame here: the Twin itself charges before
+            # every turn, which waits for its battle format.
+            self.strength = 0
+            self.twin_charge = twin_charge.TwinCharge(self.ui_manager)
+            self.twin_charge.start(twin_charge.hyper_presses(pets[0]) if pets else None)
         elif minigame == "Count Bar":
             # The Digimon Mini's charge: five seconds of pressing, and the
             # count is the whole result -- it goes to the attack table as it
@@ -1729,6 +1744,9 @@ class BattleEncounter:
         elif minigame == "Dummy Bar" and self.dummy_charge:
             self.dummy_charge.update()
             self.strength = self.dummy_charge.strength
+        elif minigame == "Command" and self.twin_charge:
+            self.twin_charge.update()
+            self.strength = self.twin_charge.presses
         elif minigame == "Count Bar" and self.count_bar:
             self.count_bar.update()
             self.strength = self.count_bar.get_count()
@@ -1794,6 +1812,9 @@ class BattleEncounter:
             time_up = self.shake_punch.is_time_up() or self.strength >= 20
         elif minigame in ["Xai Roll+Bar", "Xai Bar"]:
             time_up = self.xai_phase == 3
+        elif minigame == "Command" and self.twin_charge:
+            # Its own call, window and pause.
+            time_up = self.twin_charge.is_done()
         elif minigame == "Count Bar" and self.count_bar:
             # Its own five seconds, not the bar-hold time the meters share.
             time_up = self.count_bar.is_time_up()
@@ -1809,7 +1830,7 @@ class BattleEncounter:
             self.frame_counter = 0
             # The dummy charge is mashed with A/LCLICK; give mouse/touch
             # players a 1s grace before LCLICK counts as "skip battle".
-            if minigame in ("Dummy Bar", "Count Bar", "RPM"):
+            if minigame in ("Dummy Bar", "Count Bar", "RPM", "Command"):
                 self._skip_grace_until = pygame.time.get_ticks() + 1000
             else:
                 self._skip_grace_until = 0
@@ -1939,6 +1960,11 @@ class BattleEncounter:
         """The journey round being fought, or None."""
         journey = getattr(self, "journey", None)
         return journey.round_at(self.area, self.round) if journey and self.area is not None else None
+
+    def _ready_sound(self):
+        """READY's sound: the game's, or the battle minigame's device's own
+        (the Twin's before a Command battle, round 13)."""
+        return "twin_ready" if self._minigame() == "Command" else TRAINING_READY_SOUND
 
     def _minigame(self):
         """The battle minigame: the journey's, else the module's."""
@@ -2442,7 +2468,7 @@ class BattleEncounter:
         if style in ("count", "count_alt"):
             # One sprite per point of damage. A 2 is two shots, not one
             # bigger one -- the device draws it that way.
-            offsets = self._count_offsets(anim_hits, s)
+            offsets = self._count_offsets(anim_hits, s, sprite=rotated_sprite)
             base_pos = [x, y - rotated_sprite.get_height() // 2]
             base_tgt = [target_x, target_y - rotated_sprite.get_height() // 2]
             self.battle_player.team1_projectiles[pet_index].append(
@@ -2452,7 +2478,7 @@ class BattleEncounter:
             # the damage value itself.
             if paired_double:
                 rotated_sprite = pygame.transform.scale2x(rotated_sprite.copy())
-            offsets = self._count_offsets(paired_count, s)
+            offsets = self._count_offsets(paired_count, s, sprite=rotated_sprite)
             base_pos = [x, y - rotated_sprite.get_height() // 2]
             base_tgt = [target_x, target_y - rotated_sprite.get_height() // 2]
             self.battle_player.team1_projectiles[pet_index].append(
@@ -2470,7 +2496,7 @@ class BattleEncounter:
             # only a pet without one needs the double.
             if ladder_double:
                 rotated_sprite = pygame.transform.scale2x(rotated_sprite.copy())
-            offsets = self._count_offsets(ladder_count, s)
+            offsets = self._count_offsets(ladder_count, s, sprite=rotated_sprite)
             base_pos = [x, y - rotated_sprite.get_height() // 2]
             base_tgt = [target_x, target_y - rotated_sprite.get_height() // 2]
             self.battle_player.team1_projectiles[pet_index].append(
@@ -2654,7 +2680,7 @@ class BattleEncounter:
             if style in ("count", "count_alt"):
                 # One sprite per point of damage, mirrored because the enemy
                 # fires the other way.
-                offsets = self._count_offsets(anim_hits, s, mirrored=True)
+                offsets = self._count_offsets(anim_hits, s, mirrored=True, sprite=rotated_sprite)
                 base_pos = [x, y - rotated_sprite.get_height() // 2]
                 base_tgt = [target_pet_x, target_pet_y - rotated_sprite.get_height() // 2]
                 self.battle_player.team2_projectiles[slot].append(
@@ -2663,7 +2689,7 @@ class BattleEncounter:
                 # DM20/PEN20, mirrored because the enemy fires the other way.
                 if paired_double:
                     rotated_sprite = pygame.transform.scale2x(rotated_sprite)
-                offsets = self._count_offsets(paired_count, s, mirrored=True)
+                offsets = self._count_offsets(paired_count, s, mirrored=True, sprite=rotated_sprite)
                 base_pos = [x, y - rotated_sprite.get_height() // 2]
                 base_tgt = [target_pet_x, target_pet_y - rotated_sprite.get_height() // 2]
                 self.battle_player.team2_projectiles[slot].append(
@@ -2680,7 +2706,7 @@ class BattleEncounter:
                 # other way, so the spread is mirrored.
                 if ladder_double:
                     rotated_sprite = pygame.transform.scale2x(rotated_sprite)
-                offsets = self._count_offsets(ladder_count, s, mirrored=True)
+                offsets = self._count_offsets(ladder_count, s, mirrored=True, sprite=rotated_sprite)
                 base_pos = [x, y - rotated_sprite.get_height() // 2]
                 base_tgt = [target_pet_x, target_pet_y - rotated_sprite.get_height() // 2]
                 self.battle_player.team2_projectiles[slot].append(
@@ -3527,6 +3553,8 @@ class BattleEncounter:
 
         if minigame == "Dummy Bar" and self.dummy_charge:
             self.dummy_charge.draw(surface)
+        elif minigame == "Command" and self.twin_charge:
+            self.twin_charge.draw(surface)
         elif minigame == "Count Bar" and self.count_bar:
             self.count_bar.draw(surface)
         elif minigame == "RPM" and self.rpm_meter:
@@ -4449,6 +4477,8 @@ class BattleEncounter:
             # Quitting mid-battle (charge, result): the temporary evolution
             # ends with the battle.
             self._clear_xros_forms()
+            if self.twin_charge:
+                self.twin_charge.stop_sound()
             runtime_globals.game_sound.play("cancel")
             change_scene("game")
         elif self.phase in ("feeding", "battle_items", "retire_check"):
@@ -4463,8 +4493,12 @@ class BattleEncounter:
                 if event_type in ("A", "LCLICK"):
                     if self.dummy_charge and self.dummy_charge.handle_event(event):
                         self.strength = self.dummy_charge.strength
+            elif minigame == "Command":
+                if event_type in ("A", "LCLICK", "DRAG_END"):
+                    if self.twin_charge and self.twin_charge.handle_event(event):
+                        self.strength = self.twin_charge.presses
             elif minigame == "Count Bar":
-                if event_type in ("A", "LCLICK"):
+                if event_type in ("A", "LCLICK", "DRAG_END"):
                     if self.count_bar and self.count_bar.handle_event(event):
                         self.strength = self.count_bar.get_count()
             elif minigame == "RPM":
@@ -4594,9 +4628,10 @@ class BattleEncounter:
         from ui.minigames.minigame_session import minigame_result
         minigame = self._minigame()
         pet = getattr(self.count_match_z, "pet", None)
-        if minigame == "Count Bar":
+        if minigame in ("Count Bar", "Command"):
             # The Mini grades the row the count throws, and that row is the
-            # Digimon's own -- its stage and attribute pick the column.
+            # Digimon's own -- its stage and attribute pick the column. The
+            # Twin's Hyper threshold is the Digimon's own too.
             targets = self._current_targets()
             pet = targets[0] if targets else None
         return minigame_result(

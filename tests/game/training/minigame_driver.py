@@ -171,6 +171,11 @@ def expected_training(module, before, grade, won, phase2=False, anguirus=False):
 
 # ---------------------------------------------------------------- a run
 
+#: The training scene's classes: the old one (the tutorial's) and the
+#: reworked one the game opens (UI rework 3.0).
+TRAINING_SCENES = ("SceneTraining", "SceneTrainingNew")
+
+
 class MinigameRun:
     """One minigame, started from the training menu and played to its end."""
 
@@ -182,7 +187,9 @@ class MinigameRun:
         self.game = env.game("training")
         env.frames(self.game, 2)
         self.scene = self.game.scene
-        if bonus:
+        if bonus and hasattr(self.scene, "show_view"):
+            # The old scene's Bonus list (the reworked one has the iC's
+            # games among its tiles).
             with quiet():
                 self.scene.show_view("bonus")
         self.spec = (BONUS_MODES if bonus else TRAINING_MODES)[key]
@@ -254,7 +261,12 @@ class MinigameRun:
 
     def left(self):
         """Whether the scene has left the training (back to the game)."""
-        return type(self.game.scene).__name__ != "SceneTraining"
+        return type(self.game.scene).__name__ not in TRAINING_SCENES
+
+    def at_menu(self):
+        """Whether the minigame was left for the training menu (B or EXIT
+        during the play: Training.cancel)."""
+        return not self.left() and getattr(self.game.scene, "mode", None) is None
 
     def frames(self, n=1):
         self.env.frames(self.game, n)

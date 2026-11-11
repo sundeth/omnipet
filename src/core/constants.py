@@ -20,9 +20,9 @@ def _get_frame_rate():
     return game_globals.configuration.frame_rate
 
 def _get_max_pets():
-    """Get max pets from game_globals.configuration."""
+    """Get max pets from game_globals.configuration (1 to PARTY_LIMIT)."""
     from core import game_globals
-    return game_globals.configuration.max_pets
+    return max(1, min(PARTY_LIMIT, game_globals.configuration.max_pets))
 
 def _get_debug_mode():
     """Get debug mode from game_globals.configuration."""
@@ -126,6 +126,14 @@ FRAME_SIZE = 48  # Original pet sprite frame size
 #=====================================================================
 # MAX_PETS = 4
 # Note: PET_WIDTH, PET_HEIGHT now in runtime_globals
+#: The most Digimon a party holds, on every device and screen (owner,
+#: 2026-11-11: twice the four the 240x240 screen is drawn for); the Max Pets
+#: setting stops here and the rest live in the freezer.
+PARTY_LIMIT = 8
+#: The most Digimon that train or battle at once: one lane each, at 48 px up
+#: to four and 32 px for five and six (runtime_globals.field_pet_size). With
+#: more, the player chooses who takes part.
+FIELD_LIMIT = 6
 STAGES = [
     "0-Egg", "I-Fresh", "II-In-Training", "III-Rookie",
     "IV-Champion", "V-Ultimate", "VI-Mega", "VII-Super Ultimate",
@@ -270,8 +278,6 @@ CALL_SIGN_INVERSE_PATH = "assets/CallSignInverted.png"
 #=====================================================================
 #BATTLE_BACKGROUND_PATH = "assets/BattleBackground.png"
 #TRAINING_BACKGROUND_PATH = "assets/TrainingBackground.png"
-HEADTRAINING_PATH = "assets/HeadTraining.png"
-VS_PATH = "assets/Vs.png"
 #STRIKES_BACK_PATH = "assets/StrikesBar.png"
 #STRIKE_PATH = "assets/Strike.png"
 #BATTLE_ICON_PATH = "assets/BattleIcon.png"
@@ -339,15 +345,8 @@ MAIN_MENU_PATH = "assets/Menu.png"
 #TRAINING_MAX_PATH = "assets/TrainingMax.png"
 
 # Themed dummy charge bar sprites
-BAR_PIECE_GREEN_PATH = "assets/DummyBar_Green.png"
-BAR_PIECE_YELLOW_PATH = "assets/DummyBar_Yellow.png"
-BAR_PIECE_RED_MAX_PATH = "assets/DummyBarMax_Red.png"
-BAR_BACK_GREEN_PATH = "assets/DummyBarBack_Green.png"
-BAR_BACK_RED_PATH = "assets/DummyBarBack_Red.png"
 
 # Head training specific sprites
-HEADTRAINING_BACK_PATH = "assets/HeadTraining_Back.png"
-HEADTRAINING_STRIKE_PATH = "assets/HeadTraining_Strike.png"
 
 #ALERT_SPRITE_PATH = "assets/Alert.png"
 #GO_SPRITE_PATH = "assets/Go.png"
@@ -366,13 +365,6 @@ ROCK1_PATH = "assets/Rock1.png"
 ROCK2_PATH = "assets/Rock2.png"
 TREE1_PATH = "assets/Tree1.png"
 TREE2_PATH = "assets/Tree2.png"
-MOGERA1_PATH = "assets/MOGERA1.png"
-MOGERA2_PATH = "assets/MOGERA2.png"
-MOGERA3_PATH = "assets/MOGERA3.png"
-ANTIG1_PATH = "assets/AntiG1.png"
-ANTIG2_PATH = "assets/AntiG2.png"
-TRAININGHIT1_PATH = "assets/TrainingHit1.png"
-TRAININGHIT2_PATH = "assets/TrainingHit2.png"
 
 #=====================================================================
 # Paths: Training Sprites

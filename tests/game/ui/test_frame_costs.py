@@ -55,19 +55,22 @@ class FrameCosts(unittest.TestCase):
         self.assertLessEqual(rebuilds, 2, "the menu's cached surface was rebuilt frame after frame")
 
     def test_the_training_pet_row_follows_a_pet_that_can_no_longer_train(self):
+        """The reworked training's Digimon strip (scenes.party_strip) shows the
+        whole party and lights those that would train: a Digimon that can no
+        longer train is dimmed within a few frames, without a press."""
         from harness import quiet
         with quiet():
             game = self.env.game("training")
             self.env.frames(game, 3)
         scene = game.scene
-        before = list(scene.pet_selector.pets)
-        self.assertTrue(before)
-        before[0].atk_main = 0              # can_train() is now False
+        pets = list(scene.pet_selector.pets)
+        self.assertTrue(pets)
+        self.assertIn(0, scene.pet_selector.enabled_pets)
+        pets[0].atk_main = 0                # can_train() is now False
         with quiet():
-            self.env.frames(game, 2)
-        shown = [id(p) for p in scene.pet_selector.pets]
-        self.assertNotIn(id(before[0]), shown)
-        self.assertEqual(shown, [id(p) for p in before[1:]])
+            self.env.frames(game, 12)
+        self.assertEqual([id(p) for p in scene.pet_selector.pets], [id(p) for p in pets], "still shown")
+        self.assertNotIn(0, scene.pet_selector.enabled_pets, "no longer lit")
 
     def test_the_library_builds_module_by_module(self):
         from harness import quiet
@@ -122,16 +125,14 @@ class FrameCosts(unittest.TestCase):
         encoded state.)"""
         import pygame
         from harness import quiet
-        rle = pygame.RLEACCEL | pygame.RLEACCELOK
         for name in ("settings", "training", "status"):
             with self.subTest(scene=name), quiet():
                 game = self.env.game(name)
                 self.env.frames(game, 2)
                 overlay = game.scene.ui_manager.master_ui_surface
                 self.assertTrue(overlay.get_flags() & pygame.RLEACCEL, f"{name}: the UI overlay is not RLE")
-        with quiet():
-            game = self.env.game("training")
-        self.assertTrue(game.scene.static_border_surface.get_flags() & rle, "the training border is not RLE")
+        # (The old training scene's full-screen border surface is gone with it:
+        # the reworked scenes draw no such layer.)
 
     def test_an_overlay_rebuilt_every_frame_is_not_rle(self):
         """RLE pays only while the overlay is still: re-encoding it every frame

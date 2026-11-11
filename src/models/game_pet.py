@@ -1271,7 +1271,12 @@ class GamePet:
         accepted = False
 
         if food_type == "hunger":
-            if self.hunger == self.stomach or self.overfeed_timer:
+            # Only a full pet refuses meat (module rules; as item_effects
+            # does). The overfeed timer pauses the hunger drain after an
+            # overfeed; it used to refuse every meal too, so a pet emptied
+            # meanwhile by something else (a cost, an evolution) starved with
+            # food in front of it (owner, 2026-11-08: ToyAgumon at 0 hunger).
+            if self.hunger >= self.stomach:
                 if self.overfeed_timer == 0:
                     self.overfeed_timer = module.overfeed_timer
                     self.overfeed += 1

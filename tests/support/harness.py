@@ -209,10 +209,10 @@ class Env:
         rg = self.rg
         real_play = rg.game_sound.play
 
-        def play(name):
+        def play(name, *args, **kwargs):            # loops=-1: the Twin's press ticking
             self.sounds.append(name)
             try:
-                return real_play(name)
+                return real_play(name, *args, **kwargs)
             except Exception:
                 return None
         rg.game_sound.play = play

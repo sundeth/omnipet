@@ -137,7 +137,9 @@ class BuildingSmashTests(unittest.TestCase):
         self.assertEqual(self.game.phase, "alert")
         self.sound.play.assert_not_called()
         self.game.update()
-        self.sound.play.assert_called_with(training.TRAINING_READY_SOUND)
+        # The iC's own READY (owner, 2026-11-11: "we can use IC sounds for
+        # all IC minigames"), not the game's
+        self.sound.play.assert_called_with("ic20_ready")
         self.game.handle_event(("A", None))
         self.assertEqual(self.game.phase, "alert", "READY cannot be skipped")
         self.ready()
@@ -168,13 +170,17 @@ class BuildingSmashTests(unittest.TestCase):
         self.assertEqual(runtime_globals.game_state, "game")
         self.distribute.assert_called_once()
 
-    def test_a_button_leaves_the_currency_screen(self):
+    def test_b_leaves_the_currency_screen_and_a_does_not(self):
+        # A plays, B cancels (Training.handle_input, owner 2026-11-07):
+        # an A mashed past the end never skips.
         self.ready()
         self.clear_stage()
         self.run_until("aim")
         self.stop_at(APEX_MIN)
         self.run_until(phase="currency")
-        self.game.handle_event(("A", None))
+        self.game.handle_input(("A", None))
+        self.assertEqual(self.game.phase, "currency")
+        self.game.handle_input(("B", None))
         self.assertEqual(runtime_globals.game_state, "game")
 
     def test_nothing_earned_skips_the_currency_screen(self):
@@ -207,8 +213,8 @@ class BuildingSmashTests(unittest.TestCase):
     def test_b_in_the_charge_leaves_without_pay(self):
         self.ready()
         self.clear_stage()
-        self.game.handle_event(("B", None))
-        self.assertEqual(runtime_globals.game_state, "game")
+        self.game.handle_input(("B", None))
+        self.assertEqual(self.game.phase, "exit", "back to the training menu")
         self.assertEqual(game_globals.currency, {})
         self.assertEqual(self.pet.hunger, 2, "the heart stays spent")
 

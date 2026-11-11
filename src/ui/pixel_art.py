@@ -102,13 +102,15 @@ def bevel_shape(width, height, colors, left="flat", right="flat", cut=0):
     left edges (and the upper half of a pointed right edge), a shadow one
     inside the bottom and right edges, then the fill. *colors* is (line,
     light, fill, shadow); *left* / *right* are "flat", "point" or "notch"
-    (``_indent``)."""
+    (``_indent``); *cut* their depth, or (the left's, the right's): a small
+    "point" is a chamfered end."""
     line, light, fill, shadow = colors
     surface = pygame.Surface((width, height), pygame.SRCALPHA)
+    cut_left, cut_right = cut if isinstance(cut, (tuple, list)) else (cut, cut)
 
     def span(y, inset):
-        return (_indent(left, y, height, cut) + inset,
-                width - 1 - _indent(right, y, height, cut) - inset)
+        return (_indent(left, y, height, cut_left) + inset,
+                width - 1 - _indent(right, y, height, cut_right) - inset)
 
     for y in range(height):
         x0, x1 = span(y, 0)
@@ -126,7 +128,7 @@ def bevel_shape(width, height, colors, left="flat", right="flat", cut=0):
             continue
         i0, i1 = span(y, 2)
         surface.fill(light, (x0, y, max(1, i0 - x0), 1))
-        upper_point = right == "point" and y < height // 2 and _indent(right, y, height, cut) > 0
+        upper_point = right == "point" and y < height // 2 and _indent(right, y, height, cut_right) > 0
         surface.fill(light if upper_point else shadow, (i1 + 1, y, max(1, x1 - i1), 1))
         if i1 >= i0:
             surface.fill(fill, (i0, y, i1 - i0 + 1, 1))

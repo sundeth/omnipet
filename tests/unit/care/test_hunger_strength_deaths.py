@@ -79,6 +79,18 @@ class HungerStrengthDeaths(ICCase):
         self.assertEqual(pet.hunger_empty_minutes, 30)
         self.assertIsNone(self.dies_of(pet))
 
+    def test_an_empty_pet_eats_while_its_overfeed_timer_runs(self):
+        # Owner, 2026-11-08: an iC ToyAgumon at 0 of 8 refused meat for the
+        # overfeed timer still running (104 minutes); only a full pet refuses.
+        pet = self.make("IC", hunger=0)
+        pet.overfeed, pet.overfeed_timer = 1, 104
+        self.assertTrue(pet.set_eating("hunger", 1))
+        self.assertGreater(pet.hunger, 0)
+        self.assertEqual(pet.overfeed, 1, "eating hungry is not an overfeed")
+        pet.hunger = pet.stomach
+        self.assertFalse(pet.set_eating("hunger", 1), "a full pet still refuses")
+        self.assertEqual(pet.overfeed, 1, "and the timer running, no second overfeed")
+
     def test_six_empty_hours_kill_an_original_digital_monster(self):
         pet = self.make("DMOG", strength=0)
         self.tick(pet, 360)

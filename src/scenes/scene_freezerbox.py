@@ -259,8 +259,29 @@ class SceneFreezerBox:
             self.freezer_grid.refresh_from_freezer_page(self.freezer_pets[self.current_freezer_page])
             self.load_current_freezer_sprites()
     
+    def _party_excess(self):
+        """How many Digimon the party holds over its limit (a 1.0 save with
+        Max Pets at 9 or 10): they are stored before the scene can be left."""
+        return max(0, len(game_globals.pet_list) - constants.PARTY_LIMIT)
+
+    def _sync_title(self):
+        """The title asks for the Digimon still to store, when there are any."""
+        excess = self._party_excess()
+        text = f"STORE {excess}" if excess else "FREEZER"
+        if self.title_scene and text != getattr(self, "_title_text", "FREEZER"):
+            self._title_text = text
+            self.title_scene.set_text(text)
+
     def _on_exit(self):
         """Handle EXIT button press."""
+        if self._party_excess():
+            # The party does not fit yet: back to it, to store the rest.
+            runtime_globals.game_sound.play("cancel")
+            runtime_globals.game_console.log(
+                f"[SceneFreezerBox] Party over the limit of {constants.PARTY_LIMIT}: "
+                f"store {self._party_excess()} more.")
+            self._on_party_mode()
+            return
         runtime_globals.game_sound.play("cancel")
         self.clean_unused_pet_sprites()
         if len(game_globals.pet_list) == 0:
@@ -472,7 +493,8 @@ class SceneFreezerBox:
 
     def update(self):
         self.ui_manager.update()
-        
+        self._sync_title()
+
         # Update arrow button visibility based on mouse mode
         if self.mode == "freezer":
             mouse_enabled = (runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE or runtime_globals.INPUT_MODE == runtime_globals.TOUCH_MODE) if runtime_globals.game_input else False

@@ -17,7 +17,8 @@ from ui.windows.window_mainmenu import WindowMenu
 from core import game_globals, runtime_globals
 from utils import ailments, evolution_shows
 import core.constants as constants
-from utils.pet_utils import all_pets_hatched, distribute_pets_evenly, draw_pet_outline, get_selected_pets
+from utils.pet_utils import (all_pets_hatched, distribute_pets_evenly, draw_pet_outline, field_limit_note,
+                             get_selected_pets, over_field_limit)
 from utils.pygame_utils import blit_with_cache, get_flipped_sprite, get_font
 from utils.sprite_utils import right_facing
 from utils.scene_utils import change_scene
@@ -138,6 +139,15 @@ class SceneMainGame:
         # Initialize event timer if not set
         if game_globals.event_time is None:
             game_globals.event_time = 60  # 60 minutes until first event check
+
+        # A party over the limit (a 1.0 save with Max Pets at 9 or 10): the
+        # player chooses who goes to the freezer before anything else; the
+        # freezer keeps them there until the party fits.
+        if len(game_globals.pet_list) > constants.PARTY_LIMIT and not runtime_globals.game_state_update:
+            runtime_globals.game_console.log(
+                f"[SceneMainGame] Party of {len(game_globals.pet_list)} is over the limit of "
+                f"{constants.PARTY_LIMIT}: opening the freezer.")
+            change_scene("freezer")
 
     def update(self) -> None:
         """
@@ -1222,7 +1232,18 @@ class SceneMainGame:
         """
         Checks if battle is possible and starts it.
         """
-        can_train = any(pet.can_battle() for pet in get_selected_pets())
+        fighters = [pet for pet in get_selected_pets() if pet.can_battle()]
+        if over_field_limit(fighters):
+            # One lane each on the battle screen: the player chooses who
+            # fights here, on the main screen, where Digimon are selected.
+            runtime_globals.game_sound.play("cancel")
+            runtime_globals.game_message.add_slide(field_limit_note("battle"), (255, 255, 0))
+            self.selection_mode = "pet"
+            runtime_globals.game_console.log(
+                f"[SceneMainGame] Cannot start battle: {len(fighters)} Digimon, "
+                f"{constants.FIELD_LIMIT} at most.")
+            return
+        can_train = bool(fighters)
         if can_train:
             self.start_scene("battle")
         else:

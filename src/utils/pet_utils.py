@@ -20,22 +20,118 @@ def get_selected_pets():
     source = selected if selected else party
     return [pet for pet in source if pet.state != "dead" and pet.stage > 0]
 
+def training_pays_strength(pet):
+    """Whether *pet*'s module's training gives Strength (its per-grade
+    `training_strength_gain` table; the old training_strengh_gain_win field no
+    longer exists on modules)."""
+    module = runtime_globals.game_modules.get(pet.module)
+    return any((g or 0) > 0 for g in (getattr(module, "training_strength_gain", None) or []))
+
+
+def _visible_stats(pet):
+    from core import pet_stats
+    module = runtime_globals.game_modules.get(getattr(pet, "module", None))
+    return pet_stats.parse_visible_stats(getattr(module, "visible_stats", []) if module else [])
+
+
+def stat_hearts(pet, stat):
+    """The hearts the status screen shows for *stat* ("hunger", "strength",
+    "effort") of *pet* (["full", "half", "empty", ...]), or None when it has
+    none: an egg, a dead pet, a module that shows no such meter."""
+    from core import pet_stats
+    if not stat or getattr(pet, "stage", 0) <= 0 or getattr(pet, "state", "") == "dead":
+        return None
+    module = runtime_globals.game_modules.get(getattr(pet, "module", None))
+    meter = pet_stats.heart_meter(
+        stat, getattr(pet, stat, 0), getattr(pet, "stomach", 4), _visible_stats(pet),
+        getattr(module, "care_fixed_4_hearts", True) if module else True,
+        getattr(module, "strength_max", 0) if module else 0)
+    if not meter or not meter[1]:
+        return None
+    return pet_stats.heart_fill(*meter)
+
+
+def training_stat(pet):
+    """What training raises that *pet*'s module shows (owner, 2026-11-07):
+    "strength" (its hearts), else "reliability" (the iC's and Digimon World's
+    trust, 0..RELIABILITY_MAX), else None."""
+    from core import pet_stats
+    shown = _visible_stats(pet)
+    if pet_stats.shows_stat(shown, "Strength"):
+        return "strength"
+    if pet_stats.shows_stat(shown, "Reliability"):
+        return "reliability"
+    return None
+
+
+def needs_training(pet):
+    """Whether *pet* still needs training, for the NEED / ONLY selection
+    (owner, 2026-11-07): a Strength heart not full, or Reliability below its
+    maximum; Effort below full on a module that shows neither."""
+    stat = training_stat(pet)
+    if stat == "strength":
+        hearts = stat_hearts(pet, "strength")
+        return bool(hearts) and any(h != "full" for h in hearts)
+    if stat == "reliability":
+        return (getattr(pet, "reliability", 0) or 0) < constants.RELIABILITY_MAX
+    return (getattr(pet, "effort", 0) or 0) < 16
+
+
+def training_cost_short(pet):
+    """The resource *pet* lacks to train, on a module that charges training as
+    a battle (`training_uses_battle_cost`: the iC, DMM, XWM): "Hunger" or
+    "DP"; None when it can pay or training costs nothing."""
+    module = runtime_globals.game_modules.get(getattr(pet, "module", None))
+    if not getattr(module, "training_uses_battle_cost", False):
+        return None
+    if pet._has_battle_resources():
+        return None
+    cost = getattr(module, "battle_cost_type", "DP")
+    return cost if cost in ("Hunger", "DP") else None
+
+
+def scene_strategy(scene):
+    """*scene*'s strategy ("training", "inventory"): 0 ALL, 1 NEED. Each
+    scene keeps its own (owner, 2026-11-08: "make it scene based not
+    global"), for the session."""
+    return runtime_globals.strategy_by_scene.get(scene, 0)
+
+
+def set_scene_strategy(scene, value):
+    runtime_globals.strategy_by_scene[scene] = 1 if value else 0
+
+
+def training_targets(pets):
+    """Who of *pets* trains now, by the training's strategy: every one that
+    can train, or with NEED (strategy 1) only those that need it."""
+    if scene_strategy("training") == 0:
+        return [pet for pet in pets if pet.can_train()]
+    return [pet for pet in pets if pet.can_train() and needs_training(pet)]
+
+
+def over_field_limit(pets):
+    """Whether *pets* are more than train or battle at once
+    (constants.FIELD_LIMIT): the player has to choose who takes part."""
+    return len(pets) > constants.FIELD_LIMIT
+
+
+def field_limit_note(verb):
+    """What the player is told when too many Digimon would *verb*."""
+    return f"Choose up to {constants.FIELD_LIMIT} Digimon to {verb}"
+
+
+def _fielded(pets):
+    """*pets* cut to the field limit. The menus stop the player before this
+    (over_field_limit); it is the net under a fight nobody chose, as an
+    event's encounter with a party of eight."""
+    return pets[:constants.FIELD_LIMIT]
+
+
 def get_training_targets():
     """
     Returns pets eligible for training based on the current strategy.
     """
-    if runtime_globals.strategy_index == 0:
-        return [pet for pet in get_selected_pets() if pet.can_train()]
-    else:
-        # NEED: pets that still gain from training - effort below full, or
-        # strength below full on a module whose training pays strength.
-        # (Read the per-grade table; the old training_strengh_gain_win field
-        # no longer exists on modules and raised AttributeError here.)
-        def pays_strength(pet):
-            module = runtime_globals.game_modules.get(pet.module)
-            return any((g or 0) > 0 for g in (getattr(module, "training_strength_gain", None) or []))
-        return [pet for pet in get_selected_pets() if pet.can_train() and (pet.effort < 16 or (
-            pet.strength < 4 and pays_strength(pet)))]
+    return _fielded(training_targets(get_selected_pets()))
 
 def pay_training_cost(pet):
     """Charge one training on a module whose training costs what a battle
@@ -62,7 +158,7 @@ def get_battle_targets():
     """
     Returns pets eligible to start a battle.
     """
-    return [pet for pet in get_selected_pets() if pet.can_battle()]
+    return _fielded([pet for pet in get_selected_pets() if pet.can_battle()])
 
 def get_battle_continue_targets():
     """Pets that may fight the next round of an area already in progress.
@@ -71,7 +167,7 @@ def get_battle_continue_targets():
     partway through a run stays in it, and is only dropped once it runs out
     of the battle cost.
     """
-    return [pet for pet in get_selected_pets() if pet.can_continue_battle()]
+    return _fielded([pet for pet in get_selected_pets() if pet.can_continue_battle()])
 
 def get_battle_pvp_targets():
     """
@@ -188,9 +284,31 @@ def refresh_pet_sizes():
     for pet in game_globals.pet_list:
         try:
             pet.load_sprite()
+            if pet.state == "dead":
+                # The grave it was showing (GamePet.set_dead), at the new size
+                from utils.pygame_utils import sprite_load
+                grave = sprite_load(constants.DEAD_FRAME_PATH, size=(rg.PET_WIDTH, rg.PET_HEIGHT))
+                rg.pet_sprites[pet][0] = rg.pet_sprites[pet][1] = grave
         except Exception as exc:
             rg.game_console.log(f"[Pets] sprite reload failed for {pet.name}: {exc}")
+        # Where it stands follows its height (GamePet.begin_position)
+        if hasattr(pet, "begin_position"):
+            pet.begin_position()
     distribute_pets_evenly()
+
+
+def set_field_scene(scene):
+    """Size the Digimon for the scene about to open: in the battle scene for
+    the Digimon that fight (a party of seven fighting with three is drawn at
+    48 px, not the party's 32), anywhere else for the party."""
+    from core import runtime_globals as rg
+    count = None
+    if scene == "battle":
+        count = len(get_battle_targets()) or None
+    if count == rg.field_count:
+        return
+    rg.field_count = count
+    refresh_pet_sizes()
 
 
 def distribute_pets_evenly():

@@ -54,7 +54,8 @@ def _get_sections():
 
     def _cycle_max_pets(increase):
         v = cfg.max_pets + (1 if increase else -1)
-        new_value = max(1, min(10, v))
+        from core import constants
+        new_value = max(1, min(constants.PARTY_LIMIT, v))
         if new_value == cfg.max_pets:
             return
         cfg.max_pets = new_value
@@ -177,6 +178,15 @@ def _get_sections():
                  "set": _cycle_sleep},
                 {"key": "game_mode",     "label": "Change Mode",   "type": "action"},
                 {"key": "replay_tutorial", "label": "Replay Tutorial", "type": "action"},
+                # The minigames' backgrounds moving a little, and their flashy
+                # effects (off: still screens, no particles, as before 1.1).
+                # Here, not in Display: nine rows there run under BACK
+                {"key": "animated_backgrounds", "label": "Animated BGs", "type": "toggle",
+                 "get": lambda: "ON" if cfg.animated_backgrounds else "OFF",
+                 "set": lambda inc: setattr(cfg, 'animated_backgrounds', not cfg.animated_backgrounds)},
+                {"key": "flashy_animations", "label": "Flashy Effects", "type": "toggle",
+                 "get": lambda: "ON" if cfg.flashy_animations else "OFF",
+                 "set": lambda inc: setattr(cfg, 'flashy_animations', not cfg.flashy_animations)},
             ],
         },
         {

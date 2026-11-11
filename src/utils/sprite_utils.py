@@ -108,34 +108,44 @@ def get_sprite_name(pet_name: str, name_format: str = "$_dmc") -> str:
 
 
 def snap_pet_sprite_size(target: int, allow_up: bool = False) -> int:
-    """Snap a desired pet-sprite size to the pixel-perfect ladder.
+    """Snap a desired pet-sprite size to the pixel-perfect ladder: the
+    multiples of 16 (owner, 2026-11-11: "we should only allow multiples of
+    16").
 
-    Pet art is authored at 48x48. Integer multiples (48, 96, 144, ...) keep
-    every source pixel an exact k x k block for ANY sprite; below 1x only the
-    66% (32) and 33% (16) reductions keep the 3x3 art blocks uniform. Any
-    other size smears the pixel grid, so every place that scales a pet/enemy
-    sprite must pick its size through this function.
+    Dot and Color art is 16x16 drawn in blocks, so at 16, 32, 48, 64, 80,
+    96... every art pixel is an exact k x k block. HD art has no such grid:
+    it is drawn at the nearest proportional size instead
+    (scale_sprite_pixel_perfect). Any other size smears the blocks, so every
+    place that scales a pet/enemy sprite must pick its size through this
+    function. (Until then only 16, 32 and the multiples of 48 were allowed.)
 
     By default returns the largest allowed size <= target so sprites never
     overflow their layout slot (floors at 16). With allow_up=True returns the
-    nearest allowed size, rounding ties up — for elements allowed to exceed
-    their nominal box, like the boss sprite.
+    nearest allowed size, rounding ties up.
     """
     target = int(target)
-    if target < 48:
-        candidates = [16, 32, 48]
-    else:
-        floor_48 = (target // 48) * 48
-        candidates = [floor_48, floor_48 + 48]
-    below = [c for c in candidates if c <= target]
-    down = max(below) if below else 16
-    if not allow_up:
+    down = max(16, (target // 16) * 16)
+    if not allow_up or down >= target:
         return down
-    above = [c for c in candidates if c >= target]
-    if not above:
-        return down
-    up = min(above)
+    up = down + 16
     return up if (up - target) <= (target - down) else down
+
+
+def resize_pet_frame(sprite: pygame.Surface, size: int) -> pygame.Surface:
+    """A loaded pet frame as a *size* x *size* picture.
+
+    The party's frames are loaded at the party's size (32 px for five or
+    more), and a scene may draw fewer of them bigger (a training with four
+    of six). Enlarging a 32 px frame to 48 directly makes uneven blocks, so
+    it goes back to its own pixel grid first (16 px for Dot and Color art).
+    """
+    w, h = sprite.get_size()
+    if (w, h) == (size, size):
+        return sprite
+    if w < size or h < size:
+        from ui import pixel_art
+        sprite = pixel_art.native_pixels(sprite)
+    return pygame.transform.scale(sprite, (size, size))
 
 
 def pixel_perfect_sprite_size(native_size: tuple, slot: tuple) -> tuple:
@@ -173,7 +183,21 @@ def pixel_perfect_sprite_size(native_size: tuple, slot: tuple) -> tuple:
 
 
 def scale_sprite_pixel_perfect(sprite: pygame.Surface, slot: tuple) -> pygame.Surface:
-    """Scale a pet/enemy sprite to a whole multiple of its own size."""
+    """A pet/enemy sprite at the height of *slot*, its width in proportion.
+
+    A slot on the ladder (a multiple of 16: snap_pet_sprite_size) is filled
+    exactly: Dot and Color art from its own 16 px grid, in whole blocks; HD
+    art, which has no grid, at the nearest proportional size (54x48 becomes
+    72x64 in a 64 px slot), a whole multiple above and smoothly down so no
+    pixel comes out wider than its neighbours (pygame_utils.sharp_scale).
+    Any other slot keeps the old rule: a whole multiple of the file's size.
+    """
+    slot_h = int(slot[1])
+    if slot_h > 0 and slot_h % 16 == 0:
+        if sprite.get_height() == slot_h:
+            return sprite
+        from utils.pygame_utils import sharp_scale
+        return sharp_scale(sprite, slot_h)
     target = pixel_perfect_sprite_size(sprite.get_size(), slot)
     if target == sprite.get_size():
         return sprite

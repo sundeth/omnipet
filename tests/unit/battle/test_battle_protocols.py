@@ -4230,20 +4230,32 @@ class BattleProtocolTester:
             def get_crit_attack_sprite(self, pet, atk_id):
                 return surf(CRIT) if (atk_id == 3 and self.crit) else None
 
-            def _combine_sprites(self, sprite, offsets):
-                return ("combined", sprite.get_width(), len(offsets))
-
         class Pet:
             atk_main, atk_alt, atk_alt_2 = 1, 2, 3
             stage, level, attribute = 4, 1, "Va"
 
+        from core import runtime_globals as _rg
+        from battle.combat_constants import shot_formation
+        rim = 2 * max(1, int(_rg.UI_SCALE))
+        grow = lambda n: n * Training.CRIT_GROW[0] // Training.CRIT_GROW[1]
+
+        def two(n):
+            places = shot_formation(2, n, n, _rg.UI_SCALE)
+            return (max(x for x, _y in places) - min(x for x, _y in places) + n,
+                    max(y for _x, y in places) - min(y for _x, y in places) + n)
+        # What each picture is, by its size: a sprite alone, two of it one
+        # under the other (owner, 2026-11-11; a stronger shot is more
+        # sprites, never a bigger one), a critical (its own art, or the
+        # sprite grown 4 for 3; rimmed either way).
+        names = {(MAIN, MAIN): "1 main", (ALT, ALT): "1 alt",
+                 two(MAIN): "2 main", two(ALT): "2 alt",
+                 (CRIT + rim, CRIT + rim): "crit",
+                 (grow(ALT) + rim, grow(ALT) + rim): "alt grown",
+                 (grow(MAIN) + rim, grow(MAIN) + rim): "main grown"}
+
         def drawn(value, alt=True, crit=True):
             got, is_crit = Probe(alt, crit).ladder_sprite(Pet(), value)
-            if isinstance(got, tuple):
-                return ("%d %s" % (got[2], "alt" if got[1] == ALT else "main"),
-                        is_crit)
-            return ({MAIN: "1 main", ALT: "1 alt", CRIT: "crit",
-                     ALT * 2: "alt 2x"}.get(got.get_width(), "?"), is_crit)
+            return names.get(got.get_size(), "? %dx%d" % got.get_size()), is_crit
 
         # Two ladders crossed: a weak shot draws atk_main and a strong one
         # atk_alt, each once or twice. The copy this replaced had 2 and 3 the
@@ -4257,19 +4269,24 @@ class BattleProtocolTester:
             self.check(f"...and only {value} == 5 slides the critical in",
                        is_crit == (value == 5))
 
-        # No atk_alt: the strong shots cannot be told apart by sprite, so
-        # they are told apart by count -- the JSON's own fallbacks, which do
-        # collide 2 with 3.
-        for value, want in ((1, "1 main"), (2, "2 main"), (3, "2 main"),
-                            (4, "3 main")):
+        # No atk_alt: the strong shots cannot be told apart by sprite. The
+        # training keeps the type's own count (a strong single is one, a
+        # strong double two) rather than the JSON's count fallbacks the
+        # battle screen still draws (two and three): the owner's shot sizes
+        # (2026-11-10) have no triples, so 1 and 2 look alike, 3 and 4 too.
+        for value, want in ((1, "1 main"), (2, "1 main"), (3, "2 main"),
+                            (4, "2 main")):
             got, _ = drawn(value, alt=False)
             self.check(f"without atk_alt, value {value} draws {want}",
                        got == want, got)
         # atk_alt_2 indexes the crit bank, so an id with nothing behind it
-        # drops to the ladder's own answer at double size rather than naming
-        # an unrelated ordinary shot.
-        self.check("a missing crit sprite falls back to alt at 2x",
-                   drawn(5, crit=False) == ("alt 2x", True))
+        # drops to the ladder's own answer, grown and rimmed (it was the
+        # sprite at double size), rather than naming an unrelated ordinary
+        # shot.
+        self.check("a missing crit sprite falls back to alt grown",
+                   drawn(5, crit=False) == ("alt grown", True))
+        self.check("...and to main grown without an alt either",
+                   drawn(5, alt=False, crit=False) == ("main grown", True))
 
         # Each training minigame belongs to a device line and plays that
         # line's table, read for the pet's own stage and level. The four
@@ -4503,19 +4520,24 @@ class BattleProtocolTester:
                 for owner in protocol_constants.native_modules(name):
                     own_crit_banks[owner] = name
 
+        # **And the 20th lines**, whose tag battles have a critical: one
+        # sprite for every Digimon, in the module's own `atk_crit/` (owner,
+        # 2026-11-10/11; `TAG_CRIT_BANK`). A module that declares one of
+        # those lines may name it, and its ids are checked against its own
+        # folder. (PEN20's 45 stray records of before pointed at the shared
+        # bank's unrelated pictures; this is its own sprite.)
+        tag_crit_lines = {name for name in protocol_constants.BATTLE_FORMATS
+                          if getattr(protocol_constants.get_constants(name),
+                                     "TAG_CRIT_BANK", False)}
+        self.check("the 20th lines carry the tag battles' critical",
+                   tag_crit_lines == {"DM20", "PEN20"}, str(sorted(tag_crit_lines)))
+
         modules_dir = os.path.join(root, "modules")
         offenders, out_of_bank = [], []
         for module in sorted(os.listdir(modules_dir)):
             folder = os.path.join(modules_dir, module)
             if not os.path.isdir(folder) or ".bak" in module:
                 continue
-            own_crit_ids = None
-            if module in own_crit_banks:
-                own = os.path.join(folder, "atk_crit")
-                own_crit_ids = {int(m.group(1)) for m in
-                                (re.match(r"^(\d+)(_[A-Za-z0-9]+)?\.png$", f)
-                                 for f in (os.listdir(own) if os.path.isdir(own) else ()))
-                                if m}
             manifest = os.path.join(folder, "module.json")
             declared = ""
             if os.path.exists(manifest):
@@ -4524,6 +4546,13 @@ class BattleProtocolTester:
                         declared = json.load(handle).get("battle_protocol") or ""
                 except (ValueError, OSError):
                     declared = ""
+            own_crit_ids = None
+            if module in own_crit_banks or declared in tag_crit_lines:
+                own = os.path.join(folder, "atk_crit")
+                own_crit_ids = {int(m.group(1)) for m in
+                                (re.match(r"^(\d+)(_[A-Za-z0-9]+)?\.png$", f)
+                                 for f in (os.listdir(own) if os.path.isdir(own) else ()))
+                                if m}
             for name in ("monster.json", "battle.json"):
                 path = os.path.join(folder, name)
                 if not os.path.exists(path):

@@ -9,7 +9,9 @@
     was a win.
 11  B (and the EXIT button, which sends it) leaves the charge of Count Match
     Color, Z and Classic, Count Bar and RPM, as it does Dummy's; it did
-    nothing.
+    nothing. Since 2026-11-07 (Training.handle_input) it leaves for the
+    training menu, with no result, in every minigame; the EXIT button shows
+    in every input mode.
 13  Head to Head: UP fires along the upper lane, DOWN the lower one (UP flew
     low).
 """
@@ -91,7 +93,7 @@ class ResultBannersAndExit(unittest.TestCase):
                 run = self.start("count_classic", ["PEN20", "IC"])
                 run.until_charge()
                 run.frames(1)
-                run.send("Y", shakes)
+                run.send("A", shakes)
                 run.finish()
                 self.expect(run, grade)
 
@@ -105,7 +107,7 @@ class ResultBannersAndExit(unittest.TestCase):
                     run = self.start("count", [module, "IC"])
                     run.until_charge()
                     run.until(lambda: run.mode.count_match.phase == "count", what="the count")
-                    run.send("Y", shakes)
+                    run.send("A", shakes)
                     run.finish()
                     self.expect(run, run.result.grade, top="megahit")
                     seen.add((module, run.result.grade))
@@ -143,7 +145,7 @@ class ResultBannersAndExit(unittest.TestCase):
                 ("rpm", ["IC", "DMM"], None)):
             for how in ("B", "EXIT"):
                 with self.subTest(minigame=key, how=how):
-                    # The EXIT button is a touch and mouse control.
+                    # EXIT tapped in touch mode, B pressed in keyboard mode
                     run = self.start(key, party, self.env.rg.TOUCH_MODE if how == "EXIT" else None)
                     run.until_charge()
                     if ready is not None:
@@ -153,7 +155,7 @@ class ResultBannersAndExit(unittest.TestCase):
                     else:
                         self.env.tap(run.game, run.scene.training_exit_button.rect.center)
                     run.frames(2)
-                    self.assertTrue(run.left(), f"{key}: {how} during the charge did not leave")
+                    self.assertTrue(run.at_menu(), f"{key}: {how} during the charge did not go back to the menu")
                     self.assertIsNone(run.result, "leaving the charge applies no result")
 
     # ------------------------------------------------------------ 13

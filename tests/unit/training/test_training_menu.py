@@ -44,8 +44,29 @@ class OrderTests(unittest.TestCase):
     def test_alphabetical_without_module_minigames(self):
         self.assertEqual(
             order_training_modes(ALL, [], self.modules),
-            ["count_bar", "count_classic", "count", "count_z", "dummy",
-             "excite", "head", "mogera", "punch", "rpm"])
+            ["classic_shuffle", "twin", "count_bar", "count_classic", "count", "count_z", "dummy",
+             "excite", "head", "mogera", "punch", "rpm", "tag"])     # "twin" is named Command
+
+    def test_a_modules_own_training_comes_first_without_being_its_battle_minigame(self):
+        """Owner, 2026-11-11: Classic Shuffle is the DMOG's and the DMC's
+        minigame, "not for battle" (their battles have none); Command is the
+        Twin's, battle included."""
+        modules = dict(self.modules, DMOG=SimpleNamespace(battle_minigame="None"),
+                       TWIN=SimpleNamespace(battle_minigame="Command"))
+        for module in ("DMC", "DMOG"):
+            order = order_training_modes(ALL, [pet(module)], modules)
+            self.assertEqual(order[0], "classic_shuffle", module)
+        self.assertEqual(order_training_modes(ALL, [pet("TWIN")], modules)[0], "twin")
+        self.assertEqual(order_training_modes(ALL, [pet("PENZ")], modules)[0], "count_z")
+        self.assertEqual(TRAINING_MODES["classic_shuffle"]["minigames"], ())
+        self.assertEqual(TRAINING_MODES["twin"]["name"], "Command")
+
+    def test_tag_training_is_its_own_purchase(self):
+        """Owner, 2026-11-11: "it should be its own minigame (separate
+        purchase)"; no two minigames share a shop entry."""
+        self.assertEqual(TRAINING_GAMEPLAY_IDS["tag"], "b2c3d4e5-0002-4000-b000-00000000000a")
+        self.assertEqual(len(set(TRAINING_GAMEPLAY_IDS.values())), len(TRAINING_GAMEPLAY_IDS))
+        self.assertEqual(TRAINING_MODES["tag"]["min_targets"], 2)
 
     def test_pet_modules_come_first_in_pet_order(self):
         order = order_training_modes(
@@ -60,7 +81,7 @@ class OrderTests(unittest.TestCase):
     def test_tutorial_puts_dummy_first_and_ignores_modules(self):
         order = order_training_modes(ALL, [pet("PENZ")], self.modules, dummy_first=True)
         self.assertEqual(order[0], "dummy")
-        self.assertEqual(order[1:4], ["count_bar", "count_classic", "count"])
+        self.assertEqual(order[1:5], ["classic_shuffle", "twin", "count_bar", "count_classic"])
 
 
 class MenuTests(unittest.TestCase):
@@ -91,15 +112,22 @@ class MenuTests(unittest.TestCase):
     def focused_key(self, scene):
         return scene._focused_mode_key()
 
-    def test_more_than_six_minigames_make_two_pages(self):
+    def pages(self, scene):
+        """The minigames page by page (six a page; the count moves whenever
+        a minigame is added: Classic Shuffle and the Twin's made a third)."""
+        keys = scene.mode_keys
+        return [keys[i:i + MODES_PER_PAGE] for i in range(0, len(keys), MODES_PER_PAGE)]
+
+    def test_more_than_six_minigames_make_pages(self):
         scene = SceneTraining()
         self.assertEqual(len(scene.mode_keys), len(TRAINING_MODES))
-        self.assertEqual(self.visible_modes(scene), scene.mode_keys[:MODES_PER_PAGE])
+        pages = self.pages(scene)
+        self.assertGreater(len(pages), 1)
         self.assertTrue(scene.more_button.enabled)
-        scene.on_more()
-        self.assertEqual(self.visible_modes(scene), scene.mode_keys[MODES_PER_PAGE:])
-        scene.on_more()
-        self.assertEqual(scene.page, 0)
+        for page in pages:
+            self.assertEqual(self.visible_modes(scene), page)
+            scene.on_more()
+        self.assertEqual(scene.page, 0)                 # MORE past the last page: the first
 
     def test_six_or_fewer_disables_more(self):
         owned = {"dummy", "head", "count", "punch", "mogera", "excite"}
@@ -141,11 +169,12 @@ class MenuTests(unittest.TestCase):
         scene = SceneTraining()
         first, sixth = scene.mode_keys[0], scene.mode_keys[5]
         scene.ui_manager.set_focused_component(scene.mode_buttons[first])
+        last_page = len(self.pages(scene)) - 1
         scene.handle_event(("LEFT", None))
-        self.assertEqual(scene.page, 1)
+        self.assertEqual(scene.page, last_page)         # LEFT off the first page: the last
         # Row 0 is where the focus was, so its last button takes it.
         self.assertEqual(self.focused_key(scene),
-                         self.last_key_in_row(scene, 1, 0))
+                         self.last_key_in_row(scene, last_page, 0))
         scene.handle_event(("RIGHT", None))
         self.assertEqual(scene.page, 0)
         self.assertEqual(self.focused_key(scene), first)
@@ -153,10 +182,15 @@ class MenuTests(unittest.TestCase):
         scene.ui_manager.set_focused_component(scene.mode_buttons[sixth])
         scene.handle_event(("RIGHT", None))
         self.assertEqual(scene.page, 1)
-        # The focus was in row 1; if page 2 has no row 1 the nearest button
-        # there is the page's last.
-        self.assertEqual(self.focused_key(scene),
-                         self.last_key_in_row(scene, 1, 1))
+        # The focus was in row 1 and RIGHT enters a page at its first column:
+        # row 1's first button there; if page 2 has no row 1 the nearest
+        # button is the page's last. (Tag Training made an eleventh, which
+        # gave page 2's row 1 a second button: "first" and "last" of that
+        # row were the same button until then.)
+        from scenes.scene_training import COLUMNS
+        page_keys = scene.mode_keys[MODES_PER_PAGE:2 * MODES_PER_PAGE]
+        row_keys = page_keys[COLUMNS:2 * COLUMNS]
+        self.assertEqual(self.focused_key(scene), row_keys[0] if row_keys else page_keys[-1])
 
     def test_moving_inside_the_grid_does_not_turn_the_page(self):
         scene = SceneTraining()
@@ -191,7 +225,7 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(runtime_globals.training_focus, last)
 
         reopened = SceneTraining()
-        self.assertEqual(reopened.page, 1)
+        self.assertEqual(reopened.page, len(self.pages(reopened)) - 1)
         self.assertTrue(reopened.mode_buttons[last].visible)
         self.assertEqual(self.focused_key(reopened), last)
 
@@ -201,7 +235,7 @@ class MenuTests(unittest.TestCase):
         scene.select_training(key)
         scene.hide_menu_buttons()
         scene.show_menu_buttons()
-        self.assertEqual(self.visible_modes(scene), scene.mode_keys[MODES_PER_PAGE:])
+        self.assertEqual(self.visible_modes(scene), self.pages(scene)[-1])
         self.assertFalse(scene.prev_page_button.visible)
 
     def test_random_needs_a_playable_minigame(self):
@@ -402,16 +436,39 @@ class BonusTests(unittest.TestCase):
         self.assertEqual(scene.mode.phase, "alert", "READY first, as every minigame")
         self.assertEqual(targets[0].hunger, 3)
 
-    def test_a_button_moves_on_from_the_currency_screen(self):
+    def test_the_scene_hands_a_minigame_every_button(self):
+        # The minigame sorts A from B (Training.handle_input)
         scene = SceneTraining()
         scene.phase = "building_smash"
-        scene.mode = SimpleNamespace(phase="currency", finish_training=mock.Mock(),
-                                     handle_event=mock.Mock())
-        scene.handle_event(("RIGHT", None))
-        scene.mode.finish_training.assert_not_called()
+        scene.mode = SimpleNamespace(phase="currency", handle_input=mock.Mock())
         scene.handle_event(("A", None))
-        scene.mode.finish_training.assert_called_once()
-        scene.mode.handle_event.assert_not_called()
+        scene.mode.handle_input.assert_called_once_with(("A", None))
+
+    def test_a_plays_and_b_cancels_in_every_minigame(self):
+        # Owner, 2026-11-07: the same action and cancel buttons everywhere,
+        # A and B only; A never skips, B leaves the play for the menu and
+        # steps through the show after it.
+        from training.training import Training
+        mode = Training.__new__(Training)
+        mode.animated_sprite = mock.Mock()
+        mode.finish_training = mock.Mock()
+        mode.handle_event = mock.Mock()
+        mode.phase = "currency"
+        for button in ("A", "LCLICK", "START", "SELECT", "Y", "X", "L", "R", "RCLICK"):
+            # (Y is the shaking minigames' own button, and this one has none)
+            mode.handle_input((button, None))
+        mode.finish_training.assert_not_called()
+        mode.handle_event.assert_not_called()
+        mode.handle_input(("B", None))
+        mode.finish_training.assert_called_once()
+        mode.phase = "charge"
+        mode.handle_input(("A", None))
+        mode.handle_event.assert_called_once_with(("A", None))
+        mode.handle_input(("B", None))
+        self.assertEqual(mode.phase, "exit")
+        mode.phase, mode.frame_counter = "attack_move", 5
+        mode.handle_input(("B", None))
+        self.assertEqual((mode.phase, mode.frame_counter), ("result", 0))
 
     def test_bonus_buttons_have_square_corners(self):
         self.party.append(ic_pet())

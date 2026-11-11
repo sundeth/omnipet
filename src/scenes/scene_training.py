@@ -34,6 +34,9 @@ from training.excite_training import ExciteTraining
 from training.head_training import HeadToHeadTraining
 from training.mogera_training import MogeraTraining
 from training.shake_training import ShakeTraining
+from training.tag_training import TagTraining
+from training.classic_shuffle import ClassicShuffleTraining
+from training.twin_training import TwinTraining
 import core.constants as constants
 from utils.pet_utils import get_selected_pets, get_training_targets
 from utils.scene_utils import change_scene
@@ -51,14 +54,20 @@ TRAINING_GAMEPLAY_IDS = {
     "punch": "b2c3d4e5-0002-4000-b000-000000000007",          # Punch
     "count_bar": "b2c3d4e5-0002-4000-b000-000000000008",      # Count Bar
     "rpm": "b2c3d4e5-0002-4000-b000-000000000009",            # RPM
+    # Tag Training: its own purchase (owner, 2026-11-11); the entry is added
+    # to Omninet's gameplay.json by utilities/claude/omninet_gameplay_entries_20261111.py
+    "tag": "b2c3d4e5-0002-4000-b000-00000000000a",
+    "classic_shuffle": "b2c3d4e5-0002-4000-b000-00000000000b",  # Classic Shuffle (the DMC's trainings)
+    "twin": "b2c3d4e5-0002-4000-b000-00000000000c",             # Command (the Digimon Twin's training)
 }
 
 #: Every training minigame the menu can offer. The menu orders them itself
 #: (``order_training_modes``): ``name`` is what the alphabetical part sorts
 #: on, so it follows the label drawn on the button, and ``minigames`` lists the module.json ``battle_minigame`` values that
-#: put this one at the front for a pet from that module. Head Charge has no
-#: battle counterpart, so no module asks for it. Adding a minigame is one
-#: entry here.
+#: put this one at the front for a pet from that module; ``modules`` (optional)
+#: names modules whose own training it is without being their battle minigame
+#: (``module_trains``). Head Charge has no battle counterpart, so no module
+#: asks for it. Adding a minigame is one entry here.
 TRAINING_MODES = {
     "dummy": {
         "name": "Dummy", "phase": "dummy", "cls": DummyTraining,
@@ -69,6 +78,32 @@ TRAINING_MODES = {
         "name": "Head to Head", "phase": "headtohead", "cls": HeadToHeadTraining,
         "decorators": ["HeadToHead"], "minigames": (),
         "min_targets": 2, "cut_corners": {'tl': True},
+    },
+    # The Ver.20th's tag battle charge (two meters, then the Dummy's wall).
+    # Its tag battle is not implemented, so no module asks for it. ``label``
+    # stands in on the old scene (the tutorial's), which has no art for it.
+    "tag": {
+        "name": "Tag Training", "label": "TAG", "phase": "tag", "cls": TagTraining,
+        "decorators": ["Tag"], "minigames": (),
+        "min_targets": 2, "cut_corners": {'tl': True},
+    },
+    # The Digital Monster's trainings (DMOG, DMC, DMH: one a version), one at
+    # random a play (owner, 2026-11-11). It is the DMOG's and the DMC's own
+    # training (``modules``: it comes first for their Digimon) and not a
+    # battle minigame: their battles have none.
+    "classic_shuffle": {
+        "name": "Classic Shuffle", "label": "CLASSIC\nSHUFFLE", "phase": "classic_shuffle",
+        "cls": ClassicShuffleTraining, "decorators": ["ClassicShuffle"], "minigames": (),
+        "modules": ("DMOG", "DMC"),
+        "min_targets": 1, "cut_corners": {'tl': True},
+    },
+    # The Digimon Twin's training, Command (the guide's word for what the
+    # mashing enters): a charge for every attack, three waves. The TWIN
+    # module's battle minigame too.
+    "twin": {
+        "name": "Command", "label": "COMMAND", "phase": "twin", "cls": TwinTraining,
+        "decorators": ["Twin"], "minigames": ("Command",),
+        "min_targets": 1, "cut_corners": {'tl': True},
     },
     "count": {
         "name": "Count Match Color", "phase": "count", "cls": CountMatchTraining,
@@ -167,6 +202,15 @@ def bonus_targets():
     return [pet for pet in get_training_targets() if is_ic_native(pet)]
 
 
+def module_trains(spec, module_name, module):
+    """Whether minigame *spec* is *module*'s own: its battle minigame, or a
+    training the minigame names the module for (Classic Shuffle: the DMOG's
+    and the DMC's, whose battles have no minigame)."""
+    if module_name and str(module_name).upper() in spec.get("modules", ()):
+        return True
+    return getattr(module, "battle_minigame", None) in spec["minigames"]
+
+
 def order_training_modes(owned_keys, pets, modules, dummy_first=False):
     """Order the minigames the menu shows.
 
@@ -188,10 +232,10 @@ def order_training_modes(owned_keys, pets, modules, dummy_first=False):
             front.append("dummy")
     else:
         for pet in pets:
-            module = modules.get(getattr(pet, "module", None))
-            minigame = getattr(module, "battle_minigame", None)
+            name = getattr(pet, "module", None)
+            module = modules.get(name)
             for key in owned:
-                if minigame in TRAINING_MODES[key]["minigames"] and key not in front:
+                if module_trains(TRAINING_MODES[key], name, module) and key not in front:
                     front.append(key)
     rest = sorted((key for key in owned if key not in front),
                   key=lambda key: TRAINING_MODES[key]["name"].lower())
@@ -731,19 +775,16 @@ class SceneTraining:
         if self.mode:
             if getattr(self.mode, "phase", None) == "alert":
                 return
-            runtime_globals.game_sound.play("cancel")
-            self.mode.handle_event(("B", None))
+            self.mode.cancel()
         else:
             runtime_globals.game_sound.play("cancel")
             self._save_training_focus()
             change_scene("game")
 
     def on_training_exit(self):
-        """Handle training exit button press - send B key to current training mode."""
+        """The training exit button: B (Training.cancel)."""
         if self.mode:
-            if getattr(self.mode, "phase", None) == "alert":
-                return
-            self.mode.handle_event(("B", None))
+            self.mode.cancel()
 
     def create_training_exit_button(self):
         """Create the exit button for training phases using screen coordinates."""
@@ -844,13 +885,6 @@ class SceneTraining:
             # minigame actions, or hidden UI components consume alert input.
             if getattr(self.mode, "phase", None) == "alert":
                 return
-            # The currency screen after any minigame's result: a button
-            # moves on, whatever the minigame does with its own input.
-            if getattr(self.mode, "phase", None) == "currency":
-                if event[0] in ("A", "B", "START", "LCLICK"):
-                    self.mode.finish_training()
-                return
-
             # Only route click events to the UIManager when the click actually lands
             # on the exit button's rect.  Routing all events (including A keypresses
             # and off-target clicks) would let the focused exit button steal inputs
@@ -862,8 +896,8 @@ class SceneTraining:
                         if self.ui_manager.handle_event(event):
                             return  # Exit button consumed the click
 
-            # Pass event to training mode
-            self.mode.handle_event(event)
+            # A and B, then the minigame (Training.handle_input)
+            self.mode.handle_input(event)
 
     def _save_training_focus(self):
         """Remember the focused minigame, if one is focused, for the next visit."""

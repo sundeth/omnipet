@@ -398,12 +398,17 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
         self.assertEqual(len(tiles), 1, "the iC offers its Minigames")
         env.tap(game, tiles[0].rect.center)
         env.frames(game, 3)
-        self.assertEqual(type(game.scene).__name__, "SceneTraining")
-        self.assertEqual(game.scene.view, "bonus")
+        # The reworked training (UI rework 3.0): the iC's games are among its
+        # tiles, the cursor on the first of them; tap Digi Mash.
+        self.assertEqual(type(game.scene).__name__, "SceneTrainingNew")
+        from scenes.scene_training import BONUS_MODES
+        grid = game.scene.grid
+        self.assertIn(grid.current().key, BONUS_MODES)
         run = md.MinigameRun.on(env, game, "digi_mash")
-        button = game.scene.mode_buttons["digi_mash"]
-        self.assertTrue(button.visible)
-        env.tap(game, button.rect.center)
+        grid.go_to(next(i for i, c in enumerate(grid.cards) if c.key == "digi_mash"))
+        env.frames(game, 20)
+        env.tap(game, grid.card_rect(grid.index()).center)
+        env.frames(game, 40)                # the tile swells, then the game starts
         run.attach()
         run.finish(step=lambda: self.mash(31)(run))
         self.check(run, 3, 50, True)

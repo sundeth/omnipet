@@ -86,6 +86,43 @@ def compute_attack_anim_state(elapsed_30fps, is_crit_wave, has_special):
     return PetFrame.TRAIN2, 0.0, 0.0, None
 
 
+#: A shot of several sprites (owner, 2026-11-11: "doubles should be 1 under
+#: the other, they dont need to be in the same x position, tripples should be
+#: the double shape with the third attack behind, sprites should not
+#: overlap"): the gap between two sprites (1x pixels), and how far the lower
+#: one of a pair trails the upper (a share of the sprite's width)
+SHOT_GAP = 2
+SHOT_LAG = 1 / 3
+
+
+def shot_formation(count, width, height, scale=1):
+    """Where *count* sprites of *width* x *height* sit when they fly
+    together: [(x, y)] top-left offsets, the leader (the front sprite, the
+    upper one) at x 0 and behind it +x; y measured so that the formation's
+    middle is the leader's alone (a centred single stays centred). A pair is
+    one under the other, the lower a third of a sprite behind; a third flies
+    behind the pair, between them; four and five repeat it behind. Nothing
+    overlaps: SHOT_GAP apart."""
+    count = max(1, int(count))
+    if count == 1:
+        return [(0, 0)]
+    gap = max(1, int(round(SHOT_GAP * scale)))
+    lag = int(width * SHOT_LAG)
+    row = height + gap
+    places = []
+    x = 0
+    while len(places) < count:
+        if count - len(places) == 1:
+            # The odd one out: behind the last pair, between its two
+            places.append((places[-1][0] + width + gap, row // 2))
+            break
+        places.append((x, 0))
+        places.append((x + lag, row))
+        x += lag + width + gap
+    rise = row // 2
+    return [(px, py - rise) for px, py in places[:count]]
+
+
 def _get_frame_rate():
     """Get frame rate from configuration, with fallback for early initialization."""
     try:

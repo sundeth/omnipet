@@ -34,7 +34,7 @@ from scenes.scene_healing import SceneHealing
 from scenes.scene_status import SceneStatus
 from scenes.scene_maingame import SceneMainGame
 from scenes.scene_inventory import SceneInventory
-from scenes.scene_training import SceneTraining
+from scenes.scene_training_new import SceneTrainingNew
 from scenes.scene_debug import SceneDebug
 
 from core.version import VERSION
@@ -436,7 +436,7 @@ class VirtualPetGame:
             "login": SceneLogin,
             "status": SceneStatus,
             "feeding": SceneInventory,
-            "training": SceneTraining,
+            "training": SceneTrainingNew,   # UI rework 3.0 (the old scene stays for the tutorial)
             "sleepmenu": SceneSleep,
             "healing": SceneHealing,
             "battle": SceneBattle,
@@ -462,6 +462,13 @@ class VirtualPetGame:
                     pygame.key.stop_text_input()
                 except Exception:
                     pass
+            # The Digimon's size follows who the scene fields: a battle's
+            # fighters, elsewhere the party.
+            try:
+                from utils.pet_utils import set_field_scene
+                set_field_scene(state)
+            except Exception as exc:
+                runtime_globals.game_console.log(f"[Scene] pet resize for {state} failed: {exc}")
             self.scene = scene_class()
 
     def save(self) -> None:

@@ -454,12 +454,21 @@ class TrainingTests(unittest.TestCase):
             pet.atk_alt = 0
             four_without_alt = training.count_ladder_sprite(pet, 4)
         self.assertEqual(one.get_size(), (16, 16))
-        self.assertGreater(two.get_width(), 16)
+        # A Double is two sprites one under the other, a Triple the Double
+        # with the third behind, each at its own size, none overlapping
+        # (owner, 2026-11-11; combat_constants.shot_formation)
+        from battle.combat_constants import SHOT_GAP
+        self.assertEqual(two.get_size(), (16 + 16 // 3, 2 * 16 + SHOT_GAP))
         self.assertGreater(three.get_width(), two.get_width())
-        # A Hyper is the alt sprite at double size, and a pet without one
-        # draws its atk_main at that size instead.
-        self.assertEqual(four.get_size(), (40, 40))
-        self.assertEqual(four_without_alt.get_size(), (32, 32))
+        self.assertEqual(three.get_height(), two.get_height())
+        # A Hyper is the training's critical: the alt sprite grown 4 pixels
+        # for every 3 inside a one-pixel rim (it was the sprite at double
+        # size), and a pet without one draws its atk_main so.
+        self.assertEqual(four.get_size(), (20 * 4 // 3 + 2, 20 * 4 // 3 + 2))
+        self.assertEqual(four_without_alt.get_size(), (16 * 4 // 3 + 2, 16 * 4 // 3 + 2))
+        self.assertEqual(training.shot_power(four), 3)
+        self.assertEqual(training.shot_power(two), 2)
+        self.assertEqual(training.shot_power(one), 1)
 
     def test_the_charge_ends_after_the_count_is_shown(self):
         """Five seconds of pressing, then two showing the count.
@@ -577,6 +586,111 @@ class AdventureTests(unittest.TestCase):
             grades = {minigame_result("Count Bar", count, pet=pet) for _ in range(5)}
             self.assertEqual(grades, {battle_utils.get_dmm_grade(
                 get_dmm_pattern(count, stage=6, attribute="Va"))})
+
+
+
+class MiniSounds(unittest.TestCase):
+    """Owner, 2026-11-11 (round 13): "see if you manage to get the sounds
+    from the DMM from the videos to add them too" (utilities/DMM/
+    make_dmm_sounds.py). Training sounds the Mini's READY and press; Count
+    Bar battles are several devices' and keep the game's."""
+
+    def setUp(self):
+        from ui.ui_manager import UIManager
+        self.ui = UIManager("GREEN")
+        self.sound = mock.Mock()
+        patch = mock.patch.object(runtime_globals, "game_sound", self.sound, create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_battles_press_is_the_games_key(self):
+        game = CountBar(self.ui)
+        with mock.patch.object(pygame.time, "get_ticks", return_value=1000):
+            game.start()
+            game.handle_event(("A", None))
+        self.sound.play.assert_called_with("menu")
+
+    def test_trainings_press_is_the_minis(self):
+        from training.count_bar_training import CountBarTraining
+        game = CountBar(self.ui)
+        game.press_sound = CountBarTraining.PRESS_SOUND
+        with mock.patch.object(pygame.time, "get_ticks", return_value=1000):
+            game.start()
+            game.handle_event(("A", None))
+        self.sound.play.assert_called_with("dmm_press")
+        self.assertEqual(CountBarTraining.READY_TUNE, "dmm_ready")
+
+    def test_a_drag_end_is_a_press(self):
+        game = CountBar(self.ui)
+        with mock.patch.object(pygame.time, "get_ticks", return_value=1000):
+            game.start()
+            self.assertTrue(game.handle_event(("DRAG_END", {"pos": (10, 10)})))
+        self.assertEqual(game.get_count(), 1)
+
+    def test_rpm_keeps_the_ics_ready(self):
+        from training.rpm_training import RPMTraining
+        self.assertEqual(RPMTraining.READY_TUNE, "ic20_ready")
+
+    def test_the_minis_ready_has_four_beats_each_held(self):
+        """Three groups of beeps and COUNT!'s note; the last held 0.2 s or
+        more (minigame-rework.md, "Flash safety")."""
+        import wave
+        from utils.sound_beats import beat_fractions
+        path = os.path.join(REPO_ROOT, "assets", "dmc_sounds", "47.wav")
+        with wave.open(path) as w:
+            seconds = w.getnframes() / w.getframerate()
+        beats = [f * seconds for f in beat_fractions(path)]
+        self.assertEqual(len(beats), 4)
+        for got, want in zip(beats, (0.0, 0.595, 1.215, 1.84)):
+            self.assertAlmostEqual(got, want, delta=0.02)
+        self.assertGreaterEqual(seconds - beats[-1], 0.2)
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "dmc_sounds", "48.wav")))
+
+    def test_the_minis_happy_and_sad_tunes_end_a_training(self):
+        """Round 14: "we're not using the attack sounds happy/lose"."""
+        from training.count_bar_training import CountBarTraining
+        self.assertEqual((CountBarTraining.WIN_SOUND, CountBarTraining.LOSE_SOUND), ("dmm_happy", "dmm_lose"))
+        for number in (49, 50):
+            self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "dmc_sounds", "%d.wav" % number)))
+
+    def test_counts_note_is_the_beeps_octave(self):
+        """Rounds 14-15: "the last beep of the ready sound is incorrect"; the
+        owner's clear recording shows its 3rd, 5th and 7th harmonics: G#6,
+        the beeps' octave (round 14's E4 was read from side lines)."""
+        import importlib.util
+        import sys
+        path = os.path.join(REPO_ROOT, "utilities", "DMM", "make_dmm_sounds.py")
+        if not os.path.exists(path):
+            self.skipTest("utilities/ is not here")
+        for extra in ("IC", "claude"):
+            sys.path.insert(0, os.path.join(REPO_ROOT, "utilities", extra))
+        spec = importlib.util.spec_from_file_location("make_dmm_sounds", path)
+        dmm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dmm)
+        start, _length, hz = dmm.READY[-1]
+        self.assertEqual((start, hz), (1840.0, 2 * dmm.G_SHARP5))
+        # The shots are cut into the Mini's 62.5 ms ticks
+        c6 = [n for n in dmm.SHOT if n[2] == dmm.C6]
+        self.assertTrue(all(n[1] <= dmm.TICK_MS - dmm.GAP_MS for n in c6))
+        self.assertAlmostEqual(c6[1][0] - c6[0][0], dmm.TICK_MS)
+        # Notes for the Database only: the game's are lifted from the recording
+        self.assertFalse(hasattr(dmm, "NUMBERS"))
+
+    def test_each_wave_sounds_its_strongest_shot(self):
+        """Round 15: "the mini has all 3 battle sounds (single shot, non
+        single, critical)"; the strongest shot of any pet in the wave."""
+        from training.count_bar_training import CountBarTraining
+        first, second = object(), object()
+        training = CountBarTraining.__new__(CountBarTraining)
+        training.pets = [first, second]
+        training.patterns = {first: [1, 2, 1, 3, 1], second: [1, 1, 4, 1, 1]}
+        heard = []
+        for index in range(5):
+            training.current_wave_index = index
+            heard.append(training.attack_sound())
+        self.assertEqual(heard, ["dmm_shot", "dmm_shot2", "dmm_crit", "dmm_shot2", "dmm_shot"])
+        for number in (51, 52, 53):
+            self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "dmc_sounds", "%d.wav" % number)))
 
 
 if __name__ == "__main__":

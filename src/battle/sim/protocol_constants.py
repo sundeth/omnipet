@@ -1377,6 +1377,14 @@ class DM20:
     #: separates the four by count instead.
     ATTACK_ANIMATION = "paired"
     WEAK_SHOT_FIELD = "atk_alt"
+    #: The tag battles' critical: the one attack beyond the four, the same
+    #: sprite for every Digimon, drawn from the module's own crit bank
+    #: (`modules/<MODULE>/atk_crit/`, named by `atk_alt_2`; owner,
+    #: 2026-11-10: "set it as critical attack sprite for all DM20 digimon
+    #: including enemies"). A single battle never throws it and the tag
+    #: battle's wire is not implemented: it is drawn by Tag Training and
+    #: wherever another line's rules give a 20th Digimon a critical.
+    TAG_CRIT_BANK = True
     CHECKSUM_REMAINDER = 0
     #: What an attribute advantage is worth, and where it is spent. From the
     #: DM20 module's battle_attribute_advantage (5) and
@@ -1478,6 +1486,9 @@ class PEN20:
     #: re-read from Digimon Researcher's video of every Ver.20th Digimon
     #: training (2026-10-15, utilities/PEN20/video), and put this way round.
     WEAK_SHOT_FIELD = "atk_main"
+    #: The tag battles' critical, as DM20's (owner, 2026-11-10: "this also
+    #: applies for PEN20"): the module's own crit bank, named by `atk_alt_2`.
+    TAG_CRIT_BANK = True
     MAX_STRENGTH_DAMAGE_BONUS = 1
     CHECKSUM_REMAINDER = 12  # doc, and its worked example, both say 12
     #: The Pendulum 20th speaks its own signal, not DM20's -- the layout

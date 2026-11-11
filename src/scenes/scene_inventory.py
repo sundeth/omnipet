@@ -25,12 +25,11 @@ import os
 
 from scenes.base_scene import BaseScene
 from ui.components.item_list import ItemList
-from ui.components.pet_selector import PetSelector
+from scenes.party_strip import PartyStrip, living_pets
+from utils.pet_utils import get_selected_pets, scene_strategy, stat_hearts
 from core import runtime_globals, game_globals
-from core import pet_stats
 from utils import ailments
 from utils.module_utils import get_module
-from utils.pet_utils import get_selected_pets
 from utils.inventory_utils import get_inventory_value, remove_from_inventory, add_to_inventory, item_fits_pet
 from utils import item_effects
 from utils.asset_utils import image_load
@@ -43,6 +42,7 @@ class SceneInventory(BaseScene):
 
     THEME = "BLUE"
     TITLE = "INVENTORY"
+    MOTIF = "grid"
     #: No BACK: the inventory has no inner menus (owner, 2026-11-07). B and
     #: EXIT leave; B also backs out of choosing a Digimon (handle_event).
     HAS_BACK = False
@@ -53,6 +53,7 @@ class SceneInventory(BaseScene):
     # Defaults for a scene built without its UI (tests use the item logic
     # alone through SceneInventory.__new__).
     item_list = None
+    strip = None
     pet_selector = None
     current_item = None
     picking_item = None
@@ -236,14 +237,8 @@ class SceneInventory(BaseScene):
         ("evolve", "Icon_Filter_Evolve", "Evolution: evolving items, DigiSoul, data"),
         ("other", "Icon_Filter_Other", "Other: accessories, sets, currency"),
     )
-    #: The Digimon strip along the bottom: x, y, width, height at 1x. Pets at
-    #: 2x (32x32) in hexagons of radius 20, with their hearts right under
-    #: them; then the selection-mode cell. Five pets and the mode cell fit;
-    #: more scroll.
-    SELECTOR_RECT = (4, 182, 232, 42)
-    #: Frames between the cells' reactions when the selection mode changes
-    MODE_STAGGER = 3
-    #: What the description bar says of each selection mode
+    #: What the description bar says of each selection mode (the Digimon
+    #: strip: scenes.party_strip)
     MODE_NOTES = {
         "all": "ALL: every Digimon takes the item",
         "only": "ONLY: the Digimon that need the item take it",
@@ -274,24 +269,17 @@ class SceneInventory(BaseScene):
         self.current_item = self.item_list.selected_item()
         self.set_description(self._item_text(self.current_item))
 
-        # The Digimon: A or a tap leaves one out or takes it back (SEL); the
-        # last cell switches between ALL and ONLY.
-        self.pet_selector = PetSelector(*self.SELECTOR_RECT)
-        self.pet_selector.pet_scale = 2
-        self.pet_selector.mode_cell = True
-        self.pet_selector.show_hearts_row = True
-        self.pet_selector.animate = True
-        self.pet_selector.mode_callback = self.on_selection_button
-        self.pet_selector.set_pets(game_globals.pet_list)
-        self._strip_toggles()
+        # The Digimon strip (scenes.party_strip): who takes the item lit, the
+        # hearts of the stat it fills, other modules' Digimon coloured.
+        self.strip = PartyStrip(
+            takers=lambda chosen: self._takers(self.current_item, chosen),
+            hearts=self._strip_hearts,
+            theme=lambda pet: self._cell_theme(self.current_item, pet),
+            note=self._pet_note, mode_notes=self.MODE_NOTES, verb="take items", scene="inventory")
+        self.strip.on_refresh = self._on_strip_refresh
+        self.pet_selector = self.strip.selector
         self.ui_manager.add_component(self.pet_selector)
-
-        # A selection made elsewhere (the main screen) is the SEL mode, which
-        # gives the item to the chosen Digimon without the NEED filter.
-        if self._mode() == "sel":
-            runtime_globals.strategy_index = 0
-        self._refresh_pets()
-        self.pet_selector.settle()
+        self.strip.start()
 
     # ------------------------------------------------------------ item list
     @staticmethod
@@ -350,16 +338,10 @@ class SceneInventory(BaseScene):
         type(self)._memory["filter"] = key
 
     # ------------------------------------------------------------ Digimon strip
-    def _strip_toggles(self):
-        """The strip's taps and A leave a Digimon out or take it back."""
-        self.pet_selector.set_interactive(True)
-        self.pet_selector.max_selection = None
-        self.pet_selector.activation_callback = self._on_pet_activated
-        self.pet_selector.disabled_callback = self._toggle_pet
-
     @staticmethod
     def _chosen():
-        """The Digimon the items go to: the selection (all when none)."""
+        """The Digimon the items go to: the selection (all when none;
+        party_strip.chosen_pets, called here by name so tests can stand in)."""
         return get_selected_pets()
 
     def _takers(self, item, chosen):
@@ -386,103 +368,34 @@ class SceneInventory(BaseScene):
     @staticmethod
     def _hearts_for(pet, stat):
         """The hearts the status screen shows for *stat* of *pet*."""
-        if not stat or getattr(pet, "stage", 0) <= 0 or pet.state == "dead":
+        return stat_hearts(pet, stat)
+
+    def _strip_hearts(self, pet):
+        """The hearts of the stat the current item fills, for a Digimon that
+        could take it."""
+        item = self.current_item
+        if item is None or not self._fits(item, pet):
             return None
-        module = get_module(pet.module)
-        meter = pet_stats.heart_meter(
-            stat, getattr(pet, stat, 0), getattr(pet, "stomach", 4),
-            pet_stats.parse_visible_stats(getattr(module, "visible_stats", []) if module else []),
-            getattr(module, "care_fixed_4_hearts", True) if module else True,
-            getattr(module, "strength_max", 0) if module else 0)
-        if not meter or not meter[1]:
-            return None
-        return pet_stats.heart_fill(*meter)
+        return self._hearts_for(pet, self._item_stat(item))
 
     def _refresh_pets(self, stagger=0, from_right=False):
-        """Show the selection mode, who is left out, who takes the current
-        item and the hearts of the stat it fills."""
-        if not self.pet_selector or self.picking_item is not None:
-            return
-        party = game_globals.pet_list
-        chosen = self._chosen()
-        takers = self._takers(self.current_item, chosen)
-        stat = self._item_stat(self.current_item)
-        self.pet_selector.set_mode(self._mode())
-        self.pet_selector.set_excluded_pets(
-            [i for i, pet in enumerate(party) if not any(pet is c for c in chosen)],
-            stagger=stagger, from_right=from_right)
-        self.pet_selector.set_enabled_pets(
-            [i for i, pet in enumerate(party) if any(pet is t for t in takers)],
-            stagger=stagger, from_right=from_right)
-        item = self.current_item
-        self.pet_selector.set_hearts({i: self._hearts_for(pet, stat) if item and self._fits(item, pet) else None
-                                      for i, pet in enumerate(party)})
-        self.pet_selector.set_cell_themes({i: self._cell_theme(item, pet) for i, pet in enumerate(party)})
+        """The strip again: who takes the current item, its hearts."""
+        if self.strip:
+            self.strip.refresh(stagger, from_right)
+
+    def _on_strip_refresh(self):
         if self.item_list:
             self.item_list.refresh()            # who can use what changed too
 
-    def _on_pet_activated(self):
-        """A or a tap on a Digimon that takes the item."""
-        self._toggle_pet(self.pet_selector.get_activation_cell())
-        return True
-
     @staticmethod
     def _living():
-        return [p for p in game_globals.pet_list if p.state != "dead" and p.stage > 0]
-
-    def _mode(self):
-        """The selection mode: "sel" while Digimon are chosen by hand (the
-        game's selection, shared with the main screen), else "only" with the
-        NEED setting, else "all". A single Digimon is always "all"."""
-        if len(self._living()) <= 1:
-            return "all"
-        get_selected_pets()                  # drops a stale selection
-        if runtime_globals.selected_pets:
-            return "sel"
-        return "only" if runtime_globals.strategy_index != 0 else "all"
-
-    def _toggle_pet(self, cell):
-        """Leave the Digimon out, or take it back: the mode becomes SEL,
-        starting from the Digimon that were lit (everyone in ALL, those that
-        take the item in ONLY). At least one stays in; a lone Digimon stays."""
-        party = game_globals.pet_list
-        if not 0 <= cell < len(party):
-            return
-        pet = party[cell]
-        if pet.stage <= 0 or pet.state == "dead" or len(self._living()) <= 1:
-            runtime_globals.game_sound.play("cancel")
-            self.pet_selector.react(cell, "nope")
-            return
-        mode = self._mode()
-        if mode == "sel":
-            chosen = self._chosen()
-        elif mode == "only":
-            chosen = self._takers(self.current_item, self._living())
-        else:
-            chosen = self._living()
-        if any(pet is c for c in chosen):
-            chosen = [c for c in chosen if c is not pet]
-            if not chosen:
-                runtime_globals.game_sound.play("cancel")
-                self.pet_selector.react(cell, "nope")
-                return
-        else:
-            chosen = chosen + [pet]
-        runtime_globals.selected_pets = [p for p in party if any(p is c for c in chosen)]
-        runtime_globals.strategy_index = 0
-        runtime_globals.game_sound.play("menu")
-        self._refresh_pets()
+        return living_pets()
 
     def _pet_note(self, pet):
-        """What the description bar says of the focused Digimon."""
+        """The bar's line for a focused Digimon that is hatched, alive and
+        chosen (the strip says the rest)."""
         name = pet.name
-        if pet.state == "dead":
-            return f"{name} cannot take items"
-        if pet.stage <= 0:
-            return f"{name} is still an egg"
         chosen = self._chosen()
-        if not any(pet is c for c in chosen):
-            return f"{name} is left out"
         item = self.current_item
         if item is None:
             return name
@@ -503,17 +416,13 @@ class SceneInventory(BaseScene):
             return f"{name} cannot eat"
         if not item_fits_pet(gi, pet):
             return f"{name} cannot use the {gi.name}"
-        if runtime_globals.strategy_index != 0:
+        if scene_strategy("inventory") != 0:
             return f"{name} does not need it"
         return f"{name} cannot take it now"
 
     def update(self):
-        selector = self.pet_selector
-        if selector and selector.pets:
-            if selector.focused_cell == selector.mode_index:
-                selector.description = self.MODE_NOTES.get(selector.mode, "")
-            elif 0 <= selector.focused_cell < len(selector.pets):
-                selector.description = self._pet_note(selector.pets[selector.focused_cell])
+        if self.strip:
+            self.strip.update()
         super().update()
 
     def handle_event(self, event) -> bool:
@@ -641,7 +550,7 @@ class SceneInventory(BaseScene):
         # A boost item that names a DigiSoul family is that family's only.
         targets = [pet for pet in targets
                    if item_fits_pet(item.game_item, pet)]
-        if runtime_globals.strategy_index != 0:
+        if scene_strategy("inventory") != 0:
             # NEED mode: only pets that actually need this item
             item_status = item.game_item.status
             filtered = []
@@ -696,6 +605,7 @@ class SceneInventory(BaseScene):
         """Let the player choose which Digimon takes an item with a special
         effect (the pick mode, one to choose)."""
         self.picking_item = item
+        self.strip.paused = True
         all_pets = game_globals.pet_list
         self.pet_selector.set_enabled_pets([i for i, pet in enumerate(all_pets) if pet in targets])
         self.pet_selector.set_interactive(True)
@@ -722,7 +632,8 @@ class SceneInventory(BaseScene):
 
     def _end_pick(self):
         self.picking_item = None
-        self._strip_toggles()
+        self.strip.paused = False
+        self.strip.arm()
         self.pet_selector.selected_pets = []
         if self.item_list:
             self.ui_manager.set_focused_component(self.item_list)
@@ -1035,15 +946,6 @@ class SceneInventory(BaseScene):
         evolution_shows.leave()
         
     def on_selection_button(self):
-        """The mode cell (or SELECT): ALL and ONLY switch; from SEL the hand
-        selection is dropped for ALL. The Digimon that start or stop taking
-        the item react one after another, from the mode cell's end."""
-        if self.picking_item is not None or len(self._living()) <= 1:
-            runtime_globals.game_sound.play("cancel")
-            return
-        runtime_globals.game_sound.play("menu")
-        mode = self._mode()
-        runtime_globals.selected_pets = []
-        runtime_globals.strategy_index = 1 if mode == "all" else 0
-        runtime_globals.game_console.log(f"[SceneInventory] Selection mode: {self._mode()}")
-        self._refresh_pets(stagger=self.MODE_STAGGER, from_right=True)
+        """SELECT: the strip's mode cell (ALL and ONLY; from SEL, ALL)."""
+        if self.strip:
+            self.strip.switch_mode()

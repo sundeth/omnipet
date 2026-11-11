@@ -53,13 +53,15 @@ from ui.components.component import UIComponent
 from ui.components import frame_button
 from ui.scene_palette import scene_palette, dim
 from ui.ui_constants import TEXT_FONT, BLACK
-from ui import pixel_art
+from ui import pixel_art, scene_backdrop
 from utils.asset_utils import base_font
 from core import runtime_globals
 from core import constants
 from utils.inventory_utils import get_inventory_value
 
 WHITE = (255, 255, 255)
+#: The canvas's colour key over a scene's backdrop
+KEY = (255, 0, 255)
 
 #: (id of the item's art, box) -> (art, fitted)
 _icon_cache = {}
@@ -107,11 +109,20 @@ class ItemList(BaseList):
     ROW_GAP = 3
     #: Depth of the amount block's point and the item block's notch
     CUT = 6
+    #: The rows' outer corners, cut (owner, 2026-11-10: the list was "a little
+    #: too bland ... less blocky"), like the training menu's tiles
+    CHAMFER = 4
+    #: The well the art sits in: its margin inside the art's box, its corners
+    WELL_MARGIN, WELL_CUT = 2, 5
+    #: The cursor's corners round the row in focus (the training menu's):
+    #: their arms; they slide from row to row and breathe a pixel
+    CURSOR_ARM = 7
     #: Between the amount block and the item block
     BLOCK_GAP = 2
     #: Filter tabs: width, height, gap; how far the active one reaches
     #: toward the rows; the gap from the tabs to the rows
     TAB_W, TAB_H, TAB_GAP = 22, 24, 2
+    TAB_CUT = 4
     TAB_TONGUE = 2
     TABS_GAP = 4
     #: The scrollbar's width and its gap to the rows
@@ -173,6 +184,7 @@ class ItemList(BaseList):
         self._press_start = -100
         self._tab_start = -100
         self._marquee_start = 0
+        self._cursor_y = None           # the cursor's corners, sliding (units, content)
         self._render_key = None
         self._text_cache = {}
         self._layout_cache = {}
@@ -654,6 +666,16 @@ class ItemList(BaseList):
         if not self.dragging and self.scroll != self.scroll_target:
             gap = self.scroll_target - self.scroll
             self.scroll = self.scroll_target if abs(gap) < 0.6 else self.scroll + gap * 0.4
+        row = self._cursor_row()
+        if row < 0:
+            self._cursor_y = None
+        else:
+            goal = float(row * self._pitch())
+            if self._cursor_y is None:
+                self._cursor_y = goal
+            elif self._cursor_y != goal:
+                y = self._cursor_y + (goal - self._cursor_y) * 0.45
+                self._cursor_y = goal if abs(y - goal) < 0.5 else y
         key = self._state_key()
         if key != self._render_key:
             self._render_key = key
@@ -661,6 +683,19 @@ class ItemList(BaseList):
 
     def _since(self, start):
         return self._tick - start
+
+    def _cursor_row(self):
+        """The row the cursor's corners frame: the one in focus, or the one
+        under the mouse; -1 for none."""
+        if runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE and 0 <= self.mouse_over_index < len(self.items):
+            return self.mouse_over_index
+        if self.focus_visible() and not self.tab_focus and 0 <= self.selected_index < len(self.items):
+            return self.selected_index
+        return -1
+
+    def _cursor_breath(self):
+        """The corners drawn a pixel in, every other half second."""
+        return (self._tick // max(1, constants.FRAME_RATE // 2)) % 2
 
     def _slide_dx(self, j):
         """The j-th row shown sliding in after a filter change."""
@@ -700,6 +735,7 @@ class ItemList(BaseList):
             tuple(self._slide_dx(j) for j in range(visible)),
             self._hop_dy(), self._chip_dx(), self._pressed(), self._tongue(),
             self._marquee() if self._name_scrolls() else 0,
+            None if self._cursor_y is None else int(self._cursor_y), self._cursor_breath(),
         )
 
     # ------------------------------------------------------------ drawing
@@ -814,12 +850,8 @@ class ItemList(BaseList):
             name = dim(name, 0.5, palette["panel"])
             if not selected:
                 amount_text = dim(amount_text, 0.5, palette["panel"])
-        if lit:
-            highlight = palette["highlight"]
-            block = (highlight,) + block[1:]
-            amount = (highlight,) + amount[1:]
-            if not selected:
-                name = highlight
+        if lit and not selected:
+            name = palette["highlight"]
         brightness = 130 if dimmed else 255
         return amount, amount_text, block, name, brightness
 
@@ -828,11 +860,16 @@ class ItemList(BaseList):
         surface = self._text_cache.get(key)
         if surface is None:
             if kind == "amount":
-                surface = pixel_art.bevel_shape(width, self._row_h(), colors, right="point", cut=self.CUT)
+                surface = pixel_art.bevel_shape(width, self._row_h(), colors, left="point", right="point",
+                                                cut=(self.CHAMFER, self.CUT))
             elif kind == "item":
-                surface = pixel_art.bevel_shape(width, self._row_h(), colors, left="notch", cut=self.CUT)
+                surface = pixel_art.bevel_shape(width, self._row_h(), colors, left="notch", right="point",
+                                                cut=(self.CUT, self.CHAMFER))
+            elif kind == "well":
+                surface = pixel_art.bevel_shape(width, width, colors, left="point", right="point",
+                                                cut=self.WELL_CUT)
             else:
-                surface = pixel_art.bevel_shape(width, self.TAB_H, colors, right="point", cut=2,
+                surface = pixel_art.bevel_shape(width, self.TAB_H, colors, right="point", cut=self.TAB_CUT,
                                                 left="point")
             self._text_cache[key] = surface
         return surface
@@ -892,8 +929,14 @@ class ItemList(BaseList):
             ink = pixel_art.ink_rect(surface)
             canvas.blit(surface, (center - ink.width // 2 - ink.x, middle - ink.height // 2 - ink.y))
 
-        # The art is drawn at screen size afterwards (_draw_art).
+        # The art is drawn at screen size afterwards (_draw_art), in a well
+        # sunk into the block (dark above and to the left, light below)
         art_x = x + self._art_x()
+        _line, light, fill, shadow = block_colors
+        well = self._box() - 2 * self.WELL_MARGIN
+        floor = dim(fill, 0.45, palette["background"])
+        canvas.blit(self._block("well", well, (shadow, dim(shadow, 0.35, palette["background"]), floor, light)),
+                    (art_x + self.WELL_MARGIN, y + 1 + self.WELL_MARGIN))
 
         # The name
         name = getattr(getattr(item, "game_item", None), "name", "") or ""
@@ -964,6 +1007,23 @@ class ItemList(BaseList):
                 canvas.blit(icon, (rect.x + (rect.width - icon.get_width()) // 2,
                                    rect.y + (rect.height - icon.get_height()) // 2))
 
+    def _draw_cursor(self, canvas, palette, rows):
+        """The cursor's corners round the row in focus (or under the
+        mouse), as the training menu's tiles have them: they slide from row
+        to row and breathe a pixel."""
+        if self._cursor_y is None or not self.items:
+            return
+        breath = self._cursor_breath()
+        x = rows.x + breath
+        y = int(round(self._cursor_y)) - int(round(self.scroll)) + breath
+        w, h = rows.width - 2 * breath, self._row_h() - 2 * breath
+        color = palette["highlight"]
+        arm = self.CURSOR_ARM
+        for cx, cy, sx, sy in ((x, y, 1, 1), (x + w - 1, y, -1, 1),
+                               (x, y + h - 1, 1, -1), (x + w - 1, y + h - 1, -1, -1)):
+            canvas.fill(color, (min(cx, cx + sx * (arm - 1)), cy, arm, 1))
+            canvas.fill(color, (cx, min(cy, cy + sy * (arm - 1)), 1, arm))
+
     def _thumb(self):
         """(top, height) of the scrollbar's thumb, or None."""
         maximum = self._max_scroll()
@@ -983,8 +1043,11 @@ class ItemList(BaseList):
         if not self.manager:
             return pygame.Surface((self.rect.width, self.rect.height))
         palette = self._palette()
+        # Over the scene's backdrop where it has one (ui.scene_backdrop): the
+        # canvas keyed, its background the backdrop's own piece
+        ground = scene_backdrop.area(self)
         canvas = pygame.Surface((width, height))
-        canvas.fill(palette["background"])
+        canvas.fill(KEY if ground is not None else palette["background"])
 
         if self.filters:
             self._draw_tabs(canvas, palette)
@@ -1007,6 +1070,7 @@ class ItemList(BaseList):
             text = self._text(self.empty_text, dim(palette["text"], 0.4, palette["background"]))
             ink = pixel_art.ink_rect(text)
             canvas.blit(text, (rows.centerx - ink.width // 2 - ink.x, rows.centery - ink.height // 2 - ink.y))
+        self._draw_cursor(canvas, palette, rows)
         canvas.set_clip(None)
 
         thumb = self._thumb()
@@ -1016,7 +1080,11 @@ class ItemList(BaseList):
             canvas.fill(palette["line"], (bar_x, thumb[0], self.BAR_W, thumb[1]))
 
         scaled = pixel_art.upscale(canvas, unit)
-        if scaled.get_size() != self.rect.size:
+        if ground is not None:
+            scaled.set_colorkey(KEY)
+            ground.blit(scaled, (0, 0))
+            scaled = ground
+        elif scaled.get_size() != self.rect.size:
             # The list's size is not a whole number of units: the rest stays
             # background.
             surface = pygame.Surface(self.rect.size)

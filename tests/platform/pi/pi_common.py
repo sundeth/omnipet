@@ -51,7 +51,7 @@ SCENES_FALLBACK = {
     "error": ("scenes.scene_error", "SceneError"),
     "status": ("scenes.scene_status", "SceneStatus"),
     "feeding": ("scenes.scene_inventory", "SceneInventory"),
-    "training": ("scenes.scene_training", "SceneTraining"),
+    "training": ("scenes.scene_training_new", "SceneTrainingNew"),
     "sleepmenu": ("scenes.scene_sleep", "SceneSleep"),
     "healing": ("scenes.scene_healing", "SceneHealing"),
     "battle": ("scenes.scene_battle", "SceneBattle"),

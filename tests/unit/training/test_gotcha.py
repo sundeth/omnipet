@@ -140,6 +140,23 @@ class GotchaTests(unittest.TestCase):
             self.catch_one()
 
     # ------------------------------------------------------------ the tests
+    def test_the_trap_is_drawn_rising_again_at_60_frames_a_second(self):
+        # Owner, 2026-11-08: once A lowered the trap it stayed down. Its
+        # drawn row eases back up after a catch; the easing's clock was reset
+        # every draw, so drawn every 16 ms (60 fps) it never moved.
+        self.start()
+        self.run_until("play")
+        self.hold(CENTRE_COL)
+        self.drop()
+        for _ in range(2000):                   # drawn every 16 ms all along
+            self.tick(16)
+            if self.game.step == "play":
+                break
+        self.assertEqual(self.game.trap_row, HANG_ROW)
+        for _ in range(60):                     # a second more of 60 fps draws
+            self.tick(16)
+        self.assertLess(self.game.trap_row_shown(), HANG_ROW + 0.5)
+
     def test_the_20x_ready_and_start_open_it(self):
         self.assertEqual(self.game.phase, "alert")
         self.start()
@@ -245,7 +262,7 @@ class GotchaTests(unittest.TestCase):
         col = self.game.col
         self.drop(SLOW)
         self.assertEqual(self.game.step, "drop")
-        self.assertIn("menu", self.played(), "the key's chirp")
+        self.assertIn("ic_menu", self.played(), "the iC's key chirp")
         self.tick(SLOW - 5)
         self.assertEqual(self.game.trap_row, HANG_ROW)
         self.tick(10)
@@ -277,7 +294,7 @@ class GotchaTests(unittest.TestCase):
                 self.run_until("landed")
                 self.assertEqual((self.game.trap_row, self.game.catches, self.game.col),
                                  (LAND_ROW, 1, col))
-                self.assertEqual(self.played().count("menu"), 2, "the press and the catch")
+                self.assertEqual(self.played().count("ic_menu"), 2, "the press and the catch")
                 self.tick(CATCH_HOLD_MS + 10)
                 self.assertEqual((self.game.step, self.game.trap_row), ("play", HANG_ROW))
                 self.tick(OPENING_SPEED[0] + 10)
@@ -330,7 +347,7 @@ class GotchaTests(unittest.TestCase):
         row = self.game.trap_row
         self.game.handle_event(("A", None))
         self.assertEqual((self.game.step, self.game.trap_row), ("drop", row))
-        self.assertEqual(self.played().count("menu"), 1)
+        self.assertEqual(self.played().count("ic_menu"), 1)
 
     def test_a_tap_drops_the_trap(self):
         self.start()

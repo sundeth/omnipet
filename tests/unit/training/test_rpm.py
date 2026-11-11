@@ -257,8 +257,12 @@ class MinigameTests(unittest.TestCase):
             game.start()
         return game
 
-    def test_the_three_steps_run_to_ten_seconds(self):
-        """Six counting, three blinking, one held."""
+    def test_the_three_steps_are_the_devices(self):
+        """Six counting, then the device's own ending (measured 2026-11-10
+        on the owner's recordings): the reading out, back and out, half a
+        second each, then standing for two."""
+        self.assertEqual((rpm_game.DURATION_MS, rpm_game.BLINK_MS, rpm_game.HOLD_MS),
+                         (6000, 1500, 2000))
         game = self.game()
         for at, counting, blinking, over in (
                 (0, True, False, False),
@@ -288,8 +292,8 @@ class MinigameTests(unittest.TestCase):
         self.assertEqual(game.get_presses(), 2)
 
     def test_the_counter_holds_steady_after_it_blinks(self):
-        """The last second is there so the number can be read; a player who
-        looks up during a blink-off frame would otherwise see nothing."""
+        """The last two seconds are there so the number can be read; a player
+        who looks up while it is out would otherwise see nothing."""
         game = self.game()
         with mock.patch.object(pygame.time, "get_ticks",
                                return_value=rpm_game.DURATION_MS
@@ -302,6 +306,19 @@ class MinigameTests(unittest.TestCase):
                 blinks.add(game._label_visible())
         self.assertEqual(blinks, {True, False}, "the counter never flashed")
 
+    def test_the_blink_is_the_devices_out_back_out(self):
+        """Out as the charge ends, back at half a second, out at one, back
+        for good at one and a half: no state shorter than half a second
+        (flash safety asks for 0.2 s)."""
+        game = self.game()
+        for offset, visible in ((-1, True), (0, False), (499, False), (500, True),
+                                (999, True), (1000, False), (1499, False),
+                                (1500, True), (3499, True)):
+            with mock.patch.object(pygame.time, "get_ticks",
+                                   return_value=rpm_game.DURATION_MS + offset):
+                self.assertEqual(game._label_visible(), visible, offset)
+        self.assertGreaterEqual(rpm_game.BLINK_PERIOD_MS // 2, 200)
+
     def test_the_bars_follow_the_pet_s_own_target(self):
         """Two pets pressing identically light different numbers of bars,
         which is the difference from the Mini in one assertion."""
@@ -312,7 +329,8 @@ class MinigameTests(unittest.TestCase):
         self.assertEqual(easy.target, 50)
         self.assertEqual(hard.target, 85)
         for game in (easy, hard):
-            for at in range(100, 5800, 400):
+            # 440 ms a press reads 50: the first's own RPM, far under the other's
+            for at in range(100, 5800, 440):
                 with mock.patch.object(pygame.time, "get_ticks", return_value=at):
                     game.handle_event(("A", None))
         self.assertEqual(easy.get_bars(), 10)
@@ -1615,7 +1633,8 @@ class AdventureTests(unittest.TestCase):
             encounter.setup_charge()
         self.assertIsInstance(encounter.rpm_meter, RPM)
         self.assertEqual(encounter.rpm_meter.target, 50)
-        for at in range(100, 5800, 400):
+        # 440 ms a press reads 50, this Digimon's own RPM
+        for at in range(100, 5800, 440):
             with mock.patch.object(pygame.time, "get_ticks", return_value=at):
                 encounter.rpm_meter.handle_event(("A", None))
                 encounter.update_charge()

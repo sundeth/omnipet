@@ -32,20 +32,29 @@ for the timing. The sprites are in
   or 50 P (the books), and all three cleared is the success that raises
   Reliability.
 
-The poops are the game's own (``assets/Poop1.png``, ``Poop2.png``, in the
-pet's sprite format: one maze cell, 8 dots a side), their flies taking
-turns. The whole course is drawn once per frame of them, at the art's own
-scale; each frame of the game shows one window of it, scaled to the LCD only
-when the course has moved a dot or the flies have turned.
+The poops are the game's own (``assets/Poop1.png``, ``Poop2.png``, one
+maze cell, 8 dots a side) at 1x (assets/minigames/poop_dodge/poop_1-2.png),
+their flies taking turns. The visible ones are found again only when the
+course has moved a dot or the flies have turned (``course_view``).
+
+The play screen (UI rework, 2026-11-08): four lanes on the LCD, their
+dashed lines and the stages' goal lines running with the course,
+which glides a pixel at a time between the device's dots (drawn at most a
+dot ahead of the rule's view); the poops wobble, their flies buzzing. The
+Digimon runs (a bob a dot, dust kicked up behind), slides to a new lane
+with a stretch; a stage cleared sparks and lights its lamp; a hit squashes
+it in a splat and it blinks a quarter second at a time. Sukamon breathes,
+winds up, throws a poop over the lanes. Lamps: the stages top left, the
+run's progress under the LCD (the three goals and the Digimon).
 """
 import random
 
 import pygame
 
 from core import runtime_globals
-from training.ic_minigame import ART_DOT, LCD, ICMinigame
+from training.ic_minigame import (DOT, INK, LCD, LCD_X, LCD_Y, WHITE, YELLOW, AMBER, ICMinigame, blink,
+                                  ease_out, hop)
 from ui.components.button import Button
-from utils.asset_utils import image_load
 
 #: Each stage's courses, as the playbook prints them: four lanes, top to
 #: bottom, each a column of 8 dots per character from the goal (left) to
@@ -158,9 +167,20 @@ READY_TOTAL_MS = STILL_MS + (len(THROW_OUT) + len(THROW_BACK)) * SLIDE_MS + HOLD
 
 #: The poops' flies turn this often.
 FLY_MS = 500
-#: A hit: the run stops and the Digimon blinks, then the result.
+#: A hit: the run stops and the Digimon blinks, then the result (each state
+#: held a quarter second: flash safety, at least 0.2 s).
 HIT_MS = 1200
-BLINK_MS = 150
+BLINK_MS = 250
+#: A lane change slides this long (drawing only: the rule moves at once).
+SLIDE_LANE_MS = 90
+#: The lanes' colours, the dashes between them, the goal lines, a
+#: splat's browns and the dust (the game palette's)
+LANES_FACE = ((244, 247, 255), (233, 238, 255))
+DASH = (208, 216, 244)
+SPLAT = ((133, 75, 50), (173, 89, 39), (99, 83, 34))
+DUST = ((213, 240, 243), (192, 207, 225))
+#: The Digimon's own green (its art's body colour), for its mark on the track
+PLAYER_GREEN = (56, 168, 122)
 
 START_SOUND = "ic_poop_start"
 STAGE_SOUND = "ic_poop_stage"
@@ -180,6 +200,7 @@ def course_lanes(stage, name):
 
 class PoopDodge(ICMinigame):
     READY_MS = READY_TOTAL_MS
+    GAME = "poop_dodge"
 
     def __init__(self, ui_manager):
         super().__init__(ui_manager)
@@ -189,7 +210,14 @@ class PoopDodge(ICMinigame):
         self._build_course()
         self.frozen_view = self.start_view
         self._poop_frames = None
-        self._view = None           # (key, scaled surface)
+        self._view = None           # (key, the poops in sight)
+        self._lane_from = START_LANE
+        self._lane_at = -10 ** 6
+        self._cleared_at = None
+        self._dust_view = None
+        self._thrown = False
+        self._splatted = False
+        self._goal_line = None
         self.up_button = self.down_button = None
         self._make_buttons()
 
@@ -250,6 +278,7 @@ class PoopDodge(ICMinigame):
             stage = self.cleared + 1
             if view <= self.goal_edges[stage] - CLEAR_PAST:
                 self.cleared = stage
+                self.on_stage_cleared()
                 if stage == 3:
                     self.frozen_view = view
                     self.end_game(3, PRIZES[3], succeeded=True)
@@ -264,6 +293,8 @@ class PoopDodge(ICMinigame):
     def move(self, step):
         lane = max(0, min(LANES - 1, self.lane + step))
         if lane != self.lane:
+            self._lane_from = self.shown_lane()
+            self._lane_at = pygame.time.get_ticks()
             self.lane = lane
             if self.hits():
                 self.frozen_view = self.view_left()
@@ -305,65 +336,181 @@ class PoopDodge(ICMinigame):
             self.ui_manager.add_component(button)
 
     #-----------------------------------------------------------------
+    # The show's moments (drawing only)
+    #-----------------------------------------------------------------
+
+    def on_stage_cleared(self):
+        self._cleared_at = pygame.time.get_ticks()
+        x, y = self.at(PLAYER_COL + PLAYER_WIDTH / 2, self.lane * CELL + 2)
+        self.fx.sparkle(x, y, 10, YELLOW)
+
+    def shown_lane(self):
+        """The lane the Digimon is drawn in (a fraction while it slides)."""
+        if not self.fancy:
+            return self.lane
+        k = ease_out((pygame.time.get_ticks() - self._lane_at) / SLIDE_LANE_MS)
+        return self._lane_from + (self.lane - self._lane_from) * k
+
+    #-----------------------------------------------------------------
     # Drawing
     #-----------------------------------------------------------------
 
+    def draw_motif(self, layer):
+        """Four lanes, every other one a shade deeper."""
+        for lane in range(LANES):
+            layer.fill(LANES_FACE[lane % 2], (LCD_X, LCD_Y + lane * CELL * DOT, LCD * DOT, CELL * DOT))
+
     def draw_ready(self, surface):
         t = self.ready_elapsed()
+        self.draw_lanes(surface, 0)
         if t < STILL_MS:
-            self.blit_art(surface, "poop_dodge_sukamon")
+            self.shadow(surface, 16, LCD, 16)
+            breath = 0.03 * hop((t % 450) / 450)
+            self.draw_sprite(surface, "poop_dodge_sukamon", 0, 0, sx=1 + breath, sy=1 - breath)
             return
         t -= STILL_MS
         out = len(THROW_OUT) * SLIDE_MS
+        squash = 1.0
         if t < out:
             dx = THROW_OUT[min(len(THROW_OUT) - 1, t // SLIDE_MS)]
+            squash = 1 - 0.06 * min(1.0, t / out)             # the wind-up
         elif t < out + HOLD_MS:
             dx = HOLD_AT
+            k = (t - out) / HOLD_MS
+            squash = 1.06 - 0.06 * k                          # the throw
+            if self.fancy:
+                self.draw_thrown(surface, k)
         else:
             k = (t - out - HOLD_MS) // SLIDE_MS
             dx = THROW_BACK[min(len(THROW_BACK) - 1, k)]
-        self.blit_art(surface, "poop_dodge_sukamon_throw", dx)
+        self.shadow(surface, 14 + dx, LCD, 16)
+        self.draw_sprite(surface, "poop_dodge_sukamon_throw", dx, 0, sx=2 - squash, sy=squash)
+
+    def draw_thrown(self, surface, k):
+        """The poop Sukamon throws, arcing off over the lanes."""
+        x = 10 + 26 * k
+        y = 8 - 9 * hop(min(1.0, k * 1.2)) + 14 * k
+        frame = self.poop_frames()[(pygame.time.get_ticks() // FLY_MS) % 2]
+        surface.blit(frame, self.at(x, y))
 
     def poop_frames(self):
-        """The whole course, drawn once with each frame of the poops, at
-        the art's scale (ART_DOT pixels a dot)."""
+        """The poops, each frame of their flies, at 1x, keyed, made once."""
         if self._poop_frames is None:
-            fmt = getattr(self.pet, "sprite_format", None)
-            suffix = "_dot" if fmt == "Dot" else ("_hd" if fmt == "HD" else "")
-            frames = []
-            for n in (1, 2):
-                try:
-                    poop = image_load(f"assets/Poop{n}{suffix}.png").convert_alpha()
-                except (pygame.error, FileNotFoundError):
-                    poop = image_load(f"assets/Poop{n}.png").convert_alpha()
-                size = CELL * ART_DOT
-                if poop.get_size() != (size, size):
-                    poop = pygame.transform.scale(poop, (size, size))
-                course = pygame.Surface((self.map_width * ART_DOT, LCD * ART_DOT), pygame.SRCALPHA)
-                for x, lane in self.cells:
-                    course.blit(poop, (x * ART_DOT, lane * CELL * ART_DOT))
-                frames.append(course)
-            self._poop_frames = frames
+            self._poop_frames = [self.sprite("poop_1"), self.sprite("poop_2")]
         return self._poop_frames
 
     def course_view(self):
-        """The LCD's window on the course, scaled; made again only when the
-        course has moved or the flies have turned."""
+        """The poops in sight, [(dot column on the LCD, lane)], and the
+        frame of their flies; found again only when the course has moved or
+        the flies have turned."""
         view = max(0, min(self.map_width - LCD, self.view_left()))
         frame = (pygame.time.get_ticks() // FLY_MS) % 2
         key = (view, frame)
         if self._view is None or self._view[0] != key:
-            course = self.poop_frames()[frame]
-            window = course.subsurface(pygame.Rect(view * ART_DOT, 0, LCD * ART_DOT, LCD * ART_DOT))
-            size = LCD * self.dot()
-            self._view = (key, pygame.transform.scale(window, (size, size)))
+            shown = [(x - view, lane) for x, lane in self.cells if -CELL < x - view < LCD + 1]
+            self._view = (key, (frame, shown))
         return self._view[1]
 
+    def glide(self):
+        """1x pixels the course has run past its dot (0-5), while it runs
+        (none with Flashy Effects off: a dot at a time, as the device)."""
+        if self.step != "run" or not self.fancy:
+            return 0
+        return (self.elapsed() % STEP_MS) * DOT // STEP_MS
+
+    def draw_lanes(self, surface, glide):
+        """The dashed lines between the lanes and the stages' goal lines,
+        running with the course."""
+        s = self.scale()
+        ox, oy = self.at(0, 0)
+        view = self.view_left() if self.phase == "charge" else self.start_view
+        shift = (-view * DOT + glide) % 24
+        w, h = 12 * s, 2 * s
+        for lane in range(1, LANES):
+            y = oy + (lane * CELL * DOT - 1) * s
+            for k in range(-1, LCD * DOT // 24 + 1):
+                surface.fill(DASH, (ox + (k * 24 + shift) * s, y, w, h))
+        for edge in self.goal_edges.values():
+            col = edge - view
+            if -2 < col < LCD + 1:
+                surface.blit(self.goal_line(), (ox + (col * DOT + glide - 6) * s, oy))
+
+    def goal_line(self):
+        """A goal line down the LCD: an ink line between two white ones, made
+        once (chequered until 2026-11-11; owner: "no checkered patterns
+        anywhere")."""
+        if self._goal_line is None:
+            out = pygame.Surface((6, LCD * DOT))
+            out.fill(WHITE)
+            out.fill(INK, (2, 0, 2, LCD * DOT))
+            s = self.scale()
+            self._goal_line = pygame.transform.scale(out, (6 * s, LCD * DOT * s)) if s > 1 else out
+        return self._goal_line
+
     def draw_game(self, surface):
-        surface.blit(self.course_view(), self.at(0, 0))
-        blinking = self.step == "hit" and (self.elapsed() // BLINK_MS) % 2
-        if not blinking:
-            self.blit_art(surface, "poop_dodge_player", PLAYER_COL, self.lane * CELL)
+        glide = self.glide()
+        now = pygame.time.get_ticks()
+        self.draw_lanes(surface, glide)
+        frame, shown = self.course_view()
+        pic = self.poop_frames()[frame]
+        for col, lane in shown:
+            wobble = 0.04 * hop(((now + col * 97 + lane * 211) % 700) / 700)
+            self.draw_sprite(surface, ("poop", frame), col, lane * CELL, dx=glide, sx=1 + wobble,
+                             sy=1 - wobble, pic=pic)
+        self.draw_player(surface)
+
+    def draw_player(self, surface):
+        t = self.elapsed()
+        lane = self.shown_lane()
+        sliding = pygame.time.get_ticks() - self._lane_at < SLIDE_LANE_MS
+        row = lane * CELL
+        sx = sy = 1.0
+        dy = 0
+        if self.step == "run":
+            view = self.view_left()
+            dy = -1 if view % 2 and self.fancy else 0        # the run's bob, a dot at a time
+            if sliding:
+                sx, sy = 0.86, 1.14
+            if view != self._dust_view and view % 3 == 0:
+                self._dust_view = view
+                self.burst_bits((PLAYER_COL + PLAYER_WIDTH) * DOT - 4, (lane * CELL + CELL) * DOT - 4, 2, DUST,
+                                speed=(0.4, 1.0), up=0.4, gravity=0.02, life=(6, 10), size=(1, 2),
+                                spread=(-0.6, 0.2))
+        elif self.step == "hit":
+            if not self._splatted:
+                self._splatted = True
+                self.burst_bits((PLAYER_COL + 3) * DOT, (self.lane * CELL + 3) * DOT, 12, SPLAT,
+                                speed=(0.8, 2.4), up=1.2, gravity=0.2, life=(8, 14), size=(1, 3))
+                self.fx.shake(2, 7)
+            squash = 1 - ease_out(t / 300)
+            sx, sy = 1 + 0.25 * squash, 1 - 0.25 * squash
+            if not blink(t, BLINK_MS):
+                return
+        self.shadow(surface, PLAYER_COL + PLAYER_WIDTH / 2, row + CELL, 6)
+        self.draw_sprite(surface, "poop_dodge_player", PLAYER_COL, row, dy=dy, sx=sx, sy=sy)
+
+    def draw_margins(self, surface):
+        """The stages' lamps top left; under the LCD the run's track, its
+        three goals and the Digimon on it."""
+        pop = None
+        if self._cleared_at is not None:
+            pop = (self.cleared - 1, min(1.0, (pygame.time.get_ticks() - self._cleared_at) / 260))
+        self.draw_lamps(surface, LCD_X + 6, LCD_Y // 2, 3, self.cleared, pop=pop)
+        s = self.scale()
+        left, width, y = 48, 144, 240 - LCD_Y // 2
+        x0, y0 = self.ui_manager.scale_position(left, y)
+        surface.fill((198, 207, 238), (x0, y0, width * s, 2 * s))
+        span = max(1, self.start_view - (self.goal_edges[3] - CLEAR_PAST))
+        view = self.view_left() if self.phase == "charge" else self.start_view
+
+        def at(v):
+            return left + int(width * min(1.0, max(0.0, (self.start_view - v) / span)))
+        for stage in (1, 2, 3):
+            gx, gy = self.ui_manager.scale_position(at(self.goal_edges[stage] - CLEAR_PAST) - 1, y - 4)
+            surface.fill(AMBER if self.cleared >= stage else (160, 170, 206), (gx, gy, 2 * s, 8 * s))
+        mx, my = self.ui_manager.scale_position(at(view) - 3, y - 2)
+        surface.fill(INK, (mx - s, my - s, 8 * s, 8 * s))
+        surface.fill(PLAYER_GREEN, (mx, my, 6 * s, 6 * s))
 
     def draw_charge(self, surface):
         super().draw_charge(surface)

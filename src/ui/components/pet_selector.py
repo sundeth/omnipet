@@ -43,6 +43,8 @@ BLACK = (0, 0, 0)
 #: Pet brightness (multiply) at level 0 (left out) and 1 (enabled); a
 #: disabled pet is at level 0.5.
 _DARK, _BRIGHT = 70, 255
+#: The fill of a gauge under a pet (training's Reliability): the hearts' pink
+GAUGE_COLOR = (255, 80, 139)
 
 #: Selection modes of the mode cell: label and icon sprite. "pick" shows how
 #: many of the number it needs are picked instead of a label.
@@ -97,6 +99,15 @@ class PetSelector(UIComponent):
         self.excluded_pets = []
         #: index -> the hearts under that pet ("full"/"half"/"empty"), or None
         self.hearts = {}
+        #: index -> a gauge under that pet instead of hearts: its fill 0..1
+        #: (training's Reliability)
+        self.gauges = {}
+        #: index -> a picture under that pet instead of hearts, blinking: what
+        #: it lacks (training's cost: the Food for Hunger, the Vitamin for DP)
+        self.badges = {}
+        #: index -> frames the pet plays instead of its idle ones, half a
+        #: second each (training's LOSE and ANGRY for a pet that cannot pay)
+        self.poses = {}
         #: Draw set_hearts' hearts under the pets.
         self.show_hearts_row = False
         #: Animate the pets and the changes of state (see the module doc).
@@ -260,6 +271,29 @@ class PetSelector(UIComponent):
             self.hearts = hearts
             if self.animate:
                 self._hearts_reveal = 0
+            self.needs_redraw = True
+
+    def set_gauges(self, gauges):
+        """Gauges under the pets instead of hearts: {index: fill 0..1}."""
+        gauges = {i: max(0.0, min(1.0, float(g))) for i, g in (gauges or {}).items() if g is not None}
+        if gauges != self.gauges:
+            self.gauges = gauges
+            self.needs_redraw = True
+
+    def set_badges(self, badges):
+        """Pictures under the pets instead of hearts, blinking: {index:
+        surface at 1x}."""
+        badges = {i: b for i, b in (badges or {}).items() if b is not None}
+        if badges != self.badges:
+            self.badges = badges
+            self.needs_redraw = True
+
+    def set_poses(self, poses):
+        """Frames some pets play instead of their idle ones: {index:
+        [PetFrame, ...]}."""
+        poses = {i: list(p) for i, p in (poses or {}).items() if p}
+        if poses != self.poses:
+            self.poses = poses
             self.needs_redraw = True
 
     def react(self, index, kind, delay=0):
@@ -584,6 +618,9 @@ class PetSelector(UIComponent):
             period = self._frames(0.5)
             offset = max(1, period // 3)
             alternate = ((self._tick + index * offset) // period) % 2 == 1
+        pose = self.poses.get(index)
+        if pose:
+            return pose[1 % len(pose)] if alternate else pose[0]
         if getattr(pet, "state", "") == "nap":
             return PetFrame.NAP1 if alternate else PetFrame.NAP2
         return PetFrame.IDLE2 if alternate else PetFrame.IDLE1
@@ -810,6 +847,34 @@ class PetSelector(UIComponent):
             return self.ART_SIZE * self.pet_scale
         return max(8, 2 * (radius - max(4, radius // 8)))
 
+    def _blink_on(self, index):
+        """A badge shows half the time, in step with the pet's own frames."""
+        if not self.animate:
+            return True
+        period = self._frames(0.5)
+        offset = max(1, period // 3)
+        return ((self._tick + index * offset) // period) % 2 == 0
+
+    def _draw_meter(self, canvas, index, center_x, top, palette):
+        """What goes under the pet: its badge, else its gauge, else its
+        hearts."""
+        badge = self.badges.get(index)
+        if badge is not None:
+            if self._blink_on(index):
+                canvas.blit(badge, (center_x - badge.get_width() // 2, top))
+            return
+        fill = self.gauges.get(index)
+        if fill is not None:
+            width, height = 4 * self.HEART_SIZE - 4, self.HEART_SIZE - 3
+            x, y = center_x - width // 2, top + 1
+            canvas.fill(palette["panel_shadow"], (x, y, width, height))
+            pygame.draw.rect(canvas, palette["line"], (x, y, width, height), 1)
+            inner = int(round((width - 2) * fill))
+            if inner:
+                canvas.fill(GAUGE_COLOR, (x + 1, y + 1, inner, height - 2))
+            return
+        self._draw_hearts(canvas, index, center_x, top)
+
     def _draw_hearts(self, canvas, index, center_x, top):
         """The pet's hearts, all of one size whatever their number."""
         fill = self.hearts.get(index)
@@ -895,7 +960,7 @@ class PetSelector(UIComponent):
                     runtime_globals.game_console.log(f"[PetSelector] Failed to draw pet {pet_index}: {e}")
 
             if self.show_hearts_row:
-                self._draw_hearts(canvas, pet_index, center[0], center[1] - lift + box // 2)
+                self._draw_meter(canvas, pet_index, center[0], center[1] - lift + box // 2, palette)
 
         for key, center in self._special.items():
             self._draw_special(canvas, key, center, radius, palette)

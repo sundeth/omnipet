@@ -114,6 +114,12 @@ class GameConfiguration:
         # Graphics settings
         self.sprite_resolution_preference = 0  # 0=Default, 1=Color, 2=HD
         self.enable_old_sprites = False  # True = use old sprites with fallback, False = use modern priority
+        # Minigames (owner, 2026-11-08): their backgrounds' slight motion
+        # (off: the same background, still), and the flashy effects
+        # (off: as the old ones, no particles, still READY/COUNT screens);
+        # read through ui.fx_settings
+        self.animated_backgrounds = True
+        self.flashy_animations = True
         
         # Input mappings (copy defaults, can be overridden by user)
         self.keyboard_map = dict(self.DEFAULT_KEYBOARD_MAP)
@@ -329,6 +335,8 @@ class GameConfiguration:
             "sleep_time": self.sleep_time,
             "sprite_resolution_preference": self.sprite_resolution_preference,
             "enable_old_sprites": self.enable_old_sprites,
+            "animated_backgrounds": self.animated_backgrounds,
+            "flashy_animations": self.flashy_animations,
             "keyboard_map": self.keyboard_map,
             "gpio_map": self.gpio_map,
             "joystick_map": self.joystick_map,
@@ -354,6 +362,13 @@ class GameConfiguration:
                     self.joystick_map = {int(k): v for k, v in value.items()}
                 else:
                     setattr(self, key, value)
+
+        # Max Pets went up to 10 before the party limit (1.1).
+        from core import constants
+        try:
+            self.max_pets = max(1, min(constants.PARTY_LIMIT, int(self.max_pets)))
+        except (TypeError, ValueError):
+            self.max_pets = 4
 
         # Backfill the window size for configs saved before the setting
         # existed, or if it came through as an invalid value — default it to

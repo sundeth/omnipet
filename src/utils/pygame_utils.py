@@ -151,11 +151,16 @@ class LazySpriteFolder:
     its id is requested and kept for subsequent lookups.
 
     Exposes the dict surface callers actually use: .get() and truthiness.
+
+    *sharp*: scaled from the art's own pixel grid (``sharp_scale``) rather
+    than straight from the file (the critical sprites, grown by a factor
+    that is not whole).
     """
 
-    def __init__(self, folder, target_height):
+    def __init__(self, folder, target_height, sharp=False):
         self._folder = folder
         self._target_height = int(target_height)
+        self._sharp = sharp
         self._sprites = {}
         self._files = {}
         # resolve_path handles Android's APP_ROOT; identity on desktop and
@@ -187,8 +192,11 @@ class LazySpriteFolder:
             sprite = image_load(os.path.join(self._folder, filename)).convert_alpha()
             orig_w, orig_h = sprite.get_size()
             if orig_h > 0 and orig_h != self._target_height:
-                target_width = int(orig_w * (self._target_height / orig_h))
-                sprite = pygame.transform.scale(sprite, (target_width, self._target_height))
+                if self._sharp:
+                    sprite = sharp_scale(sprite, self._target_height)
+                else:
+                    target_width = int(orig_w * (self._target_height / orig_h))
+                    sprite = pygame.transform.scale(sprite, (target_width, self._target_height))
         except Exception as e:
             runtime_globals.game_console.log(
                 f"[!] Error loading sprite {filename} from {self._folder}: {e}")
@@ -197,16 +205,44 @@ class LazySpriteFolder:
         return sprite
 
 
+def sharp_scale(sprite, height):
+    """*sprite* at *height*, from its own pixel grid (a 96 px file drawn in
+    3x3 blocks is 32 px of art): a whole multiple of it by nearest
+    neighbour; any other size a whole multiple above, then smoothly down,
+    so no art pixel comes out wider than its neighbours (pixel_art._scaled);
+    smoothly down when smaller."""
+    from ui import pixel_art
+    art = pixel_art.native_pixels(sprite)
+    w, h = art.get_size()
+    if h <= 0:
+        return sprite
+    factor = height / h
+    size = (max(1, int(round(w * factor))), int(height))
+    if abs(factor - round(factor)) < 1e-9:
+        return pygame.transform.scale(art, size)
+    if art.get_bitsize() not in (24, 32):
+        art = art.convert_alpha()
+    if factor > 1:
+        whole = int(factor) + 1
+        art = pygame.transform.scale(art, (w * whole, h * whole))
+    return pygame.transform.smoothscale(art, size)
+
+
+#: The critical sprites' height against the Digimon's (owner, 2026-11-11:
+#: "the real critical sprites still look smaller than fallback sprites, so
+#: lets try increase their size to 1.5"; they were the Digimon's height)
+CRIT_SCALE = 1.5
+
 # Lazy folders cached per (folder, target size); the size is part of the key
 # so a render-scale change naturally builds fresh entries.
 _sprite_folder_cache = {}
 
 
-def _lazy_sprite_folder(folder, target_height):
-    key = (folder, int(target_height))
+def _lazy_sprite_folder(folder, target_height, sharp=False):
+    key = (folder, int(target_height), sharp)
     inst = _sprite_folder_cache.get(key)
     if inst is None:
-        inst = LazySpriteFolder(folder, target_height)
+        inst = LazySpriteFolder(folder, target_height, sharp)
         _sprite_folder_cache[key] = inst
     return inst
 
@@ -227,13 +263,14 @@ def load_attack_sprites():
 def load_crit_attack_sprites():
     """Critical-attack sprites from assets/atk_crit (lazy, cached).
 
-    Keyed by filename stem (e.g. '30', '30_dot'), displayed at 2x the normal
-    attack sprite size. Callers should use _dot-aware lookup just like
-    get_attack_sprite does:
+    Keyed by filename stem (e.g. '30', '30_dot'), displayed at CRIT_SCALE
+    times the Digimon's height (3x the normal attack sprite). Callers should
+    use _dot-aware lookup just like get_attack_sprite does:
       - Dot-format module: try f'{id}_dot' first, then f'{id}'
       - Other formats:     look up str(id) directly
     """
-    return _lazy_sprite_folder(constants.ATK_CRIT_FOLDER, 48 * runtime_globals.UI_SCALE)
+    return _lazy_sprite_folder(constants.ATK_CRIT_FOLDER, int(48 * CRIT_SCALE * runtime_globals.UI_SCALE),
+                               sharp=True)
 
 def _load_module_sprites_from_folder(module, folder_name):
     """
@@ -248,9 +285,12 @@ def _load_module_sprites_from_folder(module, folder_name):
         return {}
 
     folder = os.path.join(mod.folder_path, folder_name)
-    # atk_crit sprites are displayed at 2× the normal attack size
-    target_height = runtime_globals.PET_HEIGHT if folder_name == "atk_crit" else runtime_globals.PET_HEIGHT // 2
-    return _lazy_sprite_folder(folder, target_height)
+    # The same sizes as the global folders (load_attack_sprites): from the
+    # standard 48 px Digimon, not from the party's size, which a lone Digimon
+    # doubles and a large party shrinks while a training still draws at 48.
+    if folder_name == "atk_crit":
+        return _lazy_sprite_folder(folder, int(48 * CRIT_SCALE * runtime_globals.UI_SCALE), sharp=True)
+    return _lazy_sprite_folder(folder, 24 * runtime_globals.UI_SCALE)
 
 
 def module_attack_sprites(module):
