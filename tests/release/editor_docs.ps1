@@ -18,7 +18,7 @@ utilities/<MODULE>/documentation/ is first copied to
 Exit 1 when any module fails to generate.
 #>
 param(
-    [string[]]$Modules = @("D-3","DM20","DMC","DMGZ","DMH","DMM","DMOG","DMRV","DMX","DMXW",
+    [string[]]$Modules = @("D-3","DM20","DMC","DMGZ","DMH","DMM","DMOG","DMVR","DMX","DMXW",
                            "DW1","IC","PEN20","PENC","PENGZ","PENOG","PENZ","VB","VBE","VH"),
     [string]$Exe = "E:\Omnipet Module Editor\OmnipetModuleEditor\bin\Release\OmnipetModuleEditor.exe",
     [string]$ModulesRoot = "",

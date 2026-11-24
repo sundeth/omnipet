@@ -18,4 +18,5 @@ class HeaderButton(FrameButton):
         label, icon = self.KINDS[kind]
         super().__init__(x, y, self.WIDTH, label, icon, callback)
         self.kind = kind
+        self.press_sound = "cancel"
         self.icon_highlight = ICON_HIGHLIGHT.get(kind)

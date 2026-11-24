@@ -553,19 +553,24 @@ class Crawler:
 
     def heal(self):
         from scenes.scene_maingame import SceneMainGame
+        from scenes.scene_healing import give_dose
         notes, ok = [], True
-        with Life(self) as life, patch("scenes.scene_maingame.distribute_pets_evenly"):
+        with Life(self) as life, patch("scenes.scene_healing.distribute_pets_evenly"):
             for kind in ailments.KINDS:
                 game_globals.pet_list.clear()
                 p = self.fresh(life)
                 p.add_ailment(kind)
                 doses = ailments.doses(p, kind)
+                # The heal icon opens the healing scene; each dose there is give_dose
                 scene = SceneMainGame.__new__(SceneMainGame)
-                scene.start_scene = lambda *_: None
+                opened = []
+                scene.start_scene = opened.append
                 presses = 0
                 while ailments.ailing(p) and presses < 200:
                     scene.heal_sick_pets()
+                    give_dose(kind)
                     presses += 1
+                ok &= opened == ["healing"] * presses
                 good = presses == doses == int(p.heal_doses) and not ailments.ailing(p)
                 ok &= good
                 notes.append(f"{kind}: {doses} doses, healed in {presses}")

@@ -24,7 +24,7 @@ class TrainingPlaysThrough(unittest.TestCase):
 
     def play(self, key):
         from harness import quiet
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         env = self.env
         env.reset(input_mode=env.rg.TOUCH_MODE)
         need = TRAINING_MODES[key].get("min_targets", 1)
@@ -58,7 +58,7 @@ class TrainingPlaysThrough(unittest.TestCase):
 
     def test_every_minigame_finishes_without_raising(self):
         """By touch alone each minigame reaches its end and returns to the menu."""
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         for key in TRAINING_MODES:
             with self.subTest(minigame=key):
                 self.assertTrue(self.play(key), f"{key} never finished within 90 s of play")

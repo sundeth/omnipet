@@ -32,7 +32,7 @@ for the timing. The sprites are in
   or 50 P (the books), and all three cleared is the success that raises
   Reliability.
 
-The poops are the game's own (``assets/Poop1.png``, ``Poop2.png``, one
+The poops are the game's own (``assets/pet/poop1.png``, ``Poop2.png``, one
 maze cell, 8 dots a side) at 1x (assets/minigames/poop_dodge/poop_1-2.png),
 their flies taking turns. The visible ones are found again only when the
 course has moved a dot or the flies have turned (``course_view``).

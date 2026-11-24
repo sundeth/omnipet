@@ -63,6 +63,16 @@ class EventData:
     encounter event once its Digimon is the module's Friend (a recruit
     with nothing more to give). ``delay_minutes`` [min, max] holds a
     battle-triggered event back that long (a Friend battle's 1-5 minutes).
+    ``trigger`` "any_battle" rolls after a battle of any type (adventure,
+    connection, Event Battle). ``after_event`` is the id of the event whose
+    battle must have been won first and ``after_event_wins`` (default 1) the
+    battles of any type to win after it; ``once`` ends the event when its own
+    battle is won (the Digimon Mini Xros Wars' Event Battle chains).
+    ``min_stage``, ``min_effort`` and ``forms`` keep the event, like
+    ``versions``, to pets of at least that stage, with at least that effort
+    (DMXW: one a training, since the pet last evolved) or of one of those
+    names (DMXW's Armamon: a World 20 cleared as OmniShoutmon, ZeigGreymon
+    or Arresterdramon).
     See utils.event_utils.
     """
     id: str
@@ -93,3 +103,9 @@ class EventData:
     item_pool: Optional[List[str]] = None
     trigger_areas: Optional[List[int]] = None
     until_friend: bool = False
+    after_event: str = ""
+    after_event_wins: int = 1
+    once: bool = False
+    min_stage: int = 0
+    min_effort: int = 0
+    forms: Optional[List[str]] = None

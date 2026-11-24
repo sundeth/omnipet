@@ -33,7 +33,7 @@ import sprites  # noqa: E402  (tests/support/sprites.py)
 sys.stdout.reconfigure(encoding="utf-8")
 
 #: Modules shipped with 1.0 (owner, 2026-10-13).
-RELEASE_MODULES = ["D-3", "DM20", "DMC", "DMGZ", "DMH", "DMM", "DMOG", "DMRV", "DMX", "DMXW",
+RELEASE_MODULES = ["D-3", "DM20", "DMC", "DMGZ", "DMH", "DMM", "DMOG", "DMVR", "DMX", "DMXW",
                    "DW1", "IC", "PEN20", "PENC", "PENGZ", "PENOG", "PENZ", "VB", "VBE", "VH"]
 
 #: Stages whose records are the device's own and carry no care data: DMH's
@@ -288,14 +288,14 @@ class Audit:
 
     # ------------------------------------------------------------------ MOD-14
     def egg_available(self, m, got):
-        """scene_eggselection._get_available_eggs: plain, or special with its key held."""
+        """utils.egg_rules.EggRules._get_available_eggs: plain, or special with its key held."""
         if not m.get("special"):
             return True
         key = m.get("special_key") or ""
         return key == "gcell_fragment" or not key or key in got
 
     def device_has_art(self, d):
-        """scene_eggselection._device_has_art: a screen background, or a sprite
+        """utils.egg_rules.EggRules._device_has_art: a screen background, or a sprite
         that stands alone (VB, VBE and VH devices are the DIM card itself; owner,
         2026-10-14)."""
         if (d.get("background") or "").strip():
@@ -308,7 +308,7 @@ class Audit:
     def choosable_eggs(self, got):
         """The eggs the egg screen offers, given the unlocks held.
 
-        Mirrors scene_eggselection: a device is selectable when it has its art
+        Mirrors utils.egg_rules: a device is selectable when it has its art
         (see device_has_art) and at least one available egg; when a module has
         any such device only their eggs are offered, otherwise every available
         egg is.
@@ -372,7 +372,7 @@ class Audit:
         if finished:
             for key in sorted(eggs - on_device, key=str):
                 if mod.by_key[key].get("availability") in UNRAISABLE:
-                    continue        # kept on purpose: DMRV's Meicoo, a DM20 Ver.E leftover
+                    continue        # kept on purpose: DMVR's Meicoo, a DM20 Ver.E leftover
                 self.add("MOD-14", "error", f"egg {key[0]} v{key[1]}", "on no device: it can never be chosen")
 
     # ------------------------------------------------------------------ unlocks
@@ -764,7 +764,7 @@ class Audit:
 
     # ------------------------------------------------------------------ MOD-09/10
     def journeys(self):
-        """JRN-01..06: the journeys themselves (utilities/claude/docs/journeys.md)."""
+        """JRN-01..07: the journeys themselves (utilities/claude/docs/journeys.md)."""
         mod = self.mod
         ids = [j.get("id") for j in mod.journeys]
         for jid in ids:
@@ -794,9 +794,21 @@ class Audit:
 
         currencies = {c.get("name") for c in mod.currencies}
         pack_ids = {p.get("id") for p in (mod.cards or {}).get("packs") or []} if isinstance(mod.cards, dict) else set()
+        # A background is a picture of the module's backgrounds/ folder
+        # (bg_<name>.png, or its day, dusk and night pictures); the module
+        # need not list it for the player.
+        folder = os.path.join(mod.dir, "backgrounds")
+        pictures = set(os.listdir(folder)) if os.path.isdir(folder) else set()
+
+        def background(label, name):
+            if name and not any(f"bg_{name}{part}.png" in pictures for part in ("", "_day", "_dusk", "_night")):
+                self.add("JRN-07", "error", label, f"background '{name}' is not in the module's backgrounds/")
         for j in mod.journeys:
+            background(f"{j.get('id')} background", j.get("background"))
+            background(f"{j.get('id')} boss background", j.get("boss_background"))
             for a in j.get("areas") or []:
                 label = f"{j.get('id')} area {a.get('area')}"
+                background(f"{label} background", a.get("background"))
                 rounds = a.get("rounds") or []
                 if j.get("type") == "special" and len(rounds) > 1:
                     self.add("JRN-04", "warn", label, f"a special journey has one round per area ({len(rounds)})")
@@ -804,6 +816,7 @@ class Audit:
                     self.add("JRN-06", "error", label, f"entry fee in unknown currency '{a.get('currency')}'")
                 for r in rounds:
                     rlabel = f"{label} round {r.get('round')}"
+                    background(f"{rlabel} background", r.get("background"))
                     pets = r.get("pets") or []
                     if r.get("feeding") and pets:
                         self.add("JRN-05", "error", rlabel, "a feeding stop has no pets")

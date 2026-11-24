@@ -54,6 +54,7 @@ from ui.components import frame_button
 from ui.scene_palette import scene_palette, dim
 from ui.ui_constants import TEXT_FONT, BLACK
 from ui import pixel_art, scene_backdrop
+from ui import press
 from utils.asset_utils import base_font
 from core import runtime_globals
 from core import constants
@@ -137,7 +138,7 @@ class ItemList(BaseList):
     #: The chosen item's hop (pixels up, frame by frame)
     HOP = (1, 2, 3, 3, 2, 1)
     #: Frames of the USE chip sliding in and being pressed
-    CHIP_FRAMES, PRESS_FRAMES = 4, 5
+    CHIP_FRAMES, PRESS_FRAMES = 4, press.FRAMES
     #: A name too long for two lines scrolls after this many frames, a pixel
     #: every MARQUEE_STEP frames
     MARQUEE_DELAY, MARQUEE_STEP, MARQUEE_GAP = 30, 2, 24
@@ -459,7 +460,17 @@ class ItemList(BaseList):
         self._press_start = self._tick
         self.needs_redraw = True
         if self.on_item_activated_callback:
-            self.on_item_activated_callback(self.items[index], index, use_immediately=True)
+            item = self.items[index]
+
+            def use():
+                self.on_item_activated_callback(item, index, use_immediately=True)
+            # The use comes when the press is over (ui.press): using an item
+            # often leaves the scene, and the press would never be seen
+            chip = self.use_chip_rect() if index == self.selected_index else None
+            if chip is None or not press.running(self.manager):
+                use()
+            elif not press.play(self.manager, chip, callback=use, sound="menu"):
+                pass                   # that chip's press is still showing: one use a press
         return True
 
     def activate_current_item(self):
@@ -716,7 +727,22 @@ class ItemList(BaseList):
         return 0 if t >= 1 else int(round(10 * (1 - _ease_out(t))))
 
     def _pressed(self):
+        """Whether USE was just pressed (it stays lit; ui.press shows the press)."""
         return 0 <= self._since(self._press_start) < self.PRESS_FRAMES
+
+    def press_rect(self, pos=None):
+        """ui.press: A (or a tap on it) presses the chosen row's USE chip; a
+        tab, the tab; a row without a chip, the row. A tap that only chooses
+        a row presses nothing."""
+        chip = self.use_chip_rect()
+        if pos is None:
+            return chip or self.get_focused_sub_rect()
+        hit = self._hit(pos)
+        if hit and hit[0] == "use":
+            return chip
+        if hit and hit[0] == "tab":
+            return self._to_screen(self._tab_rect(hit[1]))
+        return None
 
     def _tongue(self):
         t = self._since(self._tab_start)
@@ -972,8 +998,7 @@ class ItemList(BaseList):
             usable = self._is_usable(item)
             picture = frame_button.compose(
                 palette, chip.width, self.use_label, label_role="title",
-                lit=self.hover_use or self._pressed(), pressed=self._pressed(),
-                enabled=usable, centered=True)
+                lit=self.hover_use or self._pressed(), enabled=usable, centered=True)
             if picture is not None:
                 canvas.blit(picture, (chip.x + self._chip_dx(), chip.y))
 

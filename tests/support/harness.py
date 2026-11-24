@@ -44,7 +44,14 @@ def quiet():
 
 
 class Env:
-    def __init__(self, res="240x240", party=PARTY, network=False, fixture="default"):
+    def __init__(self, res="240x240", party=PARTY, network=False, fixture="default", press_wait=None):
+        # press_wait: whether an action waits for its press to end (0.2 s, as
+        # in the game: ui.press.WAIT). Tests press and look at once, so it is
+        # off unless asked for (True here, or OMNIPET_PRESS_WAIT=1 for a whole
+        # run); the crawls play as a player does and turn it on.
+        if press_wait is None:
+            press_wait = os.environ.get("OMNIPET_PRESS_WAIT", "0") != "0"
+        self.press_wait = bool(press_wait)
         os.environ["SDL_VIDEODRIVER"] = "dummy"
         os.environ["SDL_AUDIODRIVER"] = "dummy"
         os.chdir(ROOT)
@@ -82,10 +89,17 @@ class Env:
             import main
             from core import game_globals, runtime_globals
             self.pygame, self.gg, self.rg = pygame, game_globals, runtime_globals
+            from ui import press
+            press.WAIT = self.press_wait
             self.save_root = temp_dir("save_")
             game_globals._get_base_save_dir = lambda: self.save_root
             game_globals._can_access_save_dir = lambda: True
             game_globals.game_mode = game_globals.GAME_MODE_FREE
+            # An earlier Env in this process may have left an account and the
+            # folder its save was read from: save() writes only there, so this
+            # Env's fixture would be saved into the old one's folder
+            game_globals.player_id = None
+            game_globals._loaded_save_dir = None
             cfg = game_globals.configuration
             cfg.fullscreen = False
             cfg.screen_width, cfg.screen_height = self.w, self.h
@@ -108,7 +122,7 @@ class Env:
             # The Discord link lives beside the save too (save/discord_data.json):
             # a developer's own linked account must not leak into a test run.
             try:
-                from scenes.scene_connect import DiscordModule
+                from services.discord_service import DiscordModule
                 DiscordModule.SAVE_PATH = os.path.join(self.save_root, "discord_data.json")
             except Exception:
                 pass

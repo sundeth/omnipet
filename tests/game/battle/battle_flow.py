@@ -38,6 +38,8 @@ CHARGE_PRESS = {
     "Xai Roll+Bar": "A", "Xai Bar": "A",
     "Count Match Color": "Y", "Count Match Classic": "Y", "Count Match Z": "Y",
     "Punch": "Y", "Mogera": "Y",
+    # The Twin's charge before every turn (ui/minigames/twin_charge.py).
+    "Command": "A",
 }
 #: Frames between two presses: about five a second, a steady mash.
 PRESS_EVERY = 6
@@ -330,6 +332,52 @@ def pet_cell_center(selector, index):
     base_x, base_y = selector.cell_positions[index]
     scale = selector.manager.scale_value if selector.manager else (lambda v: v)
     return (selector.rect.x + scale(base_x), selector.rect.y + scale(base_y))
+
+
+def pick_pets(env, game, strip, indices):
+    """Tap the party strip (link_common.PickStrip) until exactly *indices*
+    are chosen, in that order."""
+    selector = strip.selector
+    for index in list(selector.selected_pets):
+        env.tap(game, pet_cell_center(selector, index))
+        env.frames(game, 1)
+    for index in indices:
+        env.tap(game, pet_cell_center(selector, index))
+        env.frames(game, 1)
+    return strip.chosen
+
+
+def drag(env, game, start, end, steps=6):
+    """A finger dragged from *start* to *end* (screen pixels) as the input
+    manager hands it on: DRAG_START, a DRAG_MOTION a frame, DRAG_END."""
+    from harness import quiet
+    start, end = tuple(start), tuple(end)
+    with quiet():
+        game.dispatch_input(("DRAG_START", {"pos": start}))
+        for k in range(1, steps + 1):
+            pos = (start[0] + (end[0] - start[0]) * k // steps, start[1] + (end[1] - start[1]) * k // steps)
+            game.dispatch_input(("DRAG_MOTION", {"pos": pos, "start_pos": start, "distance": 1}))
+            env.frames(game, 1)
+        game.dispatch_input(("DRAG_END", {"pos": end}))
+    env.frames(game, 2)
+
+
+def choose_line(env, game, view, line, key=None):
+    """Tap along the device row inside *view*'s line button (link_common)
+    until *line* is chosen: a tap reaches two devices either way."""
+    from scenes.battle_views.link_common import LINE_STEP, ROW_H
+    key = key or view.LINE_KEY
+    for _ in range(40):
+        if view.pick.line == line:
+            return True
+        delta = max(-2, min(2, view.pick.lines.index(line) - view.pick.i))
+        rect = view.card_rect(key)
+        scale = rect.w // view.grid.cards[[c.key for c in view.grid.cards].index(key)].art.get_width() or 1
+        x = rect.centerx + delta * LINE_STEP * scale
+        y = rect.y + (2 + ROW_H // 2) * scale
+        env.tap(game, (x, y))
+        env.frames(game, 10)
+    return view.pick.line == line
 
 
 # ---------------------------------------------------------------- DCom

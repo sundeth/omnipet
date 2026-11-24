@@ -146,12 +146,6 @@ DMM_DIGITS = {
     "9": ("###", "#.#", "###", "..#", "###"),
 }
 
-#: The old green screens (no longer drawn): step 1 said COUNT!, step 2 had
-#: the brackets the number sits in, and the layout below was measured off
-#: them.
-COUNTING_PATH = "assets/CountMatch1.png"
-RESULT_PATH = "assets/CountMatch2.png"
-
 #: The gap between the brackets, measured off `CountMatch2.png`: the left
 #: bracket ends at x 83 and the right begins at 156, and the row of marks
 #: they sit in runs from y 56 to 97. The count is centred in that space by

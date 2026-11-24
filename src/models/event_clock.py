@@ -44,7 +44,7 @@ class EventClock:
         return int(max(0, EventClock.FOREGROUND_SECONDS - remaining) * frame_rate), silent
 
     @staticmethod
-    def choose(pets, modules, xai, rng=random, friends=None):
+    def choose(pets, modules, xai, rng=random, friends=None, progress=None):
         """Same XAI/module/weighted selection used by foreground random events.
         Only "random"-trigger events take part (utils.event_utils); the one
         drawn is resolved there (a Friend battle, a pooled encounter...)."""
@@ -54,7 +54,7 @@ class EventClock:
         party = {p.module for p in pets}
         candidates = []
         for name, module in modules.items():
-            entries = random_events(module, name in party)
+            entries = random_events(module, name in party, progress, pets)
             if entries:
                 candidates.append((name, entries))
         if not candidates:
@@ -67,4 +67,4 @@ class EventClock:
         for e in entries:
             roll -= e.chance_percent
             if roll <= 0:
-                return resolve(name, modules[name], e, pets, rng, friends)
+                return resolve(name, modules[name], e, pets, rng, friends, progress=progress)

@@ -25,8 +25,10 @@ device"; the owner's recording of 2026-11-01 read frame by frame, 30 fps):
 **The rules** (measured by the owner on a Baby I and two Children, one press
 count at a time; nhoko's guide for the names, the score and the damage):
 
-    presses      0-1 Single, 2-4 Super, 5 and more Double, and from the
-                 Digimon's own number (``hyper_presses``) Hyper
+    presses      0-1 Single, 2-4 Super, 5-9 Double, 10 and more Hyper, the
+                 same at every stage (owner, 2026-11-24: "have been playing
+                 with it and seem to stay constant, also the captures match";
+                 ``hyper_presses``)
     arrows       presses // 3, at most 4: they do not follow the shot
     score        Single 0, Super 1, Double 2, Hyper 4 (a training adds its
                  three up; ``grade_of``)
@@ -81,8 +83,7 @@ SETTLE_MS = 500
 ARROW_PRESSES = 3
 MAX_ARROWS = 4
 #: The presses that make a Super and a Double (measured: the same on the Baby
-#: I and the Children). INFERRED for the later stages, which nobody has read:
-#: they are taken not to grow with the Digimon's number.
+#: I and the Children), the same at every stage (owner, 2026-11-24).
 SUPER_AT = 2
 DOUBLE_AT = 5
 #: The shots, as the wire numbers them
@@ -97,45 +98,19 @@ GRADE_FROM = (0, 3, 6, 9)
 #: The counter stops here (ours: nobody presses this often in two seconds)
 MAX_PRESSES = 99
 
-#: nhoko's guide, "コマンド": "the fewest presses for a Hyper Hit in training and
-#: in battle", a Digimon (utilities/TWIN/parse_nhoko_guide.py). The Children's
-#: was measured as written (10: Gaomon and Agumon, 2026-11-02). There is no
-#: module field for it yet, so the table lives here.
-COMMAND = {
-    "YukimiBotamon": 10, "Nyaromon": 10,
-    "Gaomon": 10, "Agumon": 10, "Gabumon": 10, "Guilmon": 10, "Gotsumon": 10, "Agumon Expert": 10,
-    "Gaogamon": 13, "GeoGreymon": 12, "Garurumon": 13, "Growlmon": 12, "Flymon": 12, "Kokatorimon": 13,
-    "Wizardmon": 13, "Vegiemon": 12,
-    "MachGaogamon": 14, "RizeGreymon": 13, "WereGarurumon": 13, "WarGrowlmon": 14, "Scorpiomon": 14,
-    "Digitamamon": 14, "Piximon": 14,
-    "MirageGaogamon": 14, "ShineGreymon": 15, "MetalGarurumon": 14, "Gallantmon": 15, "Puppetmon": 15,
-    "Minervamon": 15, "ZeedGarurumon": 14, "VictoryGreymon": 15,
-}
-#: Read off the device where it differs from the guide: YukimiBotamon fires a
-#: Hyper from 9 presses (owner, 2026-11-01), one fewer than its コマンド
-MEASURED_HYPER = {"YukimiBotamon": 9}
-#: A Digimon of another device has no number: its stage's. INFERRED (ours):
-#: the lowest of the Twin's own Digimon of that stage (the Baby I's as
-#: measured), the highest of all above the Ultimates.
-STAGE_HYPER = {1: 9, 2: 10, 3: 10, 4: 12, 5: 13, 6: 14}
+#: The presses for a Hyper, the same for every Digimon at every stage (owner,
+#: 2026-11-24). Measured 10 on the Children (Gaomon and Agumon in training,
+#: 2026-11-02; Gabumon's 10-11 presses a Hyper in the 11-04 battle), and a
+#: Vegiemon's battles (527-533) never gave a Hyper at 3 arrows (9-11 presses)
+#: in three turns, so 9 is too few there. CONFLICT, settled towards 10: the
+#: Baby I's training (YukimiBotamon, 2026-11-01) read a Hyper from 9. nhoko's
+#: per-Digimon コマンド (10 to 15) is not what the device does.
 DEFAULT_HYPER = 10
-TOP_HYPER = 15
 
 
-def hyper_presses(pet):
-    """The presses *pet* needs in one window for a Hyper: a Twin Digimon's
-    own (the device's where it was read, else nhoko's コマンド), another
-    device's Digimon its stage's."""
-    name = getattr(pet, "name", None)
-    if getattr(pet, "module", None) == "TWIN" and name in COMMAND:
-        return MEASURED_HYPER.get(name, COMMAND[name])
-    try:
-        stage = int(getattr(pet, "stage", 0) or 0)
-    except (TypeError, ValueError):
-        stage = 0
-    if stage > max(STAGE_HYPER):
-        return TOP_HYPER
-    return STAGE_HYPER.get(stage, DEFAULT_HYPER)
+def hyper_presses(pet=None):
+    """The presses any Digimon needs in one window for a Hyper: 10."""
+    return DEFAULT_HYPER
 
 
 def shot_for(presses, hyper_at=DEFAULT_HYPER):

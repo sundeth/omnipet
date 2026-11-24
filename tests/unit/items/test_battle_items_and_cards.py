@@ -240,47 +240,49 @@ class CardForOneDigimonTests(unittest.TestCase):
         with patch.object(game_globals, "pet_list", [a, None, b, c]):
             self.assertEqual(card_utils.party_pets_of("IC"), [a, c])
 
-    def collection(self):
-        from scenes.scene_collection import SceneCollection
-        scene = SceneCollection.__new__(SceneCollection)
-        scene._set_mode = Mock()
-        scene.pet_selector = Mock(pets=[])
-        return scene
+    def cards_pane(self):
+        """The Library's CARDS tab, without its view: what choose_pet needs."""
+        from scenes.library_views.cards import CardPane
+        pane = CardPane.__new__(CardPane)
+        pane._pick = None
+        pane.level = "view"
+        pane.busy = Mock()
+        return pane
 
     def test_one_digimon_of_the_module_is_chosen_without_asking(self):
-        scene = self.collection()
+        pane = self.cards_pane()
         only = SimpleNamespace(module="IC")
         then = Mock()
         with patch.object(game_globals, "pet_list", [only, SimpleNamespace(module="DMC")]):
-            scene._choose_pet("IC", "Card", then, "view")
+            pane.choose_pet("IC", "Card", then, "view")
         then.assert_called_once_with(only)
-        scene._set_mode.assert_not_called()
+        self.assertEqual(pane.level, "view")
 
     def test_none_of_the_module_reads_it_for_no_digimon(self):
-        scene = self.collection()
+        pane = self.cards_pane()
         then = Mock()
         with patch.object(game_globals, "pet_list", [SimpleNamespace(module="DMC")]):
-            scene._choose_pet("IC", "Card", then, "view")
+            pane.choose_pet("IC", "Card", then, "view")
         then.assert_called_once_with(None)
 
     def test_two_of_the_module_ask_the_player(self):
-        scene = self.collection()
+        pane = self.cards_pane()
         a, b = SimpleNamespace(module="IC"), SimpleNamespace(module="IC")
         then = Mock()
         with patch.object(game_globals, "pet_list", [SimpleNamespace(module="DMC"), a, b]):
-            scene._choose_pet("IC", "Card", then, "view")
+            pane.choose_pet("IC", "Card", then, "view")
         then.assert_not_called()
-        scene._set_mode.assert_called_once_with("pick")
-        scene.pet_selector.set_enabled_pets.assert_called_once_with([1, 2])
+        self.assertEqual(pane.level, "pick")
+        self.assertEqual(pane._pick[0], [a, b], "the two of the module are offered")
 
     def test_an_unobtained_card_shows_no_name(self):
-        from scenes.scene_collection import SceneCollection
+        from scenes.library_views.cards import card_number, owned_total
         card = {"id": "x", "name": "Agumon", "number": 4}
         with patch.object(card_utils, "get_owned",
                           return_value={"digital": 0, "physical": 0, "shiny": 0}):
-            self.assertEqual(SceneCollection.__new__(SceneCollection)._card_name("IC", card), "???")
-        self.assertEqual(SceneCollection._number_text(card), "#4")
-        self.assertEqual(SceneCollection._number_text({"type": "Soul Plate", "number": 0}), "?")
+            self.assertEqual(owned_total("IC", card), 0, "not obtained: its page reads ???")
+        self.assertEqual(card_number(card), "#4")
+        self.assertEqual(card_number({"type": "Soul Plate", "number": 0}), "")
 
 
 class RevealTests(unittest.TestCase):

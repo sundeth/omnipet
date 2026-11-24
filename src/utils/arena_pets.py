@@ -205,7 +205,7 @@ def _all_pets():
             pages = []
     pets = list(game_globals.pet_list or [])
     for page in pages:
-        pets.extend(getattr(page, "pets", None) or [])
+        pets.extend(p for p in (getattr(page, "pets", None) or []) if p is not None)
     return pets, pages
 
 

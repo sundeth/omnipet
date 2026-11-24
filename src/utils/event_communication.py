@@ -42,10 +42,13 @@ Who can link (``block_reason``): Baby II or later (the manual:
 not injured (a sick pet can: the manual's Treatment page). All share the
 module.
 
-Not modelled yet (TWIN_TODO): the Special Digitama offered only to the
-next generation (the unlock stays); a new item replacing the special food
-held, fed in place of Protein until midnight (here it is one more in the
-inventory); the Timer and Burpmon rules; the iC (D-VICE) link.
+A special food is one more item in the inventory, gone at midnight (owner,
+2026-11-21: it does not replace Protein, which could affect other modules);
+a Bomb counts for the pet that drew it as it is received
+(``counts_on_receive``). The egg is left once per pet's device, for the next
+hatch, like a G-Cell Fragment's (``care_rules.EVENT_EGG_KEY``).
+
+Not modelled yet (TWIN_TODO): the iC (D-VICE) link.
 """
 
 import random
@@ -53,7 +56,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from utils import ailments
+from utils import ailments, care_rules, evolution_rules
 
 OUTCOMES = ("fill_hunger", "fill_strength", "item", "egg", "nothing")
 #: Baby II: the first stage that may link.
@@ -341,9 +344,41 @@ def _give_item(module, name):
     return True
 
 
-def _open_egg(module, name):
-    """Open the unlock *name*, whatever its type in module.json (the TWIN's
-    stand-in is a ``versus`` one)."""
+def _count_received(pet, module, name):
+    """An item that counts when received counts now, for the pet that drew
+    it (the Twin's Bomb)."""
+    if evolution_rules.counts_on_receive(module, name):
+        uses = dict(getattr(pet, "item_uses", None) or {})
+        uses[name] = uses.get(name, 0) + 1
+        pet.item_uses = uses
+
+
+def _leave_one_time_eggs(module, key, pets):
+    """Each pet's device leaves its egg of *key* for the next hatch, once:
+    a second Event before then stocks nothing."""
+    from core import game_globals
+    held = getattr(game_globals, "gcell_fragments", None)
+    if held is None:
+        held = game_globals.gcell_fragments = []
+    versions = [egg.get("version") for egg in module.get_monsters_by_stage(0)
+                if egg.get("special_key") == key]
+    left = False
+    for pet in pets:
+        device = device_version(pet, module)
+        for version in versions:
+            if device_for_version(module, version) == device:
+                entry = f"{module.name}@{version}"
+                if entry not in held:
+                    held.append(entry)
+                left = True
+    return left
+
+
+def _open_egg(module, name, pets=()):
+    """The egg: left once for the next hatch where it is a one-time egg,
+    else the unlock *name*, whatever its type in module.json."""
+    if name in care_rules.ONE_TIME_EGG_KEYS:
+        return _leave_one_time_eggs(module, name, pets)
     from utils.utils_unlocks import unlock_item
     for unlock in getattr(module, "unlocks", None) or []:
         if unlock.get("name") == name:
@@ -363,14 +398,16 @@ def _is_burpmon(pet, module):
     if getattr(module, "care_99g_effect", "") != "Burpmon":
         return False
     return bool(getattr(pet, "burpmon_active", False)) or \
-        int(getattr(pet, "weight", 0) or 0) >= BURPMON_WEIGHT
+        int(getattr(pet, "weight", 0) or 0) > BURPMON_WEIGHT
 
 
 def _make_burpmon(pet):
     pet.weight = max(int(getattr(pet, "weight", 0) or 0), BURPMON_WEIGHT)
-    update = getattr(pet, "update_99g_effect", None)
-    if callable(update):
-        update()
+    become = getattr(pet, "become_burpmon", None)
+    if callable(become):
+        become()
+    else:
+        pet.burpmon_active = True
 
 
 def apply(result, pets, module, log=None) -> EventResult:
@@ -388,16 +425,21 @@ def apply(result, pets, module, log=None) -> EventResult:
 
     if result.outcome == "fill_hunger":
         for pet in pets:
-            pet.hunger = max(int(getattr(pet, "hunger", 0) or 0), int(getattr(pet, "stomach", 0) or 0))
+            pet.hunger = max(int(getattr(pet, "hunger", 0) or 0), care_rules.hunger_cap(pet))
     elif result.outcome == "fill_strength":
         for pet in pets:
-            pet.strength = max(int(getattr(pet, "strength", 0) or 0), _strength_cap(pet))
+            if not care_rules.burpmon(pet):
+                pet.strength = max(int(getattr(pet, "strength", 0) or 0), _strength_cap(pet))
     elif result.outcome == "item":
-        for name in result.items[:len(pets)]:
-            if name and not _give_item(module, name) and log:
+        for pet, name in zip(pets, result.items):
+            if not name:
+                continue
+            if _give_item(module, name):
+                _count_received(pet, module, name)
+            elif log:
                 log(f"[Event] {getattr(module, 'name', '?')} has no item {name}")
     elif result.outcome == "egg":
-        if not (result.unlock and _open_egg(module, result.unlock)) and log:
+        if not (result.unlock and _open_egg(module, result.unlock, pets)) and log:
             log(f"[Event] {getattr(module, 'name', '?')}: no unlock {result.unlock or '(none)'}")
 
     # What crosses the link reaches every other pet in it.

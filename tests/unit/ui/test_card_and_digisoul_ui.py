@@ -19,7 +19,7 @@ import pygame  # noqa: E402
 
 from core import constants  # noqa: E402
 from models.game_pet import GamePet  # noqa: E402
-from scenes.scene_status import digisoul_below_flags_available  # noqa: E402
+from ui.status_fields import digisoul_below_flags_available  # noqa: E402
 from ui.components.digisoul_icon import (  # noqa: E402
     load_digisoul_sprite,
     normalize_digisoul,

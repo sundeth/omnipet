@@ -57,7 +57,8 @@ except Exception:
 
 #: Files a module folder may hold that the game opens by a fixed name.
 FIXED_FILES = ["module.json", "monster.json", "battle.json", "item.json", "devices.json", "codes.json",
-               "shop.json", "quests.json", "events.json", "cards.json", "Flag.png", "logo.png", "BattleIcon.png"]
+               "shop.json", "quests.json", "events.json", "cards.json", "Flag.png", "logo.png", "BattleIcon.png",
+               "device_icon.png"]
 #: Module sub-folders the game opens by a fixed name.
 FOLDERS = ["monsters", "monsters_dot", "monsters_hidef", "backgrounds", "items", "atk", "atk_crit",
            "devices", "icons", "cards", "animations"]
@@ -204,8 +205,8 @@ def check_module(tree, rep, name):
         if b:
             day_night = (bg_by_name.get(b) or {}).get("day_night")
             need(f"{mrel}/backgrounds/bg_{b}{'_day' if day_night else ''}.png", f"device {d.get('name')} background")
-    # scene_eggselection.load_eggs_for_module reads devices/<egg name>.png only
-    # when no device was chosen, i.e. for a module without selectable devices
+    # The egg screen (ui.components.egg_board, EggBoard.module) reads
+    # devices/<egg name>.png only for a module without selectable devices
     # (devices.json entries with a background); otherwise the path is dormant.
     selectable = any(str(d.get("background") or "").strip() for d in devices)
     for m in monsters:

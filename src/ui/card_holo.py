@@ -6,7 +6,7 @@ The holographic finish of a shiny card: a foil whose colours sweep across
 the card's artwork, the way a real holo card shimmers as it turns in the
 light. Only the art window is covered; the frame and border stay as printed.
 
-The foil is the shard texture `assets/ui/Card_Holo.png` (160x160, scaled down
+The foil is the shard texture `assets/ui/card/holo.png` (160x160, scaled down
 from the owner's texture, 2026-10-20; owner, 2026-10-21: "the sprite license
 is free") with its contrast raised, multiplied by
 a diagonal rainbow with one brighter glint band, and added onto the art
@@ -32,7 +32,7 @@ import pygame
 from core import runtime_globals
 from utils.asset_utils import image_load
 
-HOLO_TEXTURE = "assets/ui/Card_Holo.png"
+HOLO_TEXTURE = "assets/ui/card/holo.png"
 #: Frames in one sweep of the colours, and how long the sweep takes.
 HOLO_FRAMES = 24
 HOLO_CYCLE_MS = 2400

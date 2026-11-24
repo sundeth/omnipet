@@ -10,7 +10,12 @@ sequential rounds) and reverts when the battle ends.
 Requirements checked at selection time:
     strength  — [min, max] range on the pet's strength stat (999999 = no cap)
     unlock    — a module unlock name the player must have obtained
-    friend    — pet names that must be registered in the player's digidex
+    friend    — pet names that must be the module's Friends; a raisable
+                Digimon of the module (not availability Friend or
+                Unobtainable) also counts once it is in the player's digidex
+                for the module, any version (owner, 2026-11-24: DMXW's
+                OmniShoutmon, ZeigGreymon and Shoutmon, "considered when they
+                register to the digidex")
     friend_count — [min, max] Friends on the module's list (DMXW's Shoutmon X7:
                 Superior Mode, "only available when there are 13 or more
                 Digimon in the Friend list"; 999999 = no cap)
@@ -132,6 +137,49 @@ def friend_record(module, name):
     if recruits is not None and name in recruits():
         return next((m for m in module.get_all_monsters() if m.get("name") == name), None)
     return None
+
+
+def friend_monster(module, name):
+    """The record that shows a Friend: its Friend record, else any monster
+    of that name (a Friend made from an Unobtainable or raisable Digimon)."""
+    entry = friend_record(module, name)
+    if entry is not None or not module or not name:
+        return entry
+    return next((m for m in module.get_all_monsters() if m.get("name") == name), None)
+
+
+def friends_won(module, enemy, rng=None):
+    """The Friends beating *enemy* makes, or None when it is no Friend
+    encounter at all.
+
+    Its round pet's ``friends`` when it names some; else the enemy itself
+    when it is a Friend (availability "Friend"), or friend-marked (a
+    Digimon World recruit, or an Unobtainable one such as DMXW's Deadly
+    Axemon). A raisable Digimon joins only from its own friend-marked
+    encounter. ``friend_chance`` is rolled once for them all: a miss is []
+    (the encounter can come again)."""
+    import random as _random
+    named = [n for n in (getattr(enemy, "friends", None) or []) if n]
+    name = getattr(enemy, "name", None)
+    marked = bool(getattr(enemy, "friend", False))
+    if named:
+        names = named
+    elif not name:
+        return None
+    elif friend_record(module, name) is not None:
+        if not marked and name in module.get_recruit_friends():
+            return None
+        names = [name]
+    elif marked and any(m.get("name") == name for m in module.get_all_monsters()):
+        names = [name]
+    else:
+        return None
+    chance = getattr(enemy, "friend_chance", 100)
+    chance = 100 if chance is None else int(chance)
+    if chance < 100 and (rng or _random).random() * 100 >= chance:
+        runtime_globals.game_console.log(f"[Friend] {name} won, no Friend joined ({chance}%)")
+        return []
+    return names
 
 
 def get_pet_friend_names(pet) -> list:
@@ -268,6 +316,48 @@ def find_friend_encounter(module, name):
     return None
 
 
+def raised_names(module_name) -> set:
+    """The module's raisable Digimon (not availability Friend or
+    Unobtainable) in the player's digidex, by name: a DigiXros Friend
+    requirement naming one is met by raising it once. Empty for a module
+    that is not loaded (get_module raises for it)."""
+    try:
+        module = get_module(module_name)
+    except KeyError:
+        return set()
+    if module is None:
+        return set()
+    from models.game_digidex import known_pet_keys
+    known = {name for name, mod, _version in known_pet_keys() if mod == module_name}
+    return {m.get("name") for m in module.get_all_monsters()
+            if m.get("name") in known and read_availability(m) not in ("Friend", "Unobtainable")}
+
+
+def grantable_friends(module) -> set:
+    """Every Friend some battle of *module* can make (`friends_won` on each
+    round pet of each journey, a 0% one left out): "obtain every friend"
+    (the unlock `every_friend`) counts these."""
+    names = set()
+    for journey in getattr(module, "journeys", None) or []:
+        for area in journey.areas:
+            for rnd in area.rounds:
+                for rp in rnd.pets:
+                    if rp.friend_chance == 0:
+                        continue
+                    names.update(friends_won(module, rp, _ALWAYS) or [])
+    return names
+
+
+class _Always:
+    """A roll that always hits."""
+    @staticmethod
+    def random():
+        return 0.0
+
+
+_ALWAYS = _Always()
+
+
 def _friends_ok(evo, pet) -> bool:
     friends = evo.get("friend") or []
     count = evo.get("friend_count")
@@ -278,7 +368,8 @@ def _friends_ok(evo, pet) -> bool:
         lo, hi = _range(count)
         if not lo <= len(module_friends) <= hi:
             return False
-    return all(fname in module_friends for fname in friends)
+    missing = [f for f in friends if f not in module_friends]
+    return not missing or set(missing) <= raised_names(pet.module)
 
 
 def _range(rng, low=0):

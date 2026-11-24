@@ -28,6 +28,9 @@ opens), the plain strip when the value has none:
                                           number of animation frames)
 
     load_icon(key) -> (still, lit, frames, frame_ms) or None
+
+The Battle menu's icons (2026-11-12) are strips of the same kind at their own
+sprites' size in assets/ui/battle_icons (load_icon(key, BATTLE_FOLDER)).
 """
 import json
 import os
@@ -37,6 +40,7 @@ import pygame
 from utils.asset_utils import image_load
 
 FOLDER = "assets/ui/minigame_icons"
+BATTLE_FOLDER = "assets/ui/battle_icons"
 SIZE = 53
 _icons = {}
 _variants = {}
@@ -50,11 +54,11 @@ def _read_json(path):
         return None
 
 
-def _variant(key):
+def _variant(key, folder=FOLDER):
     """The strip of *key*'s variant for the source's value now, as (value,
     path); (None, None) when it has no variants or none for the value."""
     if key not in _variants:
-        _variants[key] = _read_json(os.path.join(FOLDER, key, "variants.json"))
+        _variants[key] = _read_json(os.path.join(folder, key, "variants.json"))
     spec = _variants[key]
     if not isinstance(spec, dict) or not spec.get("source"):
         return None, None
@@ -62,20 +66,21 @@ def _variant(key):
     value = getattr(game_globals, str(spec["source"]), None)
     if value is None or str(value) not in [str(v) for v in spec.get("values") or []]:
         return None, None
-    path = os.path.join(FOLDER, key, f"{value}.png")
+    path = os.path.join(folder, key, f"{value}.png")
     return (str(value), path) if os.path.exists(path) else (None, None)
 
 
-def load_icon(key):
+def load_icon(key, folder=FOLDER):
     """The icon strip of minigame *key* (its variant for the game's state
-    now, if it has variants), or None (it keeps its old art)."""
-    value, variant_path = _variant(key)
-    cache_key = (key, value)
+    now, if it has variants), or None (it keeps its old art). *folder*:
+    another set's (BATTLE_FOLDER)."""
+    value, variant_path = _variant(key, folder) if folder == FOLDER else (None, None)
+    cache_key = (folder, key, value)
     if cache_key in _icons:
         return _icons[cache_key]
     icon = None
-    meta_path = os.path.join(FOLDER, f"{key}.json")
-    strip_path = variant_path or os.path.join(FOLDER, f"{key}.png")
+    meta_path = os.path.join(folder, f"{key}.json")
+    strip_path = variant_path or os.path.join(folder, f"{key}.png")
     if os.path.exists(meta_path) and os.path.exists(strip_path):
         try:
             meta = _read_json(meta_path)

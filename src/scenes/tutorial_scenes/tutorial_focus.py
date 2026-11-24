@@ -11,6 +11,17 @@ import pygame
 from core import game_globals, runtime_globals
 
 
+def to_base(manager, rect):
+    """A screen rectangle of a scene drawn by *manager* in the base 240
+    coordinates the focus takes (the reworked scenes give their parts' rects
+    on screen: a tile, a door)."""
+    if rect is None or manager is None:
+        return None
+    scale = manager.ui_scale or 1
+    return ((rect.x - manager.ui_offset_x) / scale, (rect.y - manager.ui_offset_y) / scale,
+            rect.w / scale, rect.h / scale)
+
+
 class TutorialFocus:
     """
     Focus overlay that darkens the screen except for a highlighted region.

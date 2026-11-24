@@ -89,6 +89,10 @@ class GameSound:
             51: "dmm_shot",
             52: "dmm_shot2",
             53: "dmm_crit",
+            # The iC's Plate Charge: the plate read, the item got (lifted from
+            # the owner's recording: utilities/claude/device_sound_extract.py).
+            54: "ic_charge",
+            55: "ic_get",
         }
 
         # Initialize pygame mixer with a small buffer to minimise playback latency.
@@ -145,6 +149,8 @@ class GameSound:
             could not be started (including when sound is muted).
         """
         self.play_requests += 1
+        #: The last sound asked for (ui.press: a press answered with "cancel")
+        self.last_request = name
         if not game_globals.configuration.sound_volume:
             return None
         

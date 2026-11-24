@@ -4,76 +4,130 @@ Scene Away Evolutions - Android: evolutions while the game was away.
 When the game comes back (a cold start or a resume) and the party evolved
 while it was closed (services.android_progress keeps those evolutions in
 ``runtime_globals.away_evolutions``), the main screen opens this before it
-shows the evolved pets (owner, 2026-10-31). It says how many evolutions
-happened and lists them; WATCH plays them one after another with the
-evolution cutscene, then the main screen; SKIP (or B) goes to the main screen
-at once. Either way the pets stay as they are: the cutscene only shows what
-already happened.
+shows the evolved pets (owner, 2026-10-31). It lists them; WATCH plays them
+one after another with the evolution cutscene, then the main screen; SKIP (or
+B) goes to the main screen at once. Either way the pets stay as they are: the
+cutscene only shows what already happened.
+
+UI rework 3.0 (2026-11-21, system_mockups.py, AWAY): the frame without EXIT
+(SKIP is the way out), each evolution a plate with its two Digimon.
 """
 import pygame
 
-from ui.ui_manager import UIManager
-from ui.components.background import Background
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.label import Label
-from ui.windows.window_background import WindowBackground
-from core import runtime_globals
+from core import constants, runtime_globals
+from models.animation import PetFrame
+from scenes.base_scene import BaseScene
+from ui import library_kit as kit
+from ui import pixel_art
+from ui.components.component import UIComponent
+from ui.components.frame_button import FrameButton
+from utils.module_utils import get_module
 from utils.scene_utils import change_scene
-from ui.ui_constants import BASE_RESOLUTION
 
-#: Evolutions listed by name; more are counted on one more line.
+#: Evolutions listed; more are counted on one more line.
 LISTED = 4
 
 
-class SceneAwayEvolutions:
+def _frames(module_name, name):
+    """A Digimon's two idle frames at its own pixels (None without art)."""
+    module = get_module(module_name) if module_name else None
+    if module is None or not name:
+        return None
+    try:
+        from utils.sprite_utils import load_pet_sprites
+        sprites = load_pet_sprites(name, module.folder_path, getattr(module, "name_format", "$_dmc"),
+                                   primary_sprite_format=getattr(module, "primary_sprite_format", "Color"),
+                                   secondary_sprite_format=getattr(module, "secondary_sprite_format", "HD"))
+    except Exception as exc:
+        runtime_globals.game_console.log(f"[SceneAwayEvolutions] {name}: {exc}")
+        return None
+    first = sprites.get(PetFrame.IDLE1.value) if sprites else None
+    if first is None:
+        return None
+    second = sprites.get(PetFrame.IDLE2.value) or first
+    return [pixel_art.fit_whole(pixel_art.native_pixels(f.convert_alpha()), 32) for f in (first, second)]
+
+
+class AwayList(UIComponent):
+    """A plate an evolution: from, to, and their Digimon on their idle frames."""
+
+    RECT = (0, 24, 240, 170)
+    ROW, STEP = 37, 39
+
+    def __init__(self, evolutions):
+        super().__init__(*self.RECT)
+        self.is_dynamic = True
+        self.rows = [(e.get("from", ""), e.get("to", ""), _frames(e.get("module"), e.get("from")),
+                      _frames(e.get("module"), e.get("to"))) for e in evolutions[:LISTED]]
+        self.more = max(0, len(evolutions) - LISTED)
+        self.t = 0.0
+        self._key = None
+
+    def update(self):
+        self.t += 1.0 / max(1, constants.FRAME_RATE)
+        arriving = self.t < 0.3 + len(self.rows) * 0.09
+        key = int(self.t * 2)
+        if arriving or key != self._key:
+            self._key = key
+            self.needs_redraw = True
+
+    def render(self):
+        scale = self.manager.ui_scale if self.manager else 1
+        canvas = pygame.Surface(self.RECT[2:], pygame.SRCALPHA)
+        if self.manager:
+            P = kit.palette(self.manager)
+            beat = int(self.t * 2) % 2
+            for i, (before, after, old, new) in enumerate(self.rows):
+                grow = kit.ease((self.t - i * 0.09) / 0.22)
+                r = pygame.Rect(6 + int((1 - grow) * 10), 3 + i * self.STEP, 228, self.ROW)
+                kit.plate(canvas, r, P)
+                for frames, x in ((old, r.x + 4), (new, r.right - 36)):
+                    if frames:
+                        picture = frames[beat]
+                        canvas.blit(picture, (x + (32 - picture.get_width()) // 2,
+                                              r.bottom - 3 - picture.get_height()))
+                # between the two Digimon, the longest names whole
+                room = r.w - 74
+                kit.T(canvas, before, r.centerx, r.y + 8, P["dim"], "c", maxw=room)
+                width = min(room - 6, kit.twidth(after))
+                kit.arrow(canvas, r.centerx - width // 2 - 1, r.y + 25, 1, P["title"], 3)
+                kit.T(canvas, after, r.centerx + 3, r.y + 22, P["text"], "c", maxw=room - 6)
+            if self.more:
+                kit.T(canvas, f"AND {self.more} MORE", 120, 3 + LISTED * self.STEP + 1, P["dim"], "c")
+        return pixel_art.upscale(canvas, scale)
+
+
+class SceneAwayEvolutions(BaseScene):
     """The alert before the main screen."""
 
+    THEME = "GRAY"
+    TITLE = "WHILE AWAY"
+
     def __init__(self) -> None:
-        self.ui_manager = UIManager("PURPLE")
-        self.ui_manager.set_input_manager(runtime_globals.game_input)
-        self.window_background = WindowBackground(False)
         self.evolutions = list(runtime_globals.away_evolutions)
+        self.list = None
         self.watch_button = None
         self.skip_button = None
-        self.setup_ui()
+        super().__init__()
+        self.ui_manager.set_input_manager(runtime_globals.game_input)
+        self.exit_button.visible = self.exit_button.focusable = False
         self.ui_manager.set_focused_component(self.watch_button)
         runtime_globals.game_sound.play("happy")
         runtime_globals.game_console.log(
             f"[SceneAwayEvolutions] {len(self.evolutions)} evolution(s) while away")
 
-    def setup_ui(self):
-        ui_width = ui_height = BASE_RESOLUTION
-        background = Background(ui_width, ui_height)
-        background.set_regions([(0, ui_height, "black")])
-        self.ui_manager.add_component(background)
-        self.ui_manager.add_component(TitleScene(0, 9, "EVOLUTION"))
-
-        text_colour = self.ui_manager.get_theme_colors().get("text", (255, 255, 255))
-        count = len(self.evolutions)
-        text = ("While you were away, a Digimon evolved." if count == 1
-                else f"While you were away, Digimon evolved {count} times.")
-        self.ui_manager.add_component(Label(
-            ui_width // 2, 46, text, color_override=text_colour, word_wrap=True,
-            max_width=ui_width - 24, center=True, center_lines=True))
-
-        y = 92
-        for entry in self.evolutions[:LISTED]:
-            self.ui_manager.add_component(Label(
-                12, y, f"{entry.get('from', '')} > {entry.get('to', '')}",
-                color_override=(255, 255, 255), fixed_width=ui_width - 24, scroll_text=True))
-            y += 20
-        if count > LISTED:
-            self.ui_manager.add_component(Label(
-                12, y, f"and {count - LISTED} more", color_override=(170, 170, 170)))
-
-        self.watch_button = Button(
-            9, 198, 145, 25, "WATCH", self.on_watch,
-            cut_corners={'tl': False, 'tr': False, 'bl': True, 'br': False})
+    def setup_content(self):
+        self.list = AwayList(self.evolutions)
+        self.ui_manager.add_component(self.list)
+        self.watch_button = FrameButton(6, 200, 140, "WATCH", callback=self.on_watch)
+        self.watch_button.centered = True
+        self.watch_button.label_role = "icon"
+        self.watch_button.description = "Play every evolution"
         self.ui_manager.add_component(self.watch_button)
-        self.skip_button = Button(
-            164, 198, 66, 25, "SKIP", self.on_skip,
-            cut_corners={'tl': False, 'tr': False, 'bl': False, 'br': True})
+        self.skip_button = FrameButton(154, 200, 80, "SKIP", callback=self.on_skip)
+        self.skip_button.centered = True
+        self.skip_button.label_role = "icon"
+        self.skip_button.description = "Go to your Digimon"
         self.ui_manager.add_component(self.skip_button)
 
     def on_watch(self):
@@ -88,18 +142,10 @@ class SceneAwayEvolutions:
         runtime_globals.away_evolutions = []
         change_scene("game")
 
-    def update(self) -> None:
-        self.window_background.update()
-        self.ui_manager.update()
-
-    def draw(self, surface: pygame.Surface) -> None:
-        self.window_background.draw(surface)
-        self.ui_manager.draw(surface)
-
-    def handle_event(self, event) -> None:
+    def handle_event(self, event) -> bool:
         if not isinstance(event, tuple) or len(event) != 2:
-            return
-        if self.ui_manager.handle_event(event):
-            return
+            return False
         if event[0] == "B":
-            self.on_skip()
+            self.skip_button.activate()
+            return True
+        return bool(self.ui_manager.handle_event(event))

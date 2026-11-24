@@ -50,7 +50,7 @@ MODULES = os.path.join(ROOT, "modules")
 
 TOP_FILES = {"module.json", "monster.json", "battle.json", "devices.json", "item.json", "codes.json",
              "shop.json", "quests.json", "events.json", "cards.json", "Flag.png", "logo.png",
-             "BattleIcon.png"}
+             "BattleIcon.png", "device_icon.png"}
 SPRITE_DIRS = {"monsters", "monsters_dot", "monsters_hidef"}
 ATTACK_DIRS = {"atk", "atk_crit"}
 NAMED_DIRS = {"backgrounds", "items", "devices", "cards", "icons", "animations"}

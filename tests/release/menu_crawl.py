@@ -76,10 +76,10 @@ class Crawler:
         from harness import Env
         self.online = fixture == "online"
         if self.online:
-            self.env = Env(res, network="local")
+            self.env = Env(res, network="local", press_wait=True)
             start_fake_omninet(self.env)
         else:
-            self.env = Env(res, fixture=fixture)
+            self.env = Env(res, fixture=fixture, press_wait=True)
         # threads that outlive any one input (the fake server's, a game
         # poller): never waited for
         self._lasting_threads = set(threading.enumerate())
@@ -581,8 +581,10 @@ def describe(action):
 
 # ---------------------------------------------------------------- report
 #: Where each fixture starts when --start is not given: a party plays from
-#: the main game; nobody to play with starts where a new player lands.
-FIXTURE_START = {"empty": "egg", "boot": "boot", "replay": "battle_pvp", "online": "connect"}
+#: the main game; nobody to play with starts where a new player lands; the
+#: online fixture in the Shop (the Connect scene's successor; the arena is
+#: the Battle scene's ARENA tab).
+FIXTURE_START = {"empty": "egg", "boot": "boot", "replay": "battle_pvp", "online": "shop"}
 #: Fixtures that exist to reach one place (the boot scene, a replay played
 #: out to the arena screens) stop sooner: past it they repeat `default`.
 FIXTURE_DEPTH = {"boot": 3, "replay": 3, "online": 4}

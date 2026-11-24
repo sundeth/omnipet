@@ -15,7 +15,7 @@ import copy
 
 from models.game_item import GameItem
 from battle.sim import protocol_constants
-from utils import gcell_rules
+from utils import gcell_rules, sleep_rules as _sleep
 from models.quest_event_data import QuestData, EventData
 
 
@@ -200,6 +200,18 @@ class GameModule:
                     self.care_wake_delay_max = max(0, int(data.get("care_wake_delay_max", 0) or 0))
                     # The Digimon Mini's lights (utils.sleep_rules.call_held).
                     self.care_bedtime_lights = bool(data.get("care_bedtime_lights", False))
+                    # What the lights do (utils.sleep_rules): the bedtime
+                    # rule, lights off while awake, lights on while asleep.
+                    self.sleep_rule = data.get("sleep_rule", _sleep.FALLS_ASLEEP)
+                    if self.sleep_rule not in _sleep.SLEEP_RULES:
+                        self.sleep_rule = _sleep.FALLS_ASLEEP
+                    self.lights_off_awake = data.get("lights_off_awake", _sleep.DARK)
+                    if self.lights_off_awake not in _sleep.OFF_AWAKE:
+                        self.lights_off_awake = _sleep.DARK
+                    self.lights_nap_minutes = max(1, int(data.get("lights_nap_minutes", 180) or 180))
+                    self.lights_on_asleep = data.get("lights_on_asleep", _sleep.SLEEPS_ON)
+                    if self.lights_on_asleep not in _sleep.ON_ASLEEP:
+                        self.lights_on_asleep = _sleep.SLEEPS_ON
                     # An untreated sickness or injury's clock runs through
                     # sleep (the Digimon Mini, nhoko: 途中で睡眠に入った場合も
                     # そのままカウント); elsewhere it pauses.
@@ -269,6 +281,20 @@ class GameModule:
                         data.get("care_needs_decay_while_sleeping", False))
                     self.battle_keep_counts_on_evolution = bool(
                         data.get("battle_keep_counts_on_evolution", False))
+                    # The Digimon Twin's care (utils.care_rules; all off by
+                    # default): a sleep disturbance empties Strength, an
+                    # evolution clears a late wake time, the death count of
+                    # care mistakes is per kind, and a Baby I's first hour
+                    # has a fixed sickness and nap.
+                    self.care_disturbance_strength_zero = bool(
+                        data.get("care_disturbance_strength_zero", False))
+                    self.care_wake_delay_clears_on_evolution = bool(
+                        data.get("care_wake_delay_clears_on_evolution", False))
+                    self.death_mistakes_per_kind = bool(
+                        data.get("death_mistakes_per_kind", False))
+                    self.care_baby_sick_minutes = int(data.get("care_baby_sick_minutes", 0) or 0)
+                    self.care_baby_nap_minutes = int(data.get("care_baby_nap_minutes", 0) or 0)
+                    self.care_baby_nap_length = int(data.get("care_baby_nap_length", 0) or 0)
                     # Event Communication: the outcome table is a list of
                     # {outcome, item, chance, cross_version} rows.
                     self.event_communication = bool(
@@ -374,6 +400,19 @@ class GameModule:
                     self.death_stage45_mistake = int(data.get("death_stage45_mistake"))
                     self.death_stage67_mistake = int(data.get("death_stage67_mistake"))
                     self.death_care_mistake = int(data.get("death_care_mistake",999999))
+                    # Battles lost in a row in one form that kill, or that a
+                    # death route (at_death) takes instead: the Mini Xros
+                    # Wars' "losing battle after battle releases the
+                    # DigiXros" (nhoko). 0: none (utils.care_rules.losses_kill).
+                    self.death_losses_in_row = max(0, int(data.get("death_losses_in_row", 0) or 0))
+                    # A death route keeps the pet's sickness or injury (its
+                    # counts and untreated clock start again): the Mini Xros
+                    # Wars' starter "stays sick or injured" (nhoko).
+                    self.death_route_keeps_ailments = bool(data.get("death_route_keeps_ailments", False))
+                    # PvP battles (Versus, DCom, online) count defeat tags
+                    # (`defeat_tag` routes). Off on the Mini Xros Wars, whose
+                    # C Battle "gives no DigiXros, even won" (nhoko).
+                    self.battle_pvp_defeat_tags = bool(data.get("battle_pvp_defeat_tags", True))
                     (self.death_save_by, self.death_save_amount,
                      self.death_save_seconds, self.death_save_chance) = _death_save(data)
                     self.death_old_age = int(data.get("death_old_age",0))
@@ -735,6 +774,13 @@ class GameModule:
                 item_pool=[str(n) for n in entry.get("item_pool") or [] if n] or None,
                 trigger_areas=[int(a) for a in entry.get("trigger_areas") or []] or None,
                 until_friend=bool(entry.get("until_friend", False)),
+                after_event=str(entry.get("after_event", "") or ""),
+                after_event_wins=1 if entry.get("after_event_wins") is None
+                else max(0, int(entry["after_event_wins"])),
+                once=bool(entry.get("once", False)),
+                min_stage=int(entry.get("min_stage", 0) or 0),
+                min_effort=int(entry.get("min_effort", 0) or 0),
+                forms=[str(n) for n in entry.get("forms") or [] if n] or None,
             )
             events.append(event_data)
         return events
@@ -817,7 +863,9 @@ class GameModule:
                 target=str(entry.get("target", "") or ""),
                 journey=str(entry.get("journey", "") or ""),
                 min_stage=int(entry.get("min_stage", 0) or 0),
-                max_stage=int(entry.get("max_stage", 0) or 0)
+                max_stage=int(entry.get("max_stage", 0) or 0),
+                expires_at_midnight=bool(entry.get("expires_at_midnight", False)),
+                counts_on_receive=bool(entry.get("counts_on_receive", False))
             ))
         return items
 

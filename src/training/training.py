@@ -10,7 +10,7 @@ from ui.fx_settings import flashy
 from ui.ui_manager import UIManager
 from ui.components.animated_sprite import AnimatedSprite
 from battle import combat_constants
-from battle.attack_fx import AttackFX
+from battle.attack_fx import AttackFX, look_of, share_look
 import core.constants as constants
 from utils.pet_utils import distribute_pets_evenly, get_training_targets
 from utils.sprite_utils import resize_pet_frame, snap_pet_sprite_size
@@ -372,6 +372,7 @@ class Training:
                 picture.blit(sprite, (x - left, y - top))
             entry = cache[key] = (sprite, picture)
             self.__dict__.setdefault("_shot_meta", {})[id(picture)] = (2, False)
+            share_look(sprite, picture)
         return entry[1]
 
     def critical(self, base, crit=None):
@@ -400,6 +401,7 @@ class Training:
             out.blit(picture, (d, d))
             entry = cache[key] = (source, out)
             self.__dict__.setdefault("_shot_meta", {})[id(out)] = (3, True)
+            share_look(source, out)
         return entry[1]
 
     def critical_for(self, pet, base=None):
@@ -1273,7 +1275,10 @@ class Training:
             return
         sprite, (x, y) = min(self.attack_positions, key=lambda shot: shot[1][0])
         power = max(self.shot_power(shot) for shot, _pos in self.attack_positions)
-        self.fx.hit(int(x) + int(4 * runtime_globals.UI_SCALE), int(y) + sprite.get_height() // 2, power)
+        # ... in the attack's own way (battle.attack_fx.look_of: a red shot
+        # lands in flames, a grey one blows up)
+        self.fx.hit(int(x) + int(4 * runtime_globals.UI_SCALE), int(y) + sprite.get_height() // 2, power,
+                    look=look_of(sprite))
 
     def _shot_speed(self):
         now = pygame.time.get_ticks()

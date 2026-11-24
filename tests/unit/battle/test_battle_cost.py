@@ -46,7 +46,7 @@ class BattleCostTests(unittest.TestCase):
             return pet.battle_block_reason()
 
     def test_a_hunger_cost_of_zero_refuses_a_hungry_pet(self):
-        # DMM, DMRV and PENZ: battles are free, but not on an empty stomach.
+        # DMM, DMVR and PENZ: battles are free, but not on an empty stomach.
         module = _module("Hunger", 0)
         self.assertEqual(self.reason(_pet(hunger=0), module), "hungry")
         self.assertIsNone(self.reason(_pet(hunger=1), module))

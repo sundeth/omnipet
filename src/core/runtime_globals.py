@@ -114,15 +114,18 @@ FONT_SIZE_LARGE = 40
 # --- Scene and State Control ---
 game_state = "boot"
 game_state_update = False
-# When set, SceneConnect opens directly on this view (e.g. "shop_modules")
-# instead of the main menu.  Consumed once, then cleared.
-scene_connect_initial_view = None
+# When set, SceneShop opens inside Omninet's shop on this shelf ("modules"):
+# the egg selection with no module to hatch from. Consumed once.
+shop_start = None
 # When set, SceneBattle opens on this view instead of its main menu:
 # (view name, kwargs), e.g. ("specials", {"module_name": "IC"}) as the
 # training Bonus list's BACK leaves it.  Consumed once, then cleared.
 scene_battle_initial_view = None
-# "bonus": SceneTraining opens on its Bonus list (the iC's minigames), and
-# training_bonus_return is the SceneBattle view (as above) its BACK returns
+#: (module name, shop name): the Shop opens on this one-visit shop (the iC's
+#: DigiShops after a connection) and leaving it closes it.
+shop_visit = None
+# "bonus": SceneTraining opens on the iC's first minigame (BONUS_MODES), and
+# training_bonus_return is the SceneBattle view (as above) its EXIT returns
 # to.  Both consumed once, then cleared.
 scene_training_initial_view = None
 training_bonus_return = None
@@ -140,8 +143,7 @@ strategy_index = 0   # legacy: the scenes keep their own (strategy_by_scene)
 #: "inventory"): owner, 2026-11-08, "make it scene based not global";
 #: read through utils.pet_utils.scene_strategy
 strategy_by_scene = {}
-training_focus = None  # TRAINING_MODES key of the minigame the menu reopens on
-training_bonus_focus = None  # the same for the Bonus list (BONUS_MODES)
+training_focus = None  # the minigame (TRAINING_MODES or BONUS_MODES key) the menu reopens on
 battle_index = {}
 
 # --- Runtime-only Assets and Selections ---
@@ -170,6 +172,10 @@ pet_closeup = None
 # "reward_round"}; the special encounter it starts takes it over
 # (battle.battle_encounter). None otherwise.
 special_run = None
+# The event a battle being started belongs to: {"id", "encounter": [module,
+# area, round]}; the special encounter it starts takes it over, so a win counts
+# for the event chains (utils.event_utils). None otherwise.
+special_event = None
 # A card-battle event being started: {"module", "event_id", "name",
 # "opponent", "opponent_version"}; the battle takes it over and fights that
 # monster (battle.battle_encounter, utils.card_battle). None otherwise.
@@ -196,7 +202,7 @@ default_items = {
         id="default-protein",
         name="Food",
         description="Basic food. Refills hunger.",
-        sprite_name="Protein.png",
+        sprite_name="protein.png",
         module="core",
         effect="status_change",
         status="hunger",
@@ -208,7 +214,7 @@ default_items = {
         id="default-vitamin",
         name="Vitamin",
         description="Basic food. Refills strength.",
-        sprite_name="Vitamin.png",
+        sprite_name="vitamin.png",
         module="core",
         effect="status_change",
         status="strength",

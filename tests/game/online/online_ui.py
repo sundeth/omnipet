@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Driving the online scenes for the tests in this folder (not a test file).
 
-Worker threads in the connect views change views and labels themselves, so
-the tests never run frames while a worker may still be running: they wait
+Worker threads in the online screens (the Shop's stock, the arena's and the
+login's requests) change what they show themselves, so the tests never run frames while a worker may still be running: they wait
 for its effect first (`wait_for`, a bounded wall-clock poll without frames)
 and only then step the game (`env.frames`).
 """
@@ -91,30 +91,49 @@ def type_into(env, game, field, text, release=True):
 
 
 def view(game):
-    """The connect scene's current view name, once that view exists.
+    """The scene's current view name, once that view exists (the Battle
+    scene's views; None on a scene without views).
 
-    SceneConnect._change_view sets the name before it builds the view, and
-    workers call it from their own thread: until the new view object is in
-    place this answers None (and None on any other scene)."""
+    A scene sets the name before it builds the view, and workers may change
+    views from their own thread: until the new view object is in place this
+    answers None."""
     scene = game.scene
     name = getattr(scene, "current_view_name", None)
     current = getattr(scene, "current_view", None)
     if name is None or current is None:
-        return None
-    expected = {"main_menu": "MainMenuView", "shop": "ShopView", "shop_modules": "ShopModulesView",
-                "shop_items": "ShopItemsView", "shop_cosmetics": "ShopCosmeticsView",
-                "shop_gameplay": "ShopGameplayView", "shop_specials": "ShopSpecialsView",
-                "arena": "ArenaView", "arena_rules": "ArenaRulesView",
-                "arena_history": "ArenaHistoryView", "arena_team_creation": "ArenaTeamCreationView",
-                "arena_reclaim": "ArenaReclaimView",
-                "arena_standings": "ArenaStandingsView"}.get(name)
-    if expected and type(current).__name__ != expected:
         return None
     return name
 
 
 def scene_name(game):
     return type(game.scene).__name__
+
+
+def login_tab(env, game, label, frames=2):
+    """Tap the login scene's tab *label* (SIGN IN, REGISTER or LINK)."""
+    from scenes.scene_login import TABS
+    index = [name for name, _phase in TABS].index(label)
+    env.tap(game, game.scene.tabs.screen_rect(index).center)
+    if frames:
+        env.frames(game, frames)
+
+
+def login_messages(game):
+    """What the login scene says: the text its requests gave (LoginFlow's)
+    and the line shown for it (the description bar's)."""
+    scene = game.scene
+    said = [getattr(scene, "_error_text", "") or ""]
+    if getattr(scene, "_message", None):
+        said.append(scene._message[0])
+    bar = getattr(scene, "description_bar", None)
+    if bar is not None:
+        said.append(str(getattr(bar, "text", "")))
+    return said
+
+
+def until_routed(env, game, max_frames=120):
+    """Frames until the login scene has handed over (after its OK!)."""
+    return pump(env, game, lambda: scene_name(game) != "SceneLogin", max_frames)
 
 
 def busy_workers():
@@ -169,24 +188,88 @@ def with_quiet(fn, *a, **k):
         return fn(*a, **k)
 
 
-def connect(env, view_name=None, **kwargs):
-    """A game on the connect scene, opened on *view_name* when given (as
-    `runtime_globals.scene_connect_initial_view` does after a login)."""
-    if view_name:
-        env.rg.scene_connect_initial_view = (view_name, kwargs) if kwargs else view_name
-    game = env.game("connect")
-    env.frames(game, 1)
+# ---------------------------------------------------------------- the Shop
+# The Shop scene (scenes.scene_shop: the Connect scene's successor, 1.1) is a
+# board drawn on one canvas (ui.components.shop_board): the tests move about
+# it as a keyboard player does (A, B, UP/DOWN, L/R) and read what it shows
+# from its stock (scenes.shop_views.stock): a shelf's status and goods, a
+# good's state, count and label, the line the description bar says.
+
+def shop(env, shelf=None, frames=2):
+    """A game on the Shop, inside Omninet's shop on *shelf* ("items",
+    "modules", ...: runtime_globals.shop_start) when given, else on the
+    front. The tests move about it by keys, so the input mode is the
+    keyboard's (as a key press makes it in the game)."""
+    env.rg.INPUT_MODE = env.rg.KEYBOARD_MODE
+    env.rg.shop_start = shelf
+    game = env.game("shop")
+    env.frames(game, frames)
     return game
 
 
-def tap_row(env, game, shop_list, index):
-    """Tap row *index* of a ShopList (or any vertical BaseList)."""
-    env.frames(game, 1)                      # items_rect is laid out on draw
-    r = shop_list.get_item_rect(index)
-    if r is None:
-        raise AssertionError(f"list has no row {index}")
-    env.tap(game, (shop_list.rect.x + r.centerx, shop_list.rect.y + r.centery))
-    env.frames(game, 2)
+def act(env, game, action, frames=16):
+    """A button as the input manager hands it on, then *frames* (a press's
+    action comes when the press is over: ui.press, 0.2 s, 12 frames at the
+    game's 60 a second)."""
+    env.press(game, action)
+    if frames:
+        env.frames(game, frames)
+
+
+def shelf_settled(env, game, timeout=10.0):
+    """Wait until the shelf on screen has its listing (or failed it), and
+    every picture fetch is over."""
+    board = game.scene.board
+    return settle(env, game, lambda: board.shelf.status in ("ready", "failed"), timeout)
+
+
+def open_shelf(env, game, key, timeout=10.0):
+    """Inside Omninet's shop: R until shelf *key* is on screen, loaded."""
+    board = game.scene.board
+    for _ in range(len(board.secs)):
+        if board.shelf.key == key:
+            break
+        act(env, game, "R", frames=2)
+    if board.shelf.key != key:
+        raise AssertionError(f"no shelf {key!r}")
+    return shelf_settled(env, game, timeout)
+
+
+def goods(game):
+    return [good.name for good in game.scene.board.shelf.goods]
+
+
+def pick(env, game, name):
+    """DOWN / UP along the shelf until *name* is the good shown large."""
+    board = game.scene.board
+    names = goods(game)
+    if name not in names:
+        raise AssertionError(f"{name!r} is not on the shelf; have {names}")
+    want = names.index(name)
+    for _ in range(len(names) * 2):
+        if board.i == want:
+            break
+        act(env, game, "DOWN" if board.i < want else "UP", frames=2)
+    if board.i != want:
+        raise AssertionError(f"could not reach {name!r}")
+    return board.good
+
+
+def press_good(env, game):
+    """A on the shown good's button; BUY's panel, when it asks, answered BUY.
+    Returns the good (its worker may still be running)."""
+    board = game.scene.board
+    good = board.good
+    act(env, game, "A")
+    if board.panel is not None:
+        act(env, game, "A")             # the panel opens on BUY
+    return good
+
+
+def shop_line(game):
+    """What the Shop says now: the stock's last line, else the bar's."""
+    scene = game.scene
+    return scene.stock.line or scene.board.describe()
 
 
 def tap_pet(env, game, selector, index):
@@ -209,13 +292,3 @@ def freezer_pets(env):
     with open(path, "rb") as f:
         pages = pickle.load(f) or []
     return [p for page in pages for p in (getattr(page, "pets", None) or [])]
-
-
-def detail_settled(env, game, shop_view, timeout=10.0):
-    """Wait until a shop detail's background sprite fetches (the module
-    logo) have landed: a late logo rebuilds the whole detail view."""
-    item = shop_view.selected_item
-    ok = wait_for(lambda: not getattr(item, "_logo_fetching", False)
-                  and not getattr(item, "_sprite_fetching", False), timeout)
-    env.frames(game, 1)
-    return ok

@@ -12,6 +12,10 @@ still, drawn at 1x and scaled whole:
     dots     a dot every 8 px: an LCD's unlit pixels (the default)
     grid     small crosses every 16 px, a storage grid (the inventory)
     hatch    dotted diagonals every 16 px, the banners' own (training)
+    chevron  small chevrons every 16 px pointing ahead, the title bar's own
+             (battle)
+    rules    a page's faint rules every 12 px (the Library)
+    eggs     a small egg's outline every 32 px (the egg selection)
 
 It costs nothing a frame: the frame's Background component draws it once into
 the static UI layer. A component that fills its own background (the item
@@ -25,7 +29,7 @@ from ui import pixel_art
 from ui.scene_palette import scene_palette
 from ui.ui_constants import BASE_RESOLUTION
 
-MOTIFS = ("dots", "grid", "hatch")
+MOTIFS = ("dots", "grid", "hatch", "chevron", "rules", "shelves", "eggs")
 #: How far the motif's tone stands from the background, toward the panel's
 DEPTH = 0.2
 _cache = {}
@@ -52,6 +56,29 @@ def _paint(surface, motif, tone, faint):
         for x in range(-h + 8, w, 16):
             for y in range(0, h, 4):
                 surface.fill(faint, (x + y, y, 1, 1))
+    elif motif == "chevron":
+        for y in range(6, h, 16):
+            for x in range(6, w, 16):
+                for i in range(3):
+                    surface.fill(tone, (x + i, y + i, 1, 1))
+                    surface.fill(tone, (x + i, y + 4 - i, 1, 1))
+    elif motif == "shelves":
+        # The Shop's: shelf boards with their brackets
+        for y in range(16, h - 16, 16):
+            surface.fill(tone, (0, y, w, 1))
+            for x in range(8, w, 32):
+                surface.fill(tone, (x, y + 1, 1, 2))
+    elif motif == "rules":
+        for y in range(34, h - 16, 12):
+            surface.fill(tone, (0, y, w, 1))
+    elif motif == "eggs":
+        # The egg selection's: a small egg's outline every 32 px, rows offset
+        for y in range(36, h - 8, 32):
+            for x in range(12 + (16 if (y // 32) % 2 else 0), w, 32):
+                surface.fill(tone, (x + 1, y, 1, 1))
+                surface.fill(tone, (x, y + 1, 1, 2))
+                surface.fill(tone, (x + 2, y + 1, 1, 2))
+                surface.fill(tone, (x + 1, y + 3, 1, 1))
     else:
         for y in range(4, h, 8):
             for x in range(4, w, 8):

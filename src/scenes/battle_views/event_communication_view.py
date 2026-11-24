@@ -35,6 +35,12 @@ pet's 16 dots are its 48-pixel sprite), each name with optional frames
                                  the item (TWIN: Clockmon with the Timer)
     event_hit_<item sprite>      what plays where it lands, in place of the
                                  pet eating it (TWIN: the Bomb's explosion)
+    event_after_<item sprite>    what is left after it (TWIN: the flat shape
+                                 after the Bomb, not drawn yet: nothing shows)
+
+Every step plays at the devices' pace (the timing constants below, measured
+frame by frame on the owner's videos; utilities/TWIN/event_viewer.py plays
+any Event beside those measurements).
 
 A Feed item is the module's ``items/<sprite>.png``, eaten through its
 ``_anim`` strip when it has one. With any of the module's art the stage is
@@ -42,6 +48,10 @@ an LCD panel (the colour of the iC minigames'), dark while Azulongmon
 crosses it as the Twin's screens are; black-dot art is lit there. Without
 it: the meat is the Vitamin's strip, the Sandbag the bag, an item without a
 picture the gift box, Azulongmon its monster sprite.
+
+UI rework 3.0 (2026-11-21, battle_rest_mockups.py, EVENT): on the Battle
+scene's frame, whose BACK leaves. The stage is a plate holding the LCD; the
+result is written on a plate under it, AGAIN beside it.
 """
 import os
 
@@ -50,59 +60,147 @@ import pygame
 from core import game_globals, runtime_globals
 import core.constants as constants
 from models.animation import PetFrame
-from ui.components.background import Background
+from ui import library_kit as kit
+from ui import pixel_art
 from ui.components.button import Button
+from ui.components.frame_button import FrameButton
 from ui.components.label import Label
 from ui.components.pet_selector import PetSelector
-from ui.components.title_scene import TitleScene
 from ui.components.versus_display import VersusDisplay
 from ui.ui_constants import BASE_RESOLUTION
 from utils import event_communication as events
 from utils.asset_utils import image_load
 from utils.module_utils import get_module
-from utils.pygame_utils import blit_with_cache
+from utils.pygame_utils import blit_with_cache, rle_accelerate
 
-#: Phase lengths in seconds (the device's: ACCESS ~3 s, OK! ~1 s, Meat and
-#: Sandbag ~4.5 s, a Feed 5-7, Azulongmon ~13; shortened here).
-ACCESS_SECONDS = 1.5
-OK_SECONDS = 0.8
-SHOW_SECONDS = {"item": 5.0, "egg": 7.5}
-DEFAULT_SHOW_SECONDS = 4.0
-#: A Feed: the item comes down, then is eaten (or its hit frames play).
-DROP_SECONDS = 1.2
-EAT_SECONDS = 2.4
+#: The devices' pace, in seconds, measured frame by frame on the owner's two
+#: videos (TWIN_RESEARCH, "Event timings, measured (2026-11-24)"; owner,
+#: 2026-11-24: "in sync with the devices"). The device's ACCESS lasts until
+#: the link is made (1.55-1.8 s after the second device's press); OK! 1.23.
+ACCESS_SECONDS = 1.6
+OK_SECONDS = 1.23
+#: A Digimon's two frames alternate every half second, as the devices' do.
+POSE_SECONDS = 0.5
+#: The Giant Meat and the Sandbag: each step of the art (event_food_1..3,
+#: event_train_1..3) and how long it stays. The Sandbag is punched three
+#: times, (start, end) of each punch; the Meat eaten throughout.
+FOOD_STEPS = (1.5, 2.0, 2.0)
+TRAIN_STEPS = (1.5, 1.25, 2.0)
+TRAIN_HITS = ((0.5, 0.75), (1.25, 1.5), (2.0, 2.75))
+#: A Feed item eaten in place (the Apple, the Medicine...): it falls in three
+#: places (each one's start), is bitten at each EAT_BITES, the Digimon
+#: cheers from EAT_CHEER; EAT_SECONDS in all.
+FALL_STEPS = (0.0, 0.27, 0.5)
+EAT_BITES = (1.0, 2.0)
+EAT_CHEER = 3.0
+EAT_SECONDS = 3.5
+#: An item with an event_drop art (the Timer: Clockmon) comes down in its
+#: Digimon's place, a dot at a time, stays, then the Digimon cheers: CHEER
+#: gives each pose's start.
+DESCEND_SECONDS = 2.13
+DESCEND_DOTS = 16
+DROP_HOLD_SECONDS = 2.0
+CHEER = ((0.0, "idle"), (0.5, "happy"), (1.13, "idle"), (1.63, "happy"), (2.27, "idle"),
+         (2.77, "happy"))
+CHEER_SECONDS = 3.37
+#: An item with an event_hit art (the Bomb): it flies in, explodes in its
+#: Digimon's place, then what is left stays (event_after_<sprite>, if drawn).
+FLIGHT_SECONDS = 2.05
 HIT_SECONDS = 2.0
+AFTER_SECONDS = 3.0
+#: Azulongmon: its halves still, then the screens dark, where it shows lit
+#: three times, rising (EGG_RISES), each after a dark pause; then the
+#: Digimon come up from below as the Special Digitama comes down, in
+#: EGG_ARRIVE_STEPS, and they cheer beside it.
+EGG_HALVES = 2.0
+EGG_DARK = 0.5
+EGG_LIT = 1.0
+EGG_RISES = (0.0, 0.6, 1.0)
+EGG_ARRIVE = 2.0
+EGG_ARRIVE_STEPS = 4
+EGG_CHEER = 5.0
+#: An Event with no outcome (no device draws one)
+NOTHING_SECONDS = 2.0
 
 
 def _frames(seconds):
     """*seconds* in frames at the current frame rate (a setting)."""
-    return max(1, int(seconds * constants.FRAME_RATE))
+    return max(1, int(round(seconds * constants.FRAME_RATE)))
 
 
-def _show_frames(outcome):
-    return _frames(SHOW_SECONDS.get(outcome, DEFAULT_SHOW_SECONDS))
+def _egg_dark_seconds():
+    return EGG_DARK + len(EGG_RISES) * (EGG_LIT + EGG_DARK)
+
+
+def _feed_seconds(kind):
+    """How long one pet's part of a Random Feed lasts: *kind* "drop", "hit"
+    or "eat"."""
+    if kind == "drop":
+        return DESCEND_SECONDS + DROP_HOLD_SECONDS + CHEER_SECONDS
+    if kind == "hit":
+        return FLIGHT_SECONDS + HIT_SECONDS + AFTER_SECONDS
+    return EAT_SECONDS
+
+
+def _show_seconds(outcome, kinds=()):
+    """The outcome's animation; a Feed's is its longest part (*kinds*)."""
+    if outcome == "fill_hunger":
+        return sum(FOOD_STEPS)
+    if outcome == "fill_strength":
+        return sum(TRAIN_STEPS)
+    if outcome == "item":
+        return max([_feed_seconds(kind) for kind in kinds] or [EAT_SECONDS])
+    if outcome == "egg":
+        return EGG_HALVES + _egg_dark_seconds() + EGG_ARRIVE + EGG_CHEER
+    return NOTHING_SECONDS
+
+
+def _show_frames(outcome, kinds=()):
+    return _frames(_show_seconds(outcome, kinds))
+
+
+def _at(starts, seconds):
+    """The index of the last of *starts* at or before *seconds*."""
+    index = 0
+    for number, start in enumerate(starts):
+        if seconds >= start:
+            index = number
+    return index
+
+
+def _step_at(lengths, seconds):
+    """(index, seconds into it) of the step of *lengths* playing at *seconds*."""
+    start = 0.0
+    for index, length in enumerate(lengths):
+        if seconds < start + length or index == len(lengths) - 1:
+            return index, seconds - start
+        start += length
+    return 0, seconds
 
 #: The stage, in base pixels: the two sides face each other over the
 #: outcome, their halves standing for the two devices' screens. The front
 #: row's feet are on GROUND; more rows stand behind it, up to STAGE_TOP.
-PANEL_X, PANEL_W = 12, 216
-PANEL_TOP, PANEL_BOTTOM = 70, 150    # one row
-STAGE_TOP = 34
-GROUND = 144
+PANEL_X, PANEL_W = 10, 220
+PANEL_TOP, PANEL_BOTTOM = 31, 151
+STAGE_TOP = 31
+GROUND = 147
+#: The plate round the LCD, the result's plate and AGAIN (1x)
+STAGE_PLATE = (6, 27, 228, 128)
+RESULT_PLATE = (6, 160, 150, 60)
+AGAIN_RECT = (162, 180, 72)
 ROW_STEP = 52
 PET_BOX = 48
 LEFT_X, RIGHT_X, MIDDLE_X = 48, 192, 120
 #: Where each side's Feed item and Special Digitama land, beside its pet.
 SPOT_X = (96, 144)
 #: The centre of each device's half of the panel.
-HALF_X = (66, 174)
+HALF_X = (65, 175)
 #: The LCD the art is drawn on (training.ic_minigame.LCD_COLOUR), and the
 #: Twin's screen when Azulongmon darkens it.
 LCD_COLOUR = (224, 243, 237)
 LCD_DARK = (24, 30, 29)
-#: Result lines and the buttons under them.
-RESULT_Y = 162
-BUTTON_W, BUTTON_H, BUTTON_Y = 75, 20, 220
+#: The buttons of the screen that picks who links.
+BUTTON_W, BUTTON_H = 75, 20
 
 
 def _load(path):
@@ -141,13 +239,20 @@ def _lit(surface):
 
 
 def _step(frames, elapsed, length):
-    """The frame of *frames* played once over *length* frames."""
-    return frames[min(len(frames) - 1, max(0, elapsed) * len(frames) // max(1, length))]
+    """The frame of *frames* played once over *length* (*elapsed* in the same
+    unit: frames or seconds)."""
+    if length <= 0:
+        return frames[-1]
+    return frames[min(len(frames) - 1, int(max(0, elapsed) * len(frames) / length))]
 
 
 class EventCommunicationView:
-    def __init__(self, ui_manager, change_view_callback, module_name=None, link=None):
-        self.ui_manager = ui_manager
+    TITLE = "EVENT"
+    HAS_BACK = True
+
+    def __init__(self, scene, change_view_callback, module_name=None, link=None, start_with=None):
+        self.scene = scene
+        self.ui_manager = scene.ui_manager
         self.change_view = change_view_callback
         self.module_name = module_name
         self.module = get_module(module_name) if module_name else None
@@ -163,16 +268,16 @@ class EventCommunicationView:
         self.group = []
         self.left, self.right = [], []
 
-        self.background = None
-        self.title_scene = None
         self.versus_display = None
         self.pet_selector = None
         self.info_label = None
         self.start_button = None
-        self.back_button = None
         self.again_button = None
         self.big_label = None
+        #: The result's lines (events.describe), written on their plate
         self.result_labels = []
+        self._plates = None
+        self._plate_key = None
 
         self._props = {}
         self._art = {}
@@ -182,33 +287,30 @@ class EventCommunicationView:
             self._setup_link(*link)
         else:
             self._setup_ui()
+            # From the LINK tab's EVENT screen (link_event_view, UI rework
+            # 3.0): the group is chosen there; the Event plays at once
+            if start_with:
+                self.group = [pet for pet in start_with if pet in self.pets]
+                self._run()
 
     # ------------------------------------------------------------------ setup
 
-    def _setup_frame(self):
-        size = BASE_RESOLUTION
-        self.background = Background(size, size)
-        self.background.set_regions([(0, size, "black")])
-        self.ui_manager.add_component(self.background)
-        self.title_scene = TitleScene(0, 9, "EVENT")
-        self.ui_manager.add_component(self.title_scene)
+    @property
+    def back_button(self):
+        """The frame's BACK."""
+        return self.scene.back_button
 
     def _eligible(self):
         return [i for i, pet in enumerate(self.pets) if events.block_reason(pet) is None]
 
     def _setup_ui(self):
         size = BASE_RESOLUTION
-        self._setup_frame()
         self.versus_display = VersusDisplay((size - 160) // 2, 40, 160, 80)
         self.ui_manager.add_component(self.versus_display)
 
         buttons_y = 130
-        gap = 10
-        left = (size - 2 * BUTTON_W - gap) // 2
-        self.back_button = Button(left, buttons_y, BUTTON_W, BUTTON_H + 5, "BACK", self._on_back)
-        self.start_button = Button(left + BUTTON_W + gap, buttons_y, BUTTON_W, BUTTON_H + 5,
+        self.start_button = Button((size - BUTTON_W) // 2, buttons_y, BUTTON_W, BUTTON_H + 5,
                                    "START", self._on_start, enabled=False)
-        self.ui_manager.add_component(self.back_button)
         self.ui_manager.add_component(self.start_button)
 
         self.pet_selector = PetSelector(10, buttons_y + BUTTON_H + 10, size - 20, 50)
@@ -236,7 +338,6 @@ class EventCommunicationView:
 
     def _setup_link(self, pet, result, twin_is_l):
         """A link with a real Twin, done in the DCom view: play it."""
-        self._setup_frame()
         self.group = [pet]
         self.left, self.right = [pet], []
         self.result = result
@@ -325,7 +426,7 @@ class EventCommunicationView:
         self.result = events.run(self.group, self.module, log=runtime_globals.game_console.log)
         self.left, self.right = events.sides(self.group, self.module)
         self._remove(self.versus_display, self.pet_selector, self.info_label, self.start_button,
-                     self.back_button, self.again_button, self.big_label, *self.result_labels)
+                     self.again_button, self.big_label)
         self.again_button = None
         self.big_label = None
         self.result_labels = []
@@ -347,22 +448,14 @@ class EventCommunicationView:
         self.big_label = None
         runtime_globals.game_sound.play("happy" if self.result and self.result.outcome != "nothing"
                                         else "menu")
-        lines = events.describe(self.result, self.group)
-        # Up to six lines or so (a Feed of several, a sickness, a Burpmon)
-        # above the buttons.
-        step = 14 if len(lines) <= 3 else max(8, (BUTTON_Y - 4 - RESULT_Y) // len(lines))
-        for line_no, line in enumerate(lines):
-            label = Label(BASE_RESOLUTION // 2, RESULT_Y + line_no * step, line, center=True)
-            self.result_labels.append(label)
-            self.ui_manager.add_component(label)
-        gap = 10
-        left = (BASE_RESOLUTION - 2 * BUTTON_W - gap) // 2
-        self.again_button = Button(left, BUTTON_Y, BUTTON_W, BUTTON_H, "AGAIN", self._on_again,
-                                   enabled=self._again_enabled())
-        self.back_button = Button(left + BUTTON_W + gap, BUTTON_Y, BUTTON_W, BUTTON_H,
-                                  "BACK", self._on_back)
+        self.result_labels = events.describe(self.result, self.group)
+        x, y, width = AGAIN_RECT
+        self.again_button = FrameButton(x, y, width, "AGAIN", callback=self._on_again)
+        self.again_button.centered = True
+        self.again_button.label_role = "icon"
+        self.again_button.description = "Link them once more"
+        self.again_button.set_enabled(self._again_enabled())
         self.ui_manager.add_component(self.again_button)
-        self.ui_manager.add_component(self.back_button)
         self.ui_manager.set_focused_component(
             self.again_button if self.again_button.enabled else self.back_button)
 
@@ -374,9 +467,11 @@ class EventCommunicationView:
         else:
             self._run()
 
-    def _on_back(self):
-        runtime_globals.game_sound.play("cancel")
-        self.change_view("specials", module_name=self.module_name)
+    def on_back(self):
+        """The frame's BACK: to the EVENT screen (link_event_view), where it
+        is chosen. The Event has already happened, so leaving loses nothing."""
+        self.change_view("event", module_name=self.module_name)
+        return True
 
     # ------------------------------------------------------------------ art
 
@@ -386,10 +481,10 @@ class EventCommunicationView:
             return
         for name in ("event_access", "event_ok", "event_food", "event_train", "event_special_egg"):
             self._art[name] = self._named_frames(name)
-        self._props["meat"] = _strip(_load(os.path.join("assets", "items", "Vitamin_anim.png")), 4)
-        self._props["bag"] = [s for s in (_load(os.path.join("assets", "Bag1.png")),
-                                          _load(os.path.join("assets", "Bag2.png"))) if s]
-        self._props["gift"] = _load(os.path.join("assets", "Gift.png"))
+        self._props["meat"] = _strip(_load(os.path.join("assets", "items", "vitamin_anim.png")), 4)
+        self._props["bag"] = [s for s in (_load(os.path.join("assets", "minigames", "common", "bag1.png")),
+                                          _load(os.path.join("assets", "minigames", "common", "bag2.png"))) if s]
+        self._props["gift"] = _load(os.path.join("assets", "pet", "gift.png"))
         if not self._art["event_special_egg"]:
             self._props["dragon"] = self._monster_frame("Azulongmon")
         self._props["eggs"] = {}
@@ -446,10 +541,12 @@ class EventCommunicationView:
         return None
 
     def _feed(self, name):
-        """A Feed item's pictures: {"icon", "eat" (frames), "drop", "hit"}."""
+        """A Feed item's pictures: {"icon", "eat" (frames), "drop", "hit",
+        "after"} and its "kind": "drop" (it comes down in the Digimon's
+        place), "hit" (it explodes there) or "eat" (eaten in place)."""
         key = ("item", name)
         if key not in self._props:
-            feed = {"icon": None, "eat": [], "drop": [], "hit": []}
+            feed = {"icon": None, "eat": [], "drop": [], "hit": [], "after": []}
             from utils.inventory_utils import get_item_by_name
             item = get_item_by_name(self.module_name, name) if name else None
             sprite = os.path.splitext(item.sprite_name)[0] if item is not None and item.sprite_name else ""
@@ -459,9 +556,64 @@ class EventCommunicationView:
                 feed["eat"] = _strip(_load(os.path.join(folder, sprite + "_anim.png")), 4)
                 feed["drop"] = self._named_frames(f"event_drop_{sprite}")
                 feed["hit"] = self._named_frames(f"event_hit_{sprite}")
+                feed["after"] = self._named_frames(f"event_after_{sprite}")
             feed["icon"] = feed["icon"] or self._props.get("gift")
+            feed["kind"] = "drop" if feed["drop"] else ("hit" if feed["hit"] else "eat")
             self._props[key] = feed
         return self._props[key]
+
+    def _feed_kinds(self):
+        """The kind of each pet's part of this Feed."""
+        if not self.result or self.result.outcome != "item":
+            return ()
+        return tuple(self._feed(self._item_of(pet))["kind"] for pet in self.group)
+
+    def _show_seconds(self):
+        outcome = self.result.outcome if self.result else "nothing"
+        return _show_seconds(outcome, self._feed_kinds())
+
+    def timeline(self):
+        """The outcome's steps, seconds from its start: a list of rows, each
+        [(name, start, end)] (a Feed: a row a kind of part). Read by the Event
+        viewer (utilities/TWIN/event_viewer.py); the drawing keeps the same
+        constants."""
+        outcome = self.result.outcome if self.result else "nothing"
+        if outcome in ("fill_hunger", "fill_strength"):
+            lengths = FOOD_STEPS if outcome == "fill_hunger" else TRAIN_STEPS
+            row, start = [], 0.0
+            for number, length in enumerate(lengths, 1):
+                row.append((f"step {number}", start, start + length))
+                start += length
+            rows = [row]
+            if outcome == "fill_strength":
+                rows.append([("punch", a, b) for a, b in TRAIN_HITS])
+            return rows
+        if outcome == "item":
+            rows = []
+            for name in dict.fromkeys(self._item_of(pet) for pet in self.group):
+                kind = self._feed(name)["kind"]
+                if kind == "drop":
+                    a, b = DESCEND_SECONDS, DESCEND_SECONDS + DROP_HOLD_SECONDS
+                    rows.append([(f"{name}: comes down", 0.0, a), ("stays", a, b),
+                                 ("cheer", b, b + CHEER_SECONDS)])
+                elif kind == "hit":
+                    a, b = FLIGHT_SECONDS, FLIGHT_SECONDS + HIT_SECONDS
+                    rows.append([(f"{name}: flies in", 0.0, a), ("explodes", a, b),
+                                 ("after", b, b + AFTER_SECONDS)])
+                else:
+                    rows.append([(f"{name}: falls", 0.0, FALL_STEPS[-1]), ("lies", FALL_STEPS[-1], EAT_BITES[0]),
+                                 ("eaten", EAT_BITES[0], EAT_CHEER), ("cheer", EAT_CHEER, EAT_SECONDS)])
+            return rows
+        if outcome == "egg":
+            dark = EGG_HALVES + _egg_dark_seconds()
+            row = [("halves", 0.0, EGG_HALVES)]
+            start = EGG_HALVES + EGG_DARK
+            for number in range(len(EGG_RISES)):
+                row.append((f"lit {number + 1}", start, start + EGG_LIT))
+                start += EGG_LIT + EGG_DARK
+            row += [("arrive", dark, dark + EGG_ARRIVE), ("cheer", dark + EGG_ARRIVE, dark + EGG_ARRIVE + EGG_CHEER)]
+            return [row]
+        return [[("idle", 0.0, NOTHING_SECONDS)]]
 
     def _special_egg(self, pet):
         """The Special Digitama of *pet*'s device (TWIN: L 3, R 4)."""
@@ -497,8 +649,7 @@ class EventCommunicationView:
 
     def _panel(self):
         """The LCD's (x, y, w, h) in base pixels."""
-        top = min(PANEL_TOP, self._ground(self._rows() - 1) - PET_BOX - 6)
-        return PANEL_X, top, PANEL_W, PANEL_BOTTOM - top
+        return PANEL_X, PANEL_TOP, PANEL_W, PANEL_BOTTOM - PANEL_TOP
 
     def _panel_rect(self):
         x, y, w, h = self._panel()
@@ -581,9 +732,54 @@ class EventCommunicationView:
                 self._draw_pet(surface, pet, side, row, frame)
         self._draw_partner(surface)
 
+    def _draw_plates(self, surface):
+        """The stage's and the result's plates: what the result says, or how
+        far the Event is. Composed at 1x, only when that changes."""
+        total = _frames(ACCESS_SECONDS) + _frames(OK_SECONDS) + _frames(self._show_seconds())
+        done = {"access": 0, "ok": _frames(ACCESS_SECONDS),
+                "show": _frames(ACCESS_SECONDS) + _frames(OK_SECONDS)}.get(self.phase, total) + (
+            self.timer if self.phase != "result" else 0)
+        step = min(8, done * 8 // max(1, total))
+        key = (self.phase == "result", step, tuple(self.result_labels))
+        if key != self._plate_key:
+            self._plate_key = key
+            P = kit.palette(self.ui_manager)
+            canvas = pygame.Surface((BASE_RESOLUTION, RESULT_PLATE[1] + RESULT_PLATE[3]), pygame.SRCALPHA)
+            kit.plate(canvas, STAGE_PLATE, P)
+            result = kit.plate(canvas, RESULT_PLATE, P)
+            if self.phase == "result":
+                lines = self.result_labels
+                pitch = min(14, (result.h - 8) // max(1, len(lines)))
+                y = result.y + (result.h - pitch * len(lines)) // 2 + 2
+                for number, line in enumerate(lines):
+                    kit.T(canvas, line, result.x + 8, y + number * pitch, P["title"] if number == 0 else P["text"],
+                          maxw=result.w - 14)
+            else:
+                kit.segments(canvas, result.x + 10, result.centery - 2, result.w - 20, 4, 8, step, P, P["title"])
+            self._plates = rle_accelerate(pixel_art.upscale(canvas, max(1, int(self.ui_manager.ui_scale))))
+        x, y = self.ui_manager.scale_position(0, 0)
+        surface.blit(self._plates, (int(x), int(y)))
+
+    @staticmethod
+    def _pose(name, seconds):
+        """The pet frame of pose *name* at *seconds*: the two frames of a pose
+        alternate every POSE_SECONDS, as the devices' do; "happy" and "still"
+        hold one."""
+        beat = int(seconds / POSE_SECONDS) % 2
+        if name == "eat":
+            return PetFrame.EAT1.value if beat == 0 else PetFrame.EAT2.value
+        if name == "hit":
+            return PetFrame.ATK1.value
+        if name == "happy":
+            return PetFrame.HAPPY.value
+        if name == "still":
+            return PetFrame.IDLE1.value
+        return PetFrame.IDLE1.value if beat == 0 else PetFrame.IDLE2.value
+
     def draw(self, surface):
         if self.phase == "select" or not self.group:
             return
+        self._draw_plates(surface)
         if self.phase in ("access", "ok"):
             screen = self._art.get("event_access" if self.phase == "access" else "event_ok")
             if screen:
@@ -593,131 +789,185 @@ class EventCommunicationView:
                     self._blit(surface, screen[0], (half, y + h // 2))
             return
         outcome = self.result.outcome if self.result else "nothing"
-        t = self.timer if self.phase == "show" else 10 ** 6
-        beat = (t // _frames(0.25)) % 2
-        frames = {
-            "idle": PetFrame.IDLE1.value if beat == 0 else PetFrame.IDLE2.value,
-            "happy": PetFrame.HAPPY.value if beat == 0 else PetFrame.IDLE1.value,
-            "eat": PetFrame.EAT1.value if beat == 0 else PetFrame.EAT2.value,
-            "hit": PetFrame.ATK1.value if beat == 0 else PetFrame.ATK2.value,
-        }
-
         if self.phase == "result":
             if self.lcd:
                 self._draw_panel(surface)
-            self._draw_everyone(surface, frames["happy"])
+            self._draw_everyone(surface, self._pose("happy", 0))
             return
 
+        seconds = self.timer / constants.FRAME_RATE
         clip = surface.get_clip()
         if self.lcd:
             # What falls in comes from above the LCD's edge.
             surface.set_clip(self._panel_rect())
         try:
-            self._draw_show(surface, outcome, t, _show_frames(outcome), beat, frames)
+            self._draw_show(surface, outcome, seconds)
         finally:
             surface.set_clip(clip)
 
-    def _draw_show(self, surface, outcome, t, show, beat, frames):
+    def _draw_show(self, surface, outcome, seconds):
         if outcome == "egg":
-            self._draw_egg(surface, t, show, frames)
+            self._draw_egg(surface, seconds)
             return
         if self.lcd:
             self._draw_panel(surface)
-        rows = range(self._rows() - 1, -1, -1)
         if outcome in ("fill_hunger", "fill_strength"):
-            art = self._art.get("event_food" if outcome == "fill_hunger" else "event_train")
-            for row in rows:
-                ground = self._ground(row)
-                if art:
-                    self._blit(surface, _step(art, t, show), (MIDDLE_X, ground), bottom=True)
-                elif outcome == "fill_hunger" and self._props.get("meat"):
-                    self._blit(surface, _step(self._props["meat"], t, show),
-                               (MIDDLE_X, ground - 24), 40)
-                elif outcome == "fill_strength" and self._props.get("bag"):
-                    bags = self._props["bag"]
-                    self._blit(surface, bags[beat % len(bags)], (MIDDLE_X, ground - 24), 48)
-            self._draw_everyone(surface, frames["eat" if outcome == "fill_hunger" else "hit"])
+            self._draw_fill(surface, outcome, seconds)
         elif outcome == "item":
-            hidden = []
-            poses = {}
+            hidden, poses = [], {}
             for pet, side, row in self._members():
-                pose, shown = self._draw_feed(surface, pet, side, row, t, beat, frames)
+                pose = self._draw_feed(surface, pet, side, row, seconds)
                 poses[id(pet)] = pose
-                if not shown:
+                if pose is None:
                     hidden.append(pet)
             for pet, side, row in self._members():
                 if pet not in hidden:
                     self._draw_pet(surface, pet, side, row, poses[id(pet)])
             self._draw_partner(surface)
         else:
-            self._draw_everyone(surface, frames["idle"])
+            self._draw_everyone(surface, self._pose("idle", seconds))
 
-    def _draw_feed(self, surface, pet, side, row, t, beat, frames):
-        """One pet's part of a Random Feed; returns its frame and whether it
-        shows (an explosion hides it)."""
+    def _draw_fill(self, surface, outcome, seconds):
+        """The Giant Meat or the Sandbag between the two sides, a step of its
+        art at a time; the Meat is eaten throughout, the Sandbag punched three
+        times. At the last step one side has gone, the other cheers beside
+        what is left (the devices: one screen keeps both, the other shows only
+        the edge; which one keeps them varies: the left side here)."""
+        hunger = outcome == "fill_hunger"
+        lengths = FOOD_STEPS if hunger else TRAIN_STEPS
+        index, _ = _step_at(lengths, seconds)
+        last = index == len(lengths) - 1
+        art = self._art.get("event_food" if hunger else "event_train")
+        for row in range(self._rows() - 1, -1, -1):
+            ground = self._ground(row)
+            if art:
+                picture = art[min(index, len(art) - 1)] if len(art) == len(lengths) else \
+                    _step(art, seconds, sum(lengths))
+                self._blit(surface, picture, (MIDDLE_X, ground), bottom=True)
+            elif hunger and self._props.get("meat"):
+                meat = self._props["meat"]
+                self._blit(surface, meat[min(len(meat) - 1, index * len(meat) // len(lengths))],
+                           (MIDDLE_X, ground - 24), 40)
+            elif not hunger and self._props.get("bag"):
+                bags = self._props["bag"]
+                punched = any(a <= seconds < b for a, b in TRAIN_HITS)
+                self._blit(surface, bags[1 if punched and len(bags) > 1 else 0], (MIDDLE_X, ground - 24), 48)
+        if last:
+            pose = self._pose("happy", seconds)
+            for pet, side, row in self._members():
+                if side == 0:
+                    self._draw_pet(surface, pet, side, row, pose)
+            return
+        if hunger:
+            pose = self._pose("eat", seconds)
+        else:
+            pose = self._pose("hit" if any(a <= seconds < b for a, b in TRAIN_HITS) else "still", seconds)
+        self._draw_everyone(surface, pose)
+
+    def _draw_feed(self, surface, pet, side, row, seconds):
+        """One pet's part of a Random Feed, by its item's kind; returns the
+        pet's frame, None when the pet is not shown (Clockmon or the explosion
+        in its place). A part over before the others leaves the pet idle (its
+        device is back at the menu)."""
         feed = self._feed(self._item_of(pet))
-        drop_length = _frames(DROP_SECONDS)
-        spot = (SPOT_X[side], self._ground(row))
-        if feed["drop"]:
-            # It comes down and stays (Clockmon), in its own steps.
-            y = self._falling(row, min(1.0, t / drop_length))
-            self._blit(surface, feed["drop"][beat % len(feed["drop"])], (spot[0], y),
-                       PET_BOX, bottom=True)
-            return (frames["happy"] if t >= drop_length else frames["idle"]), True
-        if t < drop_length:
-            self._blit(surface, feed["icon"], (spot[0], self._falling(row, t / drop_length)),
-                       PET_BOX, bottom=True)
-            return frames["idle"], True
-        landed = t - drop_length
-        if feed["hit"]:
-            if landed < _frames(HIT_SECONDS):
-                picture = _step(feed["hit"], landed, _frames(HIT_SECONDS))
-                self._blit(surface, picture, (HALF_X[side], self._ground(row)), bottom=True)
-                return frames["idle"], False
-            return frames["happy"], True
-        if landed < _frames(EAT_SECONDS):
-            picture = (_step(feed["eat"], landed, _frames(EAT_SECONDS)) if feed["eat"]
-                       else feed["icon"])
+        kind = feed["kind"]
+        ground = self._ground(row)
+        spot = (SPOT_X[side], ground)
+        if seconds >= _feed_seconds(kind):
+            return self._pose("idle", seconds)
+        if kind == "drop":
+            # Clockmon comes down in the Digimon's place a dot at a time,
+            # stays, then the Digimon cheers.
+            if seconds < DESCEND_SECONDS + DROP_HOLD_SECONDS:
+                steps = int(min(seconds, DESCEND_SECONDS) / DESCEND_SECONDS * DESCEND_DOTS)
+                self._blit(surface, feed["drop"][0], (HALF_X[side], self._falling(row, steps / DESCEND_DOTS)),
+                           PET_BOX, bottom=True)
+                return None
+            cheer = seconds - DESCEND_SECONDS - DROP_HOLD_SECONDS
+            return self._pose(CHEER[_at([start for start, _ in CHEER], cheer)][1], cheer)
+        if kind == "hit":
+            # The Bomb flies in, explodes in the Digimon's place, then what is
+            # left stays.
+            if seconds < FLIGHT_SECONDS:
+                self._blit(surface, feed["icon"], (spot[0], self._falling(row, seconds / FLIGHT_SECONDS)),
+                           PET_BOX, bottom=True)
+                return self._pose("idle", seconds)
+            if seconds < FLIGHT_SECONDS + HIT_SECONDS:
+                picture = _step(feed["hit"], seconds - FLIGHT_SECONDS, HIT_SECONDS)
+                self._blit(surface, picture, (HALF_X[side], ground), bottom=True)
+                return None
+            if feed["after"]:
+                self._blit(surface, feed["after"][0], (HALF_X[side], ground), bottom=True)
+            return None
+        # Eaten in place: it falls in three places, is bitten, the Digimon cheers.
+        place = _at(FALL_STEPS, seconds)
+        y = self._falling(row, (place + 1) / len(FALL_STEPS))
+        if seconds < EAT_BITES[0]:
+            self._blit(surface, feed["icon"], (spot[0], y), PET_BOX, bottom=True)
+            return self._pose("still", seconds)
+        if feed["eat"]:
+            bites = [0.0] + list(EAT_BITES) + [(EAT_BITES[-1] + EAT_SECONDS) / 2]
+            picture = feed["eat"][min(len(feed["eat"]) - 1, _at(bites, seconds))]
             self._blit(surface, picture, spot, PET_BOX, bottom=True)
-            return frames["eat"], True
-        return frames["happy"], True
+        elif seconds < EAT_BITES[-1]:
+            self._blit(surface, feed["icon"], spot, PET_BOX, bottom=True)
+        return self._pose("happy" if seconds >= EAT_CHEER else "eat", seconds)
 
-    def _draw_egg(self, surface, t, show, frames):
-        """Azulongmon over both screens, the screens dark while it crosses,
-        then a Special Digitama beside each pet."""
+    def _draw_egg(self, surface, seconds):
+        """Azulongmon: its halves still on the two screens; the screens dark,
+        where it shows lit three times, rising; then the Digimon come up from
+        below as the Special Digitama comes down between them, and cheer."""
         dragon = self._art.get("event_special_egg")
-        third = max(1, show // 3)
         x, y, w, h = self._panel()
         middle = y + h // 2
-        if dragon:
-            width = sum(piece.get_width() for piece in dragon)
-            if t < third:
-                # Its pieces still, one on each device's screen.
-                self._draw_panel(surface)
-                self._draw_dragon(surface, dragon, MIDDLE_X - width // 2, middle)
-                return
-            if t < 2 * third:
-                # The screens go dark and it crosses them.
+        dark_end = EGG_HALVES + _egg_dark_seconds()
+        if seconds < dark_end:
+            if dragon:
+                width = sum(piece.get_width() for piece in dragon)
+                height = max(piece.get_height() for piece in dragon)
+                if seconds < EGG_HALVES:
+                    self._draw_panel(surface)
+                    self._draw_dragon(surface, dragon, MIDDLE_X - width // 2, middle)
+                    return
                 self._draw_panel(surface, dark=True)
-                travel = (t - third) / third
-                left = x + w - (w + width) * travel
-                self._draw_dragon(surface, dragon, left, middle, dark=True)
+                into = seconds - EGG_HALVES - EGG_DARK
+                if into >= 0:
+                    number, within = divmod(into, EGG_LIT + EGG_DARK)
+                    if within < EGG_LIT and number < len(EGG_RISES):
+                        # From the middle up to its last rows at the top edge
+                        top = y - height // 2 + 9
+                        centre = middle - EGG_RISES[int(number)] * (middle - top)
+                        self._draw_dragon(surface, dragon, MIDDLE_X - width // 2, centre, dark=True)
                 return
-            self._draw_panel(surface)
-        elif t < show // 2:
+            # No art: the monster flies over a darkened stage.
+            if self.lcd:
+                self._draw_panel(surface)
             shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-            shade.fill((0, 0, 40, min(200, t * 12)))
+            shade.fill((0, 0, 40, min(200, int(seconds * 60))))
             surface.blit(shade, (0, 0))
-            across = 280 - (360 * t) // max(1, show // 2)
+            across = 280 - 360 * seconds / dark_end
             self._blit(surface, self._props.get("dragon"), (across, 80), 96)
-            self._draw_everyone(surface, frames["idle"])
+            self._draw_everyone(surface, self._pose("idle", seconds))
             return
-        start = 2 * third if dragon else show // 2
-        drop = min(1.0, (t - start) / _frames(1.0))
-        for pet, side, row in self._members():
-            self._blit(surface, self._special_egg(pet), (SPOT_X[side], self._falling(row, drop)),
+        if self.lcd:
+            self._draw_panel(surface)
+        into = seconds - dark_end
+        arrived = min(EGG_ARRIVE_STEPS, int(into / (EGG_ARRIVE / EGG_ARRIVE_STEPS)))
+        away = 1.0 - arrived / EGG_ARRIVE_STEPS
+        pose = self._pose("idle" if into < EGG_ARRIVE else ("happy" if int(into / POSE_SECONDS) % 2 else "still"),
+                          into)
+        first = self.left[0] if self.left else (self.group[0] if self.group else None)
+        for row in range(self._rows() - 1, -1, -1):
+            ground = self._ground(row)
+            top = self._panel()[1]
+            egg_y = int(ground - away * (ground - top + PET_BOX))
+            self._blit(surface, self._special_egg(first) if first else None, (MIDDLE_X, egg_y),
                        PET_BOX, bottom=True)
-        self._draw_everyone(surface, frames["happy"] if drop >= 1 else frames["idle"])
+        for pet, side, row in self._members():
+            x_pet = LEFT_X if side == 0 else RIGHT_X
+            self._blit(surface, self._pet_frame(pet, pose, side == 0),
+                       (x_pet, int(self._ground(row) + away * PET_BOX)), PET_BOX, bottom=True)
+        self._draw_partner(surface)
 
     def _draw_dragon(self, surface, pieces, left, middle, dark=False):
         """Azulongmon's pieces side by side from *left* (base pixels; art is
@@ -730,7 +980,20 @@ class EventCommunicationView:
 
     # ------------------------------------------------------------- view hooks
 
+    def _bar_words(self):
+        if self.phase == "access":
+            return "Linking..."
+        if self.phase == "ok":
+            return "OK!"
+        if self.phase == "show":
+            lines = events.describe(self.result, self.group)
+            return lines[0] if lines else ""
+        if self.phase == "result":
+            return " ".join(self.result_labels)
+        return "Choose who links"
+
     def update(self):
+        self.scene.set_description(self._bar_words())
         if self.phase in ("select", "result"):
             return
         self.timer += 1
@@ -744,24 +1007,22 @@ class EventCommunicationView:
             self._remove(self.big_label)
             self.big_label = None
         elif self.phase == "show":
-            outcome = self.result.outcome if self.result else "nothing"
-            if self.timer >= _show_frames(outcome):
+            if self.timer >= _frames(self._show_seconds()):
                 self._show_result()
 
     def cleanup(self):
-        self._remove(self.background, self.title_scene, self.versus_display, self.pet_selector,
-                     self.info_label, self.start_button, self.back_button, self.again_button,
-                     self.big_label, *self.result_labels)
+        self._remove(self.versus_display, self.pet_selector, self.info_label, self.start_button,
+                     self.again_button, self.big_label)
 
     def handle_event(self, event):
         if not isinstance(event, tuple) or len(event) != 2:
-            return
+            return False
         event_type, _ = event
         if event_type == "B":
-            if self.phase in ("select", "result"):
-                self._on_back()
-            return True
+            # On the picking and result screens B is the frame's BACK
+            return self.phase not in ("select", "result")
         if event_type == "A" and self.phase in ("access", "ok", "show"):
             # A skips to the result: the Event has already happened.
             self._show_result()
             return True
+        return False

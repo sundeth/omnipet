@@ -31,9 +31,8 @@ before each of its turns) and the attack it gives, on the shared lanes; the
 score in the LCD window; the result banner; the reward. Each round's call sounds
 the game's alert (twin_charge.CALL_SOUND), cut when the window closes.
 Every Digimon of the party throws on its own lane, and each is read its own
-shot: the presses are the player's, the Hyper's threshold the Digimon's
-(``twin_charge.hyper_presses``), so a Baby and an Ultimate trained together
-are graded apart, as Count Bar's are.
+shot from the player's presses (``twin_charge.hyper_presses``: the same 10
+for a Hyper at every stage, owner 2026-11-24).
 
 **The grading** is the device's (nhoko's guide, TWIN_RESEARCH "Care and battle
 constants"): Single 0, Super 1, Double 2, Hyper 4 points a shot; the three

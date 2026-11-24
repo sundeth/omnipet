@@ -66,10 +66,15 @@ class ConstantsTests(unittest.TestCase):
         self.assertTrue(TWIN.CAPTURE_ROM.startswith(TWIN.DCOM_OP + "2-"))
         self.assertEqual(len(TWIN.CAPTURE_ROM.split("-")) - 1, TWIN.PACKET_COUNT)
 
-    def test_twin_is_recorded_not_battled(self):
+    def test_twin_is_battled_a_turn_at_a_time_and_still_recordable(self):
+        """A battle format since 2026-11-24, fought a turn at a time (no
+        single exchange: battle/twin_live.py); the capture code stays for
+        utilities/TWIN/twin_capture.py."""
+        self.assertIn("TWIN", protocol_constants.BATTLE_FORMATS)
+        self.assertIs(protocol_constants.get_constants("TWIN"), TWIN)
+        self.assertTrue(protocol_constants.turn_based("TWIN"))
+        self.assertNotIn("TWIN", protocol_constants.EXCHANGE_FORMATS)
         self.assertIs(protocol_constants.capture_constants("TWIN"), TWIN)
-        self.assertNotIn("TWIN", protocol_constants.BATTLE_FORMATS)
-        self.assertIsNone(protocol_constants.get_constants("TWIN"))
         self.assertIsNone(protocol_constants.capture_constants("DMOG"))
 
     def test_the_made_up_replies_follow_the_codes_operators(self):
@@ -139,6 +144,9 @@ class FakeController:
 
 
 class ViewTests(unittest.TestCase):
+    """DCom on TWIN (2026-11-24): the header exchange in the view, then the
+    battle screen with the adapter kept open (battle/twin_live.py)."""
+
     def view(self, info="wificom & pico-terminal"):
         from scenes.connect_views.dcom_view import DComView
         from ui.ui_manager import UIManager
@@ -146,6 +154,10 @@ class ViewTests(unittest.TestCase):
         class Pet:
             module = "TWIN"
             name = "Gaomon"
+            attribute = "Da"
+            hunger = 4
+            strength = 0
+            power = 40
 
         with mock.patch.object(DComView, "_start_dcom_scan"):
             view = DComView(UIManager("RED"), lambda *a, **k: None,
@@ -154,34 +166,37 @@ class ViewTests(unittest.TestCase):
         self.addCleanup(view.cleanup)
         return view
 
-    def test_choosing_twin_answers_with_the_code(self):
+    def test_choosing_twin_answers_with_our_header(self):
+        """Gaomon's number, base 36 at no Strength arrow, no charge first."""
+        from battle.dcom.twin_battle import TwinBattleLink
+        from battle.sim import twin_wire
         view = self.view()
         view._on_protocol_select("TWIN")
-        self.assertIsInstance(view.simulator, DComCapture)
+        self.assertIsInstance(view.simulator, TwinBattleLink)
         self.assertEqual(view.phase, "communicating")
-        self.assertEqual(view.dcom_controller.sent, [TWIN.CAPTURE_ROM + "\r"])
+        self.assertEqual(view.dcom_controller.sent,
+                         ["IC2-" + "-".join(twin_wire.header(4, False, False, 0x24)) + "\r"])
 
-    def test_every_exchange_is_recorded_and_the_window_stays_open(self):
+    def test_the_header_hands_the_battle_on_with_the_adapter_open(self):
+        """Capture 513's Puppetmon opens: the first turn is armed (a Single
+        until the charge) and the battle screen takes the adapter."""
+        from battle import twin_live
         view = self.view()
         view._on_protocol_select("TWIN")
-        view.comm_start_time = time.time() - 50
-        self.assertFalse(view._consume_line(transcript(THEIRS, OURS)))
-        self.assertFalse(view._consume_line(transcript(THEIRS, OURS)))
-        self.assertEqual(len(view.simulator.captures), 2)
-        self.assertGreater(view.comm_start_time, time.time() - 5)
-        view._update_dcom_communication()
-        self.assertTrue(view.communicating)
-        self.assertIn("Recorded 2", view.status_label.text)
-
-    def test_the_window_closes_with_a_count(self):
-        view = self.view()
-        view._on_protocol_select("TWIN")
-        view._consume_line(transcript(THEIRS, OURS))
-        view.comm_start_time = time.time() - 61
-        view._update_dcom_communication()
-        self.assertFalse(view.communicating)
-        self.assertIn("Recorded 1 exchange", view.status_label.text)
-        self.assertTrue(view.dcom_controller.disconnected)
+        controller = view.dcom_controller
+        ours = view.simulator.side.header()
+        line = " ".join(f"r:{t} s:{o}" for t, o in zip("C1C7 0327 4087 5B2F".split(), ours)) + " t"
+        with mock.patch("utils.scene_utils.change_scene") as change:
+            self.assertTrue(view._consume_line(line))
+            view._process_battle_result()
+        change.assert_called_once_with("battle_pvp")
+        live = runtime_globals.pvp_battle_data["twin_live"]
+        self.assertIsInstance(live, twin_live.TwinLiveBattle)
+        self.assertEqual(live.side.theirs["name"], "Puppetmon")
+        self.assertEqual(controller.sent[-1], "IC2-0007\r")
+        self.assertFalse(controller.disconnected)
+        self.assertIsNone(view.dcom_controller)
+        self.assertTrue(runtime_globals.pvp_battle_data["enemy_first"])
 
     def test_a_prong_adapter_is_warned_and_its_refusal_named(self):
         view = self.view(info="dmcomm-original 4")

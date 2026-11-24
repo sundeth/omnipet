@@ -17,14 +17,12 @@ from scenes.scene_away_evolutions import SceneAwayEvolutions
 from scenes.scene_battle import SceneBattle
 from scenes.scene_battle_pvp import SceneBattlePvP
 from scenes.scene_boot import SceneBoot
-from scenes.scene_connect import SceneConnect
-from scenes.scene_digidex import SceneDigidex
+from scenes.scene_shop import SceneShop
 from scenes.scene_eggselection import SceneEggSelection
 from scenes.scene_evolution import SceneEvolution
-from scenes.scene_freezerbox import SceneFreezerBox
-from scenes.scene_library import SceneLibrary
-from scenes.scene_collection import SceneCollection
-from scenes.scene_settingsmenu import SceneSettingsMenu
+from scenes.scene_codes import SceneCodes
+from scenes.scene_library import (SceneLibrary, SceneLibraryCards, SceneLibraryDigidex, SceneLibrarySecrets,
+                                  SceneLibraryFreezer, SceneLibrarySettings)
 from scenes.scene_setup import SceneSetup
 from scenes.scene_tutorial import SceneTutorial
 from scenes.scene_error import SceneError
@@ -34,7 +32,7 @@ from scenes.scene_healing import SceneHealing
 from scenes.scene_status import SceneStatus
 from scenes.scene_maingame import SceneMainGame
 from scenes.scene_inventory import SceneInventory
-from scenes.scene_training_new import SceneTrainingNew
+from scenes.scene_training import SceneTraining
 from scenes.scene_debug import SceneDebug
 
 from core.version import VERSION
@@ -129,7 +127,7 @@ class VirtualPetGame:
         self._mouse_pointer_size = None
         if not runtime_globals.IS_ANDROID:
             try:
-                pointer_path = "assets/Pointer.png"
+                pointer_path = "assets/system/pointer.png"
                 self._mouse_pointer_orig = image_load(pointer_path).convert_alpha()
                 self._update_mouse_pointer_scale()
                 print(f"[Init] Mouse pointer sprite loaded: {pointer_path}")
@@ -427,27 +425,29 @@ class VirtualPetGame:
             # The error screen's Retry, and its switch to Free Mode, start
             # the boot again; without it here they did nothing.
             "boot": SceneBoot,
-            "egg": SceneEggSelection,
+            "egg": SceneEggSelection,       # UI rework 3.0
             "game": SceneMainGame,
-            "settings": SceneSettingsMenu,
+            "settings": SceneLibrarySettings,   # UI rework 3.0: the Library's tabs
             "setup": SceneSetup,
             "tutorial": SceneTutorial,
             "error": SceneError,
-            "login": SceneLogin,
-            "status": SceneStatus,
+            "login": SceneLogin,            # UI rework 3.0
+            "status": SceneStatus,          # UI rework 3.0
             "feeding": SceneInventory,
-            "training": SceneTrainingNew,   # UI rework 3.0 (the old scene stays for the tutorial)
+            "training": SceneTraining,      # UI rework 3.0
             "sleepmenu": SceneSleep,
-            "healing": SceneHealing,
-            "battle": SceneBattle,
+            "healing": SceneHealing,        # UI rework 3.0
+            "battle": SceneBattle,          # UI rework 3.0
             "battle_pvp": SceneBattlePvP,
-            "connect": SceneConnect,
-            "digidex": SceneDigidex,
+            "shop": SceneShop,              # UI rework 3.0
+            "digidex": SceneLibraryDigidex,
             "evolution": SceneEvolution,
             "away_evolutions": SceneAwayEvolutions,
-            "freezer": SceneFreezerBox,
+            "freezer": SceneLibraryFreezer,
             "library": SceneLibrary,
-            "collection": SceneCollection,
+            "secrets": SceneLibrarySecrets,     # UI rework 3.0: back from a device's codes
+            "codes": SceneCodes,                # UI rework 3.0: a device's codes (from SECRETS)
+            "collection": SceneLibraryCards,
             "debug": SceneDebug,
         }
 

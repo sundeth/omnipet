@@ -2,7 +2,7 @@
 
 Checklist TRN-02 (every minigame can be played to its end and won) and
 TRN-03 (every minigame applies its rewards by outcome); tracker ICX-09 for
-RPM. Each of the ten minigames in scenes.scene_training.TRAINING_MODES is
+RPM. Each of the ten minigames in training.training_modes.TRAINING_MODES is
 started from the training menu with a party of real module pets and played
 headless, the way the player plays it (the actions its handle_event reads,
 on the harness's fake clock):
@@ -655,7 +655,7 @@ class MinigameOutcomeTests(unittest.TestCase):
     # ======================================================== every minigame
     def test_every_minigame_has_an_outcome_test(self):
         """A minigame added to the menu needs its win and loss here too."""
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         self.assertEqual(sorted(TRAINING_MODES), sorted(PARTIES))
 
 

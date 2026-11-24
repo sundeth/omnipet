@@ -122,6 +122,8 @@ HAUL_MS = 220
 
 
 class Gotcha(IC20Minigame):
+    GAME = "gotcha"
+
     def __init__(self, ui_manager):
         super().__init__(ui_manager)
         self.stage = 0
@@ -134,7 +136,6 @@ class Gotcha(IC20Minigame):
         self.trap_row = HANG_ROW
         self.fall_ms = FALL_ROW_MS[1]
         self.next_row = 0
-        self._flipped = {}
         self._walked = (LAST_COL, 0)            # the last step's column and when
         self._turned_at = -10 ** 6
         self._arrows_at = (0, -10 ** 6)
@@ -264,12 +265,6 @@ class Gotcha(IC20Minigame):
     #-----------------------------------------------------------------
     # Drawing
     #-----------------------------------------------------------------
-
-    def mirrored(self, name):
-        """``art(name)`` facing the other way."""
-        if name not in self._flipped:
-            self._flipped[name] = pygame.transform.flip(self.art(name), True, False)
-        return self._flipped[name]
 
     def draw_motif(self, layer):
         """The beam across the top, the tiled floor along the foot."""

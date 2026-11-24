@@ -8,14 +8,14 @@ import pygame
 import datetime
 import math
 import os
-import time
 
 from ui.ui_constants import TEXT_FONT
 from ui.windows.window_background import WindowBackground
 from ui.windows.window_clock import WindowClock
 from ui.windows.window_mainmenu import WindowMenu
+from ui import sleep_room
 from core import game_globals, runtime_globals
-from utils import ailments, evolution_shows
+from utils import ailments, evolution_shows, sleep_rules
 import core.constants as constants
 from utils.pet_utils import (all_pets_hatched, distribute_pets_evenly, draw_pet_outline, field_limit_note,
                              get_selected_pets, over_field_limit)
@@ -161,6 +161,8 @@ class SceneMainGame:
 
         # Increment the frame counter
         self.frame_counter += 1
+        # The icons' motions; an icon's press ends here and opens what it stands for
+        self.menu.update()
         # A game left on this screen past midnight starts the new day here,
         # not only when the scene is next rebuilt (once a second).
         if self.frame_counter % constants.FRAME_RATE == 0 and roll_over_day():
@@ -172,6 +174,8 @@ class SceneMainGame:
         # Update pets and poops only if necessary
         for pet in game_globals.pet_list:
             pet.update()
+        # Two or more asleep share one bed in the corner (ui.sleep_room)
+        sleep_room.arrange(game_globals.pet_list)
         self.item_anims.update(game_globals.pet_list)
 
         # A pet that evolved plays its cutscene now, before this screen draws
@@ -256,10 +260,10 @@ class SceneMainGame:
         if pending and self.friend_show is None:
             runtime_globals.friend_celebration = None
             try:
-                from utils.xros_utils import friend_record
+                from utils.xros_utils import friend_monster
                 from models.game_pet import GamePet
                 module = get_module(pending["module"])
-                entry = friend_record(module, pending["name"])
+                entry = friend_monster(module, pending["name"])
                 if entry:
                     data = dict(entry)
                     data["module"] = pending["module"]
@@ -341,6 +345,10 @@ class SceneMainGame:
                                                      game_globals.event.round,
                                                      game_globals.event.name,
                                                      getattr(game_globals.event, "journey", "") or None]
+                runtime_globals.special_event = {
+                    "id": game_globals.event.id,
+                    "encounter": [game_globals.event.module, game_globals.event.area,
+                                  game_globals.event.round]}
                 change_scene("battle")
                 # Reset event
                 game_globals.event = None
@@ -356,6 +364,8 @@ class SceneMainGame:
                     "reward_round": getattr(event, "reward_round", 0)}
                 runtime_globals.special_encounter = [event.module, event.area, event.round, None,
                                                      getattr(event, "journey", "") or None]
+                runtime_globals.special_event = {
+                    "id": event.id, "encounter": [event.module, event.area, event.round]}
                 change_scene("battle")
                 game_globals.event = None
                 self.event_stage = 0
@@ -376,17 +386,16 @@ class SceneMainGame:
                 # A random or scheduled shop event opens the shop when
                 # accepted (a battle-triggered one opened it at once). A
                 # one-visit shop (the iC's DigiShops after a connection) is
-                # entered straight away and gone once left
-                # (ModuleShopView's `visit`).
+                # entered straight away and gone once left (the Shop scene,
+                # on that shop alone: runtime_globals.shop_visit).
                 from utils.event_utils import grant_shop_access, _announce, ONE_VISIT
                 event = game_globals.event
                 game_globals.event = None
                 self.event_stage = 0
                 if int(getattr(event, "access_minutes", 0) or 0) == ONE_VISIT:
                     runtime_globals.game_sound.play("happy")
-                    runtime_globals.scene_battle_initial_view = (
-                        "module_shop", {"shop_key": (event.module, event.shop), "visit": True})
-                    change_scene("battle")
+                    runtime_globals.shop_visit = (event.module, event.shop)
+                    change_scene("shop")
                 else:
                     grant_shop_access(event.module, event.shop, getattr(event, "access_minutes", 0))
                     _announce(f"{event.shop} opened!")
@@ -643,6 +652,10 @@ class SceneMainGame:
         # (the old composite re-allocated a screen-sized surface every second
         # just because the clock shows seconds).
         self.background.draw(surface)
+        # The lights: the room dark when every light is off, the bed's
+        # corner when its sleepers' are; never where the menu's icons sit
+        # (ui.sleep_room)
+        sleep_room.draw_room(surface, game_globals.pet_list, self.menu)
         self.menu.draw(surface)
         if game_globals.showClock:
             self.clock.draw(surface)
@@ -651,6 +664,7 @@ class SceneMainGame:
         pets = game_globals.pet_list
         selected_pets = set(runtime_globals.selected_pets) if runtime_globals.selected_pets else set()
         show_hearts = runtime_globals.show_hearts
+        sleep_room.draw_bed(surface)
 
         for i, pet in enumerate(pets):
             if self.item_anims.hides(i):
@@ -742,7 +756,14 @@ class SceneMainGame:
         """
         Draws a single pet with selection/outline indicators.
         """
-        pet.draw(surface)
+        # In the shared bed, frozen, or awake in the dark: the room draws it
+        if sleep_room.in_bed(pet):
+            return
+        if sleep_room.draw_pet(surface, pet):
+            if sleep_rules.frozen(pet):
+                return
+        else:
+            pet.draw(surface)
 
         # Only fetch (and flip) the frame when an outline is actually drawn —
         # the common case draws no outline and used to pay a flip per pet per
@@ -888,14 +909,14 @@ class SceneMainGame:
         Draws heart icons to represent hunger or strength.
         total_hearts controls how many hearts to show (2, 3, or 4 depending on module).
         factor controls how many value points equal one full heart.
-        Uses a cache to avoid redrawing every frame.
+        The picture depends only on those three, so it is drawn once: keyed by
+        the position too, the cache grew with every step a Digimon took and
+        every row was redrawn each second.
         """
-        cache_key = (x, y, value, total_hearts, factor)
-        now = time.time()
-        cache_entry = self._hearts_cache.get(cache_key)
+        cache_key = (value, total_hearts, factor)
+        heart_surface = self._hearts_cache.get(cache_key)
 
-        # Refresh cache if older than 1 second or not present
-        if not cache_entry or now - cache_entry[1] > 1:
+        if heart_surface is None:
             heart_size = int(8 * runtime_globals.UI_SCALE)
             heart_surface = pygame.Surface((total_hearts * heart_size, heart_size), pygame.SRCALPHA)
             # Round value up to nearest half-heart step so e.g. 3.25 displays as 3.5 (half heart)
@@ -910,9 +931,7 @@ class SceneMainGame:
                 else:
                     heart_sprite = self.sprites["heart_empty"]
                 heart_surface.blit(heart_sprite, (heart_x, 0))
-            self._hearts_cache[cache_key] = (heart_surface, now)
-        else:
-            heart_surface = cache_entry[0]
+            self._hearts_cache[cache_key] = heart_surface
 
         blit_with_cache(surface, heart_surface, (x, y))
 
@@ -1129,28 +1148,7 @@ class SceneMainGame:
         blocked = self._any_pet_dying_or_dead()
 
         if event_type in ["A", "LCLICK"]:
-            if blocked and index != 7:
-                # Only library (index 7) is allowed when a pet is dying/dead
-                runtime_globals.game_sound.play("cancel")
-                return
-            if index == 0:
-                self.start_scene("status")
-            elif index == 1:
-                self.start_scene("feeding")
-            elif index == 2:
-                self.start_training()
-            elif index == 3:
-                self.start_battle()
-            elif index == 4:
-                self.start_cleaning()
-            elif index == 5:
-                self.start_scene("sleepmenu")
-            elif index == 6:
-                self.heal_sick_pets()
-            elif index == 7:
-                self.start_scene("library")
-            elif index == 8:
-                self.start_connect()
+            self._press_menu(index, blocked)
         elif event_type == "B" and index >= 0:
             runtime_globals.game_sound.play("cancel")
             runtime_globals.main_menu_index = -1  # Deselect menu
@@ -1174,6 +1172,75 @@ class SceneMainGame:
             runtime_globals.game_sound.play("menu")
             runtime_globals.show_hearts = not runtime_globals.show_hearts
 
+
+    def _press_menu(self, index: int, blocked: bool) -> None:
+        """A press on icon *index* (ui.press's look, drawn by WindowMenu): what
+        opens another scene waits for the press to end, what cannot be done
+        now shakes, cleaning starts at once (it stays on this screen)."""
+        if self.menu.pressing:
+            # Already answered: no second sound from the game's input
+            sound = runtime_globals.game_sound
+            sound.play_requests = getattr(sound, "play_requests", 0) + 1
+            return
+        command = 0 <= index <= 8
+        if blocked and index != 7:
+            # Only library (index 7) is allowed when a pet is dying/dead
+            runtime_globals.game_sound.play("cancel")
+            if command:
+                self.menu.refuse(index)
+            return
+        if not command:
+            return
+        if not self._menu_can_open(index):
+            self.menu.refuse(index)
+            self._open_menu_item(index)     # says why: its sound, its message
+        elif index == 4:
+            self.menu.press(index, sound=None)
+            self._open_menu_item(index)
+        else:
+            self.menu.press(index, lambda: self._open_after_press(index))
+
+    def _menu_can_open(self, index: int) -> bool:
+        """Whether icon *index* would do something now (the checks of
+        start_training, start_battle, start_cleaning, heal_sick_pets)."""
+        if index == 2:
+            return any(pet.can_train() for pet in get_selected_pets())
+        if index == 3:
+            fighters = [pet for pet in get_selected_pets() if pet.can_battle()]
+            return bool(fighters) and not over_field_limit(fighters)
+        if index == 4:
+            return bool(game_globals.poop_list) and self._can_flush()
+        if index == 6:
+            return any(ailments.ailing(pet) for pet in game_globals.pet_list)
+        return True
+
+    def _open_after_press(self, index: int) -> None:
+        """The press is over: open the icon, unless the game moved on during it."""
+        if runtime_globals.game_state_update:
+            return
+        if index != 7 and self._any_pet_dying_or_dead():
+            return
+        self._open_menu_item(index)
+
+    def _open_menu_item(self, index: int) -> None:
+        if index == 0:
+            self.start_scene("status")
+        elif index == 1:
+            self.start_scene("feeding")
+        elif index == 2:
+            self.start_training()
+        elif index == 3:
+            self.start_battle()
+        elif index == 4:
+            self.start_cleaning()
+        elif index == 5:
+            self.start_scene("sleepmenu")
+        elif index == 6:
+            self.heal_sick_pets()
+        elif index == 7:
+            self.start_scene("library")
+        elif index == 8:
+            self.start_connect()
 
     def start_scene(self, scene_name: str) -> None:
         """
@@ -1252,9 +1319,9 @@ class SceneMainGame:
 
     def start_connect(self) -> None:
         """
-        Opens the connect scene.
+        Opens the Shop scene (UI rework 3.0: the Connect scene's successor).
         """
-        self.start_scene("connect")
+        self.start_scene("shop")
 
     def start_cleaning(self) -> None:
         """
@@ -1279,32 +1346,13 @@ class SceneMainGame:
 
     def heal_sick_pets(self) -> None:
         """
-        Heals sick and injured pets. If the party has both a sickness (Dots)
-        and an injury (Skull), opens the healing scene to pick one.
-        Otherwise heals directly.
+        The heal icon: opens the healing scene whenever a Digimon is sick or
+        injured (owner, 2026-11-20: always, also with one kind only; the dose
+        is given there, scenes.scene_healing.give_dose). Nobody ailing:
+        cancel.
         """
-        sick_pets = [pet for pet in game_globals.pet_list if ailments.ailing(pet)]
-
-        if not sick_pets:
+        if not any(ailments.ailing(pet) for pet in game_globals.pet_list):
             runtime_globals.game_sound.play("cancel")
             runtime_globals.game_console.log("[SceneMainGame] No sick pets to heal.")
             return
-
-        kinds = {ailments.kind_of(pet) for pet in sick_pets}
-        if len(kinds) > 1:
-            # Open healing scene for selection
-            self.start_scene("healing")
-            return
-
-        # Only one kind: heal all directly
-        self._do_heal(sick_pets)
-
-    def _do_heal(self, pets_to_heal) -> None:
-        """Heal the given list of pets by one dose of their ailment."""
-        runtime_globals.game_sound.play("fail")
-        distribute_pets_evenly()
-
-        for pet in pets_to_heal:
-            left = ailments.heal_dose(pet)
-            pet.set_state("angry")
-            runtime_globals.game_console.log(f"[SceneMainGame] {pet.name} healed. Doses left: {left}")
+        self.start_scene("healing")

@@ -110,7 +110,7 @@ class Loader(unittest.TestCase):
     def load(self, **fields):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
-        with open(os.path.join(REPO_ROOT, "assets", "Tutorial", "module.json"), encoding="utf-8-sig") as f:
+        with open(os.path.join(REPO_ROOT, "assets", "tutorial", "module.json"), encoding="utf-8-sig") as f:
             data = json.load(f)
         data.pop("lifespan_rule", None)
         data.update(fields)
@@ -317,7 +317,7 @@ class EvolutionWindow(Quiet):
 
 def _module_files():
     files = sorted(glob.glob(os.path.join(MODULES, "*", "module.json")))
-    return files + [os.path.join(REPO_ROOT, "assets", "Tutorial", "module.json")]
+    return files + [os.path.join(REPO_ROOT, "assets", "tutorial", "module.json")]
 
 
 @unittest.skipUnless(os.path.isdir(MODULES), "modules/ is gitignored")

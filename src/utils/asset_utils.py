@@ -1,3 +1,4 @@
+import re
 import os
 import pygame
 from core import runtime_globals
@@ -38,14 +39,22 @@ def sound_load(rel_path: str):
     else:
         return pygame.mixer.Sound(rel_path)
 
-def ui_sprite_path(name: str, folder: str = "assets/ui") -> str:
-    """The file of the UI sprite *name*: ``<folder>/<name>.png``, or the older
-    ``<name>_1.png`` when only that exists. The ``_1`` was a scale suffix of an
-    older UI version; sprites no longer need it (owner, 2026-11-07)."""
-    plain = f"{folder}/{name}.png"
-    if os.path.exists(resolve_path(plain)):
-        return plain
-    return f"{folder}/{name}_1.png"
+def asset_snake(word: str) -> str:
+    """A sprite's name as its file is called: lower case, words apart
+    ("VersusFrame_PVPClient" -> "versus_frame_pvp_client"). Every asset file is
+    lower case, so it is found the same on Windows, Linux and Android."""
+    word = word.replace(" ", "_")
+    word = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", word).lower()
+    return word.replace("d_com", "dcom").replace("g_cell", "gcell")
+
+
+def ui_sprite_path(name: str) -> str:
+    """The file of the UI sprite *name*, "<Group>_<Name>":
+    ``assets/ui/<group>/<name>.png`` ("Combat_Win1" -> assets/ui/combat/win1.png)."""
+    group, _, rest = name.partition("_")
+    if not rest:
+        return f"assets/ui/{asset_snake(name)}.png"
+    return f"assets/ui/{group.lower()}/{asset_snake(rest)}.png"
 
 
 def resolve_path(rel_path: str) -> str:
@@ -73,8 +82,8 @@ def resolve_path(rel_path: str) -> str:
 #: size and enlarges the text by a whole number instead.
 PIXEL_FONT_SIZES = {
     "vpet_font.ttf": 13,     # 1300 units per em, 100 per pixel
-    "proggysmall.ttf": 16,   # 2048 units per em, 128 per pixel
-    "digimonbasic.ttf": 12,  # traced outlines, about 87 units per pixel
+    "proggy_small.ttf": 16,  # 2048 units per em, 128 per pixel
+    "digimon_basic.ttf": 12,  # traced outlines, about 87 units per pixel
 }
 
 
@@ -243,7 +252,7 @@ def font_load(rel_path: str, size: int):
     same width.
 
     Args:
-        rel_path: Relative path to font file (e.g., 'assets/DigimonBasic.ttf') or None for default
+        rel_path: Relative path to font file (e.g., 'assets/fonts/digimon_basic.ttf') or None for default
         size: Font size in pixels
 
     Returns:

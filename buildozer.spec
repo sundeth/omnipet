@@ -3,8 +3,8 @@
 title = Omnipet VPet Simulator
 package.name = omnipet
 package.domain = org.omnipet
-icon.filename = assets/icon.png
-presplash.filename = assets/presplash.png
+icon.filename = assets/brand/icon.png
+presplash.filename = assets/brand/presplash.png
 
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt,ttf,wav,mp3,ogg,zip

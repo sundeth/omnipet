@@ -68,8 +68,8 @@ class FxSettings(unittest.TestCase):
         self.assertFalse(loaded.animated_backgrounds)
 
     def test_the_settings_menu_has_both_toggles(self):
-        from scenes import scene_settingsmenu
-        keys = [option["key"] for section in scene_settingsmenu._get_sections().values()
+        from utils import settings_options
+        keys = [option["key"] for section in settings_options.get_sections().values()
                 for option in section.get("options", [])]
         self.assertIn("animated_backgrounds", keys)
         self.assertIn("flashy_animations", keys)

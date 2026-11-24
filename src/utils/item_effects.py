@@ -38,6 +38,10 @@ Digivice iC's (`PET_EFFECTS`, run by `apply_pet_effect`):
                  item is needed for (`ordinary_forms`), at random;
 * encounter      a ticket: starts the battle.json special encounter named
                  `target`.
+* timer_evolve   the Digimon Twin's Timer: the evolution check runs now,
+                 ignoring the time left. A route met evolves the pet; a lost
+                 % roll fails it for good, Timer and normal evolution alike
+                 (nhoko). With no route met it is refused, not used up.
 * multiplier     a Vital Bracelet BE item: for `boost_time` minutes the
                  pet's gains of `status` (comma-separated: "pp" the trophies
                  training earns, "vp" the Vital Values a card battle wins;
@@ -64,7 +68,7 @@ import random
 from datetime import datetime, timedelta
 
 from core import game_globals, pet_stats, runtime_globals
-from utils import ailments
+from utils import ailments, care_rules
 from utils.module_utils import get_module
 
 #: Effects an item can name that do nothing yet: the inventory refuses them
@@ -73,7 +77,7 @@ NOT_IMPLEMENTED_EFFECTS = ("training_limit",)
 
 #: Effects that act on the pets themselves rather than feeding them.
 PET_EFFECTS = ("cure", "bedding", "accessory", "closeup", "evolve", "random_evolve", "encounter",
-               "multiplier")
+               "multiplier", "timer_evolve")
 
 #: The `multiplier` targets something here multiplies.
 MULTIPLIER_TARGETS = ("pp", "vp")
@@ -125,11 +129,15 @@ def apply_status(pet, status, amount) -> bool:
                 pet.overfeed += 1
             return False
         old = pet.hunger
-        pet.hunger = max(0, min(pet.stomach, old + amount))
+        # A Burpmon never becomes full (nhoko).
+        top = care_rules.hunger_cap(pet) if amount > 0 else pet.stomach
+        pet.hunger = max(0, min(max(top, old) if amount > 0 else top, old + amount))
         _note_refilled(pet)
         return pet.hunger != old
 
     if status == "strength":
+        if amount > 0 and care_rules.burpmon(pet):
+            return False
         old = pet.strength
         cap = pet_stats.strength_cap(getattr(module, "strength_max", 0), pet.stomach)
         pet.strength = max(0, min(max(cap, old), old + amount))
@@ -371,6 +379,33 @@ def random_evolution_targets(pet) -> list:
     return ordinary_forms(module, pet.version, int(pet.stage) + 1)
 
 
+def timer_can_evolve(pet) -> bool:
+    """Whether the Timer has something to try on *pet*: it has not failed an
+    evolution, is no Burpmon, and meets a route with its % rolls counted."""
+    if getattr(pet, "evolution_failed", False) or care_rules.burpmon(pet):
+        return False
+    return pet.preview_evolution() is not None
+
+
+def timer_evolve(item, pet) -> bool:
+    """The Timer: evolve now on what *pet* has met, or fail for good on a lost
+    roll. True when the item was spent."""
+    if not timer_can_evolve(pet):
+        return False
+    match = pet.find_evolution()
+    if match is not None:
+        pet._apply_evolution(match[0], kind="item", item=item.name)
+        return True
+    pet.evolution_failed = True
+    pet.set_state("angry")
+    _log(f"[ItemEffects] {pet.name} failed its Timer evolution")
+    message = getattr(runtime_globals, "game_message", None)
+    if message is not None:
+        message.add_slide("Evolution failed", (255, 255, 0), 56 * runtime_globals.UI_SCALE,
+                          runtime_globals.FONT_SIZE_SMALL)
+    return True
+
+
 def encounter_enemy(item):
     """The encounter an `encounter` *item* starts: {name, area, round,
     journey} of the first special or event round holding its `target` (in
@@ -437,6 +472,8 @@ def fits(item, pet) -> bool:
         return evolve_target(pet, item) is not None
     if effect == "random_evolve":
         return bool(random_evolution_targets(pet))
+    if effect == "timer_evolve":
+        return timer_can_evolve(pet)
     if effect == "multiplier":
         targets = [t for t in multiplier_targets(item) if t in MULTIPLIER_TARGETS]
         if targets == ["vp"]:
@@ -464,6 +501,8 @@ def apply_pet_effect(item, pet) -> bool:
             return False
         name, version = random.choice(targets)
         return _evolve_with(item, pet, name, version)
+    if effect == "timer_evolve":
+        return timer_evolve(item, pet)
     if effect == "multiplier":
         if not fits(item, pet):
             return False

@@ -105,6 +105,13 @@ class AdventureBattleView:
     def _use_item_row(self, rows, index, pets):
         """Use the list's *index*-th item (1-based: 0 is Fight)."""
         item, _quantity = rows[index - 1]
+        refused = battle_items.refusal(item)
+        if refused:
+            # One battle item a module at a time (battle_items.refusal)
+            runtime_globals.game_sound.play("cancel")
+            runtime_globals.game_message.add_slide(
+                refused, (255, 255, 0), 56 * runtime_globals.UI_SCALE, runtime_globals.FONT_SIZE_SMALL)
+            return
         notes = battle_items.use_battle_item(item, pets)
         runtime_globals.game_sound.play("happy2")
         for note in [f"{item.name} used!"] + list(notes or []):
@@ -178,8 +185,8 @@ class AdventureBattleView:
 
     def _on_feeding_select(self, index):
         if index == 1:
-            # Protein — feed and keep menu open for another round of feeding
-            self.battle_encounter.feed_protein_to_team()
+            # Food: feed and keep the menu open for another round of feeding
+            self.battle_encounter.feed_team()
             # A new menu: this one closes itself once this callback returns.
             self._close_menu()
             self._open_menu(["Next", "Food"], on_select=self._on_feeding_select)

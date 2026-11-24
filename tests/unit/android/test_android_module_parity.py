@@ -52,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_parity import (Clock, Foreground, MODULES_DIR, OfflineWorld, compare,  # noqa: E402
                             load_module, local_ts, pair_offline, release_modules, sanity, species)
 from core import pet_stats  # noqa: E402
-from utils import ailments, evolution_rules, gcell_rules  # noqa: E402
+from utils import ailments, evolution_rules, gcell_rules, sleep_rules  # noqa: E402
 
 SEED = 'and-10'
 DAY = (2026, 9, 14)          # a Monday with no DST change in any zone used here
@@ -215,7 +215,12 @@ class ModuleParityBase(unittest.TestCase):
         self.assertNotIn(sleeper.state, ('nap', 'dead'), 'the sleeper woke')
         self.assertEqual(sleeper.dp, sleeper.energy, 'ten hours of sleep refilled DP')
         self.assertTrue(all(p.age == 1 for p in world.pet_list), 'midnight aged everyone')
-        if awake is not None:
+        if awake is not None and sleep_rules.rule(module) == sleep_rules.AUTO:
+            # The Vital Bracelets sleep by themselves, with no call (the
+            # lights, 2026-11-20): no mistake, and asleep through the night
+            self.assertEqual(awake.mistakes, 0, 'a Vital Bracelet makes no bedtime call')
+            self.assertNotEqual(awake.state, 'nap', 'the Vital Bracelet woke by itself')
+        elif awake is not None:
             spent = awake.mistakes or (module.use_condition_hearts
                                        and awake.condition_hearts < awake.condition_hearts_max)
             self.assertTrue(spent, 'the pet left awake in its sleep window was not called to bed')

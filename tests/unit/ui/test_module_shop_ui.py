@@ -84,15 +84,6 @@ class SpecialsHubTests(unittest.TestCase):
     def rows(self, view):
         return [tile.special.title for tile in view.tiles]
 
-    def test_specials_is_as_wide_as_exit(self):
-        from scenes.battle_views.adventure_view import AdventureView
-        manager = UIManager("RED")
-        view = AdventureView(manager, self.change_view)
-        self.draw(manager)
-        self.assertIsNotNone(view.specials_button)
-        self.assertEqual(view.specials_button.base_rect.width, view.exit_button.base_rect.width)
-        self.assertEqual(view.specials_button.base_rect.x, view.exit_button.base_rect.x)
-
     def test_the_hub_lists_each_module_with_specials_once(self):
         from scenes.battle_views.specials_view import SpecialsView
         manager = UIManager("RED")
@@ -139,7 +130,7 @@ class SpecialsHubTests(unittest.TestCase):
         self.assertEqual(runtime_globals.scene_training_initial_view, "bonus")
         self.assertEqual(runtime_globals.training_bonus_return, ("specials", {"module_name": "IC"}))
 
-        # The Bonus list's BACK reopens the hub on the IC module.
+        # The training's EXIT (opened for the iC's games) reopens the hub on the IC module.
         runtime_globals.scene_battle_initial_view = runtime_globals.training_bonus_return
         scene = SceneBattle()
         self.assertEqual(scene.current_view_name, "specials")

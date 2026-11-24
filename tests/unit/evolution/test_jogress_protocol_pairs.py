@@ -7,7 +7,7 @@ PENGZ jogress "via Connection with another Digimon Pendulum Color" takes the
 last column of humulos's table ("Any Digimon from another Digimon Pendulum
 Color Version"), and both Monsters evolve, each by its own options (the
 manual). A named route matches another module's pet by name and version (the
-Ver.Revival's "connection data is entirely identical to the DM20": DMRV's
+Ver.Revival's "connection data is entirely identical to the DM20": DMVR's
 WarGreymon (Anime) with a DM20's MetalGarurumon (Anime) v9). A module without
 a protocol (VB's "None") pairs only with itself.
 """
@@ -30,7 +30,7 @@ import models.game_pet  # noqa: E402,F401  (the game's import order: utils.modul
 from utils import jogress_utils  # noqa: E402
 from utils.jogress_utils import can_pair, compatible, find_route, normalize_evolutions  # noqa: E402
 
-PROTOCOLS = {"PENC": "PENC", "PENGZ": "PENC", "DMC": "DMC", "VB": "None", "VBE": "None", "DM20": "DM20", "DMRV": "DM20"}
+PROTOCOLS = {"PENC": "PENC", "PENGZ": "PENC", "DMC": "DMC", "VB": "None", "VBE": "None", "DM20": "DM20", "DMVR": "DM20"}
 
 
 def modules(name):
@@ -56,9 +56,9 @@ class Pairing(unittest.TestCase):
         self.assertTrue(can_pair(pet("VB", "A"), pet("VB", "B")))
 
     def test_named_routes_by_name_and_version(self):
-        # DMRV's WarGreymon (Anime) names the DM20's MetalGarurumon (Anime) v9.
+        # DMVR's WarGreymon (Anime) names the DM20's MetalGarurumon (Anime) v9.
         named = [{"to": "Omnimon", "jogress": "Single", "jogress_name": "MetalGarurumon (Anime)", "jogress_version": 9}]
-        owner = pet("DMRV", "WarGreymon (Anime)", version=12, stage=6, evolve=named)
+        owner = pet("DMVR", "WarGreymon (Anime)", version=12, stage=6, evolve=named)
         self.assertIsNotNone(find_route(owner, pet("DM20", "MetalGarurumon (Anime)", version=9, stage=6)))
         self.assertIsNone(find_route(owner, pet("DM20", "MetalGarurumon (Anime)", version=13, stage=6)))
         self.assertIsNone(find_route(owner, pet("DMC", "MetalGarurumon (Anime)", version=9, stage=6)))

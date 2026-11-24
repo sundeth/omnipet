@@ -10,7 +10,7 @@ android_offline.py. This is not a background service.
 from datetime import datetime
 from core import constants, pet_stats
 from utils.data_compat import availability as read_availability, get_data
-from utils import ailments, evolution_rules, gcell_rules, lifespan_rules, sleep_rules
+from utils import ailments, care_rules, evolution_rules, gcell_rules, lifespan_rules, sleep_rules
 
 
 class AndroidPetRules:
@@ -123,6 +123,8 @@ class AndroidPetRules:
         self.evolution_failed = False
         self.tag_defeats = {}
         self.special_encounter = False
+        # Battles lost in a row in this form (GamePet; death_losses_in_row).
+        self.losses_in_row = 0
 
         self.enemy_kills = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         self.starvation_counter = 0
@@ -155,8 +157,10 @@ class AndroidPetRules:
             self.event_communications = 0
 
         # Item uses, for the evolution criteria that count them - the Twin
-        # needs five Bombs for Digitamamon. Keyed by item id.
-        self.item_uses = {}
+        # needs five Bombs for Digitamamon and ten for Minervamon, one running
+        # count (owner, 2026-11-21): an item that counts when received keeps
+        # its count across an evolution; the rest are cleared. Keyed by name.
+        self.item_uses = evolution_rules.kept_item_uses(self, self.world.get_module(self.module))
 
         self.trophies = 0
         self.vital_values = 100
@@ -165,6 +169,10 @@ class AndroidPetRules:
 
         module = self.world.get_module(self.module)
 
+        # GamePet.reset_variables: a late wake time ends with the form.
+        if getattr(module, 'care_wake_delay_clears_on_evolution', False):
+            self.wake_delay = 0
+
         if self.traited:
             self.level = module.traited_egg_starting_level
 
@@ -172,6 +180,7 @@ class AndroidPetRules:
         if self.use_condition_hearts:
             self.condition_hearts = self.condition_hearts_max
         self.mistakes = 0
+        self.mistake_kinds = {}
 
         self.gcell_points = 0
 
@@ -226,9 +235,15 @@ class AndroidPetRules:
             result = True
             death_cause = "debilitation"
 
-        if module.death_care_mistake > 0 and self.mistakes >= module.death_care_mistake:
+        if care_rules.mistakes_kill(self, module):
             result = True
             death_cause = "care_mistakes"
+
+        # Battles lost in a row (GamePet; none are fought offline, but the
+        # run the game left is still read).
+        if care_rules.losses_kill(self, module):
+            result = True
+            death_cause = "losses"
 
         # The module's lifespan rule (GamePet). Old age overrides all other
         # causes and cannot be saved.
@@ -312,7 +327,9 @@ class AndroidPetRules:
         elif cause == "debilitation":
             self.debilitation_counter = max(0, self.debilitation_counter - 1)
         elif cause in ("care_mistakes", "stage_mistakes"):
-            self.mistakes = max(0, self.mistakes - 1)
+            care_rules.undo_mistake(self, self.world.get_module(self.module))
+        elif cause == "losses":
+            care_rules.undo_loss(self)
         # "lifespan" has nothing to undo (GamePet).
         self.death_save_immunity = 60  # 60 minutes
         self.death_save_b_counter = 0
@@ -347,11 +364,12 @@ class AndroidPetRules:
                     self.burpmon_active = False
                     self.load_sprite()
                 return
-            if (self.weight >= constants.BURPMON_WEIGHT
+            # Over 80 G, and out of it only at 65 G or below (nhoko).
+            if (self.weight > constants.BURPMON_WEIGHT
                     and not getattr(self, 'burpmon_active', False)):
                 self.burpmon_active = True
                 self._load_burpmon_sprite()
-            elif (self.weight < constants.BURPMON_WEIGHT
+            elif (self.weight <= constants.BURPMON_RECOVER_WEIGHT
                     and getattr(self, 'burpmon_active', False)):
                 self.burpmon_active = False
                 self.load_sprite()
@@ -392,6 +410,8 @@ class AndroidPetRules:
     def update_evolution(self):
         """GamePet.update_evolution: defeat-count routes at once, the rest on
         the timer, and a failed evolution is final. It raises no call."""
+        if care_rules.burpmon(self):
+            return
         if any(evolution_rules.is_immediate_route(e) for e in (self.evolve or [])):
             evo = self.find_evolution(kind="immediate")
             # GamePet.update_evolution: a `confirm` route waits for the
@@ -402,7 +422,8 @@ class AndroidPetRules:
                 self._apply_evolution(evo)
                 return
 
-        if self._evol_minutes < self.time or self.need_care():
+        if self._evol_minutes < self.time or (
+                self.need_care() and not care_rules.evolves_uncared(self, self.world.get_module(self.module))):
             return
         if getattr(self, "evolution_failed", False):
             return
@@ -428,13 +449,17 @@ class AndroidPetRules:
             return False
         self.dying = False
         self.death_cause = ""
+        # GamePet._death_evolution: the release can leave the pet ill.
+        before = ailments.held(self)
         self._apply_evolution(evo)
+        ailments.keep(self, before, self.world.get_module(self.module))
         return True
 
     def can_evolve(self):
         """GamePet.can_evolve: no failed evolution, and a normal route met
         now, its chances counted as met (no number drawn)."""
-        return not getattr(self, "evolution_failed", False) and self.find_evolution(roll_chance=False) is not None
+        return (not getattr(self, "evolution_failed", False) and not care_rules.burpmon(self)
+                and self.find_evolution(roll_chance=False) is not None)
 
     def find_evolution(self, kind="normal", roll_chance=True):
         """GamePet.find_evolution: the route taken, or None. Chances are
@@ -462,7 +487,9 @@ class AndroidPetRules:
                     return False
                     
             if (
-                ("jogress" in evo) or ("item" in evo) or
+                ("jogress" in evo) or
+                # GamePet.find_evolution: an item that counts when received.
+                ("item" in evo and not evolution_rules.received_item_route(evo, self, module_obj)) or
                 ("mistakes" in evo and not in_range(self.mistakes, evo["mistakes"])) or
                 ("condition_hearts" in evo and not in_range(self.condition_hearts, evo["condition_hearts"])) or
                 ("training" in evo and not in_range(self.effort, evo["training"])) or
@@ -605,9 +632,10 @@ class AndroidPetRules:
         # Twin drains Strength through the night on purpose - it is what makes
         # its wake-up training call a real mechanic - so a module can opt out.
         sleeping = self.should_sleep() or self.state == "nap"
-        if sleeping and getattr(self.world.get_module(self.module),
-                                'care_needs_decay_while_sleeping', False):
-            sleeping = False
+        # Strength alone: the Twin's Hunger stops overnight (the owner's log
+        # to 2026-10-06: 4 points from 17:40 to 09:25, all in awake minutes).
+        strength_sleeping = sleeping and not getattr(self.world.get_module(self.module),
+                                                     'care_needs_decay_while_sleeping', False)
         # GamePet.update_needs: twice as fast after a failed evolution or at
         # Stage VI+ after 48 hours, where the module fails evolutions; Hunger
         # alone also from Age 5.
@@ -626,7 +654,7 @@ class AndroidPetRules:
                         self.starvation_counter += 1
                     self._cd_hunger += self.hunger_loss
         # Strength countdown, on a device that has the meter
-        if self._cd_strength > 0 and not sleeping and self.tracks_strength():
+        if self._cd_strength > 0 and not strength_sleeping and self.tracks_strength():
             self._cd_strength -= drain
             while self._cd_strength <= 0:
                 if self.strength > 0:
@@ -728,6 +756,9 @@ class AndroidPetRules:
                     self.add_care_mistake("sleep")
                     sleep_rules.later(self, module)
                     sound_alert = True
+                    # Then it sleeps in the light (GamePet).
+                    if self.state != "nap" and not (self.back_to_sleep or 0):
+                        self.set_state("nap")
         else:
             # The window closed: the next bedtime is a new call.
             self.care_sleep_mistake_timer = 0
@@ -789,6 +820,7 @@ class AndroidPetRules:
                 self.world.log(f"[!] Care mistake ({mistake_type})! Condition hearts left: {self.condition_hearts}")
         else:
             self.mistakes += 1
+            care_rules.note_mistake(self, mistake_type)
             self.world.log(f"[!] Care mistake ({mistake_type})! Total: {self.mistakes}")
         
         # Remove G-Cell points for care mistake if module uses G-Cells
@@ -925,6 +957,8 @@ class AndroidPetRules:
             return
 
     def _is_blocked_by_sleep(self):
+        if getattr(self, "frozen", False):
+            return True
         if not getattr(self.world.get_module(self.module), 'care_block_actions_when_sleeping', True):
             return False
         return self.state == "nap" or self.should_sleep()
@@ -967,6 +1001,8 @@ class AndroidPetRules:
         blocked = ailments.blocks_battle(self, module)
         if blocked:
             return f"{blocked}={ailments.doses(self, blocked)}"
+        if care_rules.burpmon(self):
+            return "burpmon"
         if self.stage <= 1:
             return f"stage={self.stage}"
         if self.power <= 0:

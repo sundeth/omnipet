@@ -85,23 +85,26 @@ class ProtocolGates(unittest.TestCase):
 
 class WiFiComGate(unittest.TestCase):
     """BAT-07: WiFi-Com battles are held back for 1.0 (owner, 2026-10-13).
-    The Connect menu's WiFi-Com button is the only way in; its availability
-    check reports it unavailable outside debug mode, even with the wificom.dev
-    credentials in place and the internet reachable."""
+    The Battle scene's LINK tab is the only way in (its WIFICOM tile; the
+    Connect menu's button until 2026-11-21): the tile is dimmed, with its
+    reason, unless constants.WIFICOM_BATTLES_RELEASED or debug mode."""
 
     def check(self, debug):
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
         os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
         from unittest import mock
-        from core import game_globals
-        from scenes.connect_views.main_menu_view import MainMenuView
-        from services import wificom_service
-        menu = MainMenuView.__new__(MainMenuView)
-        menu._wificom_available = None
+        from core import constants, game_globals
+        from scenes.battle_views.battle_tabs_view import BattleTabsView
+        view = BattleTabsView.__new__(BattleTabsView)
+        view._event_special = lambda: None
+        view._link_icon = lambda key, sprite: None
+        view._link_card = lambda key, label, icon, description, off: (key, off)
+        view.change_view = lambda *a, **k: None
         config = mock.Mock(debug_mode=debug)
-        with mock.patch.object(game_globals, "configuration", config),                 mock.patch.object(wificom_service, "transport_available", return_value=True),                 mock.patch.object(wificom_service, "credentials_available", return_value=True),                 mock.patch.object(wificom_service, "internet_available", return_value=True):
-            MainMenuView._check_wificom_availability_async(menu)
-        return menu._wificom_available
+        with mock.patch.object(game_globals, "configuration", config):
+            cards = dict(view._build_link()[0])
+        self.assertFalse(constants.WIFICOM_BATTLES_RELEASED, "1.0 holds WiFi-Com battles back")
+        return cards["wificom"] is None
 
     def test_wificom_is_not_offered_for_the_release(self):
         self.assertIs(self.check(debug=False), False)

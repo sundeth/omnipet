@@ -18,7 +18,7 @@ from ui.minigames import twin_charge
 from ui.minigames.xai_roll import XaiRoll
 from ui.minigames.xai_bar import XaiBar
 from ui.ui_manager import UIManager
-from ui.components.animated_sprite import AnimatedSprite
+from ui.battle_banners import BattleBanners, device_for
 from ui.components.hp_bar import HPBar
 from ui.components.label import Label
 from ui.components.label_value import LabelValue
@@ -30,9 +30,12 @@ from utils import ailments, gcell_rules
 from utils.sprite_utils import get_right_sprite
 from utils import pengz_count_match
 from battle.game_battle import GameBattle
+from battle.battle_show import BattleShow
+from battle.battle_theme import theme_for
 from battle.sim.models import Digimon, BattleProtocol
 from battle.sim import protocol_constants
 from models.game_module import sprite_load
+from utils.module_names import current_module_name
 from utils.module_utils import get_module
 from utils import journey_progress
 from ui import battle_music
@@ -125,6 +128,14 @@ class BattleEncounter:
         if is_special_encounter and getattr(runtime_globals, "card_battle", None):
             self.card_battle = runtime_globals.card_battle
             runtime_globals.card_battle = None
+        # The event that started this battle (its id), for the event chains
+        # (utils.event_utils). Only the encounter it was set for takes it.
+        self.event_id = (self.card_battle or {}).get("event_id")
+        started = getattr(runtime_globals, "special_event", None)
+        if is_special_encounter and started:
+            runtime_globals.special_event = None
+            if started.get("encounter") == [module, area, round]:
+                self.event_id = started.get("id")
         # real pet -> its battle-only evolved form, for this battle only.
         self.xros_forms = {}
         self.module_attack_sprites = {}
@@ -144,11 +155,25 @@ class BattleEncounter:
         #: A temporary evolution's song holds the music for the rest of the
         #: battle (ui.battle_music.yield_to_song).
         self._evolution_song = False
+        #: What Flashy Effects adds to the battle's look (battle.battle_show):
+        #: nothing with the setting off.
+        self.show = BattleShow(self)
         self.set_initial_state(area, round, version)
 
         # Initialize UI Manager and AnimatedSprite component for battle result animations
         self.ui_manager = UIManager()
-        self.animated_sprite = AnimatedSprite(self.ui_manager)
+        # The battle's steps (BATTLE, OK, WARNING, WIN, LOSE, CLEAR,
+        # CHAMPION, DRAW) are the device's own screens, animated
+        # (ui.battle_banners). With Flashy Effects on, READY is the device's
+        # own too (its training's banner set, battle.battle_theme); off, the
+        # game's READY sprite as before.
+        banners = None
+        if self.show.on():
+            from ui.components.minigame_banners import load_set
+            if load_set(self.theme.banners):
+                banners = self.theme.banners
+        self.animated_sprite = BattleBanners(self.ui_manager, banners,
+                                             device_for(getattr(self.module, "name", None)))
 
         # Initialize minigames for different rulesets
         self.reset_minigames()
@@ -190,6 +215,11 @@ class BattleEncounter:
         self.hit_animation_frames = self.load_hit_animation()
         self.hit_animations = []
         self.turn_limit = 12
+        #: A battle fought a turn at a time (battle/twin_live.py): the log
+        #: grows as the link brings turns back, the screen waits for each and
+        #: plays the Command charge before it (attach_turn_source).
+        self.turn_source = None
+        self.turn_charge = None
         #: Frames held on the battle screen after the last blow lands, so the
         #: hit animation and the HP bar's drain are watched rather than
         #: glimpsed. None while the battle is still running.
@@ -237,16 +267,75 @@ class BattleEncounter:
         return (get_battle_targets() if self.round <= 1
                 else get_battle_continue_targets())
 
-    def _play_shot_sound(self, team_hp):
-        """Play the attack sound for a shot, if the firing team is small.
+    @property
+    def theme(self):
+        """The motifs and sounds of the device this battle is fought on
+        (battle.battle_theme): the module's, the DMX's where it has none."""
+        theme = self.__dict__.get("_theme")
+        if theme is None:
+            module = getattr(self, "module", None)
+            theme = self.__dict__["_theme"] = theme_for(getattr(module, "name", None))
+        return theme
 
-        Training plays this on every shot, but a full row of pets firing at
-        once in battle turns it into noise, which is why the battle shot was
-        silent. With two or fewer still standing the shots are sparse enough
-        that the silence is what reads as wrong, so the sound comes back.
+    def _banner_device(self):
+        """The device whose screens the banners show (ui.battle_banners):
+        the line a connection battle is fought on, else the module's."""
+        return device_for(self.battle_format or getattr(getattr(self, "module", None), "name", None))
+
+    def _play_banner(self, step, duration):
+        """Play the battle step *step* (ui.battle_banners.STEPS) for
+        *duration* seconds on the battle's device."""
+        banners = self.animated_sprite
+        if isinstance(banners, BattleBanners):
+            banners.device = self._banner_device()
+        getattr(banners, "play_" + step.lower())(duration)
+
+    def _intimidate_step(self):
+        """The step before a battle: WARNING before a boss, OK in a PvP
+        battle that is not local (owner, 2026-11-18: "the OK would replace
+        the Battle one for non local pvp battles"), else BATTLE. A local
+        versus battle opens on its own VS screen and never comes here."""
+        if self.boss:
+            return "WARNING"
+        return "OK" if self.pvp_mode else "BATTLE"
+
+    def _completes_journey(self):
+        """This win beat the boss of the journey's last area (CHAMPION)."""
+        journey = getattr(self, "journey", None)
+        return (not self.pvp_mode and self.boss and self.victory_status == "Victory"
+                and journey is not None and not self.is_special_encounter
+                and journey.has_area(self.area) and journey.next_area(self.area) is None)
+
+    def _result_sound(self):
+        """The result's sound: the device's own tune, else the game's."""
+        won = self.victory_status == "Victory"
+        return self.theme.sound("win" if won else "lose") or ("happy" if won else "fail")
+
+    #: A team's shots within this long of each other sound once (ms)
+    SHOT_SOUND_GAP = 150
+
+    def _play_shot_sound(self, team_hp, critical=False):
+        """Play the attack sound for a team's volley: once for the row.
+
+        A row of Digimon fires together, and a sound each turned it into
+        noise, so a team of three or more used to fire in silence. That left
+        a party of four silent against a lone enemy that was heard (owner,
+        2026-11-11: "player attacks are not playing sounds, but the enemy
+        ones do"). Now every volley sounds, once: the shots a team fires
+        within SHOT_SOUND_GAP of each other share one sound. *team_hp* tells
+        the teams apart.
         """
-        if sum(1 for hp in team_hp if hp > 0) <= 2:
-            runtime_globals.game_sound.play("attack")
+        side = "team1" if team_hp is self.battle_player.team1_hp else "team2"
+        now = pygame.time.get_ticks()
+        heard = self.__dict__.setdefault("_shot_heard", {})
+        last = heard.get(side)
+        if last is not None and 0 <= now - last < self.SHOT_SOUND_GAP:
+            return
+        heard[side] = now
+        # The device's own shot where it has one (the iC's, the Twin's, the
+        # Mini's), its critical's for a critical
+        runtime_globals.game_sound.play(
+            self.theme.sound("crit" if critical else "shot") or "attack")
 
     def set_initial_state(self, area=0, round=0, version=1):
         """
@@ -303,6 +392,8 @@ class BattleEncounter:
         # Reset result screen cache
         self.result_surface_cache = None
         self.result_animation_started = False
+        self._clear_banner_started = False
+        self.show.reset()
 
         if self.pvp_mode:
             self.area = 0
@@ -485,7 +576,7 @@ class BattleEncounter:
         the first new one on the way back (Digimon World's recruits met in
         the adventure: World's Meramon joins the city once beaten)."""
         try:
-            from utils.xros_utils import register_friend, friend_record
+            from utils.xros_utils import register_friend, friend_record, friends_won
             from utils.utils_unlocks import check_encounter_unlocks
             joined = []
             for enemy in (self.battle_player.team2 or []):
@@ -494,10 +585,11 @@ class BattleEncounter:
                         or not friend_record(self.module, name):
                     continue
                 joined.append(enemy)
-                if register_friend(self.module.name, name) and \
-                        not getattr(runtime_globals, "friend_celebration", None):
-                    runtime_globals.friend_celebration = {
-                        "name": name, "module": self.module.name}
+                for friend in friends_won(self.module, enemy) or []:
+                    if register_friend(self.module.name, friend) and \
+                            not getattr(runtime_globals, "friend_celebration", None):
+                        runtime_globals.friend_celebration = {
+                            "name": friend, "module": self.module.name}
             # A recruit's own unlock (its `unlock`), as a special encounter's.
             if joined:
                 check_encounter_unlocks(self.module.name, joined)
@@ -544,7 +636,7 @@ class BattleEncounter:
             enemy.sick = 1 if pet_data["sick"] else 0
             enemy.traited = pet_data["traited"]
             enemy.shook = pet_data["shook"]
-            enemy.module = pet_data["module"]
+            enemy.module = current_module_name(pet_data["module"])
             enemy.attack_sprite_module = pet_data.get("attack_sprite_module")
             enemy.ic_max_reliability = pet_data.get("ic_max_reliability")
             enemy.ic_weapon = pet_data.get("ic_weapon")
@@ -1394,14 +1486,8 @@ class BattleEncounter:
             self.enemy_entry_counter = 0
             self.battle_player.reset_frame_counters()
             
-            # Start intimidate animation once when entering phase
-            duration = 3.0  # 3 second intimidate animation (increased from 2.0)
-            if self.boss:
-                # Use warning animation for boss (intimidating)
-                self.animated_sprite.play_warning(duration)
-            else:
-                # Use battle animation for normal battle
-                self.animated_sprite.play_battle(duration)
+            # The intimidate banner starts when it shows (draw_intimidate)
+            self._intimidate_banner_started = False
 
     def update_intimidate(self):
         """
@@ -1428,6 +1514,13 @@ class BattleEncounter:
 
         # Reset minigames before alert phase
         self.reset_minigames()
+
+        # No minigame, no READY: the battle starts (owner, 2026-11-18; the
+        # charge phase of "None" passes at once)
+        if self._minigame() == "None":
+            runtime_globals.game_console.log("No battle minigame: READY skipped")
+            self._finish_alert_phase()
+            return
 
         # A minigame that owns its ready phase has to exist before the alert
         # phase draws, so build it here rather than in setup_charge.
@@ -1634,6 +1727,8 @@ class BattleEncounter:
             return
 
         runtime_globals.game_console.log("Entering charge phase")
+        # A device's READY banner holds until it is stopped
+        self.animated_sprite.stop()
         self.phase = "charge"
         self.frame_counter = 0
         self.bar_timer = pygame.time.get_ticks()
@@ -1964,7 +2059,9 @@ class BattleEncounter:
     def _ready_sound(self):
         """READY's sound: the game's, or the battle minigame's device's own
         (the Twin's before a Command battle, round 13)."""
-        return "twin_ready" if self._minigame() == "Command" else TRAINING_READY_SOUND
+        if self._minigame() == "Command":
+            return "twin_ready"
+        return self.theme.sound("ready") or TRAINING_READY_SOUND
 
     def _minigame(self):
         """The battle minigame: the journey's, else the module's."""
@@ -2022,6 +2119,17 @@ class BattleEncounter:
         if self.pvp_mode or getattr(self, "_evolution_song", False) or self.journey is None:
             return
         battle_music.play(battle_music.song_for(self.journey, self._round(), self.boss), self.module.name)
+
+    def background(self):
+        """(module name, background name) of the round's own background
+        (Journey.background_for: the round's, a boss round's, the area's,
+        the journey's), or None: the player's own. A battle against another
+        player has none."""
+        journey = getattr(self, "journey", None)
+        if journey is None or getattr(self, "pvp_mode", False) or self.area is None:
+            return None
+        name = journey.background_for(self.area, self.round)
+        return (journey.module or self.module.name, name) if name else None
 
     def _grant_round_prizes(self):
         """Roll each of the round's prizes: items go to the inventory, card
@@ -2219,7 +2327,67 @@ class BattleEncounter:
         bar = getattr(self, "hp_bar", None)
         return not (bar is not None and bar.is_animating())
 
+    # ------------------------------------------------- a battle fought live
+    def attach_turn_source(self, source):
+        """Fight *source*'s battle (a ``twin_live.TwinLiveBattle``) as it
+        is played: its log is the battle log, every lane waits for each turn
+        (no 12-turn cap), and no input skips it."""
+        self.turn_source = source
+        self.global_battle_log = source.result
+        self.turn_limit = 10 ** 6
+        self.battle_player.turn_source = source
+        self.battle_player.max_turns = None
+        self.skip_charge = True
+
+    def _lanes_await_turn(self):
+        """Every lane is waiting, in its charge, for the next turn the
+        source has not fought yet, with nothing in flight."""
+        player = self.battle_player
+        source = self.turn_source
+        nxt = len(source.battle_log) + 1
+        first = "enemy_charge" if player.enemy_first else "pet_charge"
+        for i in range(player._lane_count()):
+            if player.phase[i] == "result":
+                continue
+            if player.turns[i] != nxt or player.phase[i] != first:
+                return False
+            if player.team1_projectiles[i] or player.team2_projectiles[i]:
+                return False
+        return not self.hit_animations
+
+    def _update_turn_source(self):
+        """The live battle's frame: the link, then the turn's charge."""
+        source = self.turn_source
+        source.update()
+        charge = self.turn_charge
+        if charge is not None:
+            charge.update()
+            if source.finished or not source.wants_shot:
+                # The turn came back first (the link answered a Single), or
+                # the battle is over: this charge is spent.
+                charge.stop_sound()
+                self.turn_charge = None
+            elif charge.is_done():
+                runtime_globals.game_console.log(
+                    f"[BattleEncounter] Turn {len(source.battle_log) + 1}: "
+                    f"{charge.presses} presses, {twin_charge.SHOT_NAMES[charge.shot()]}")
+                source.set_shot(charge.shot())
+                charge.stop_sound()
+                self.turn_charge = None
+        elif source.wants_shot and not source.finished and self._lanes_await_turn():
+            pets = self.battle_player.team1
+            self.turn_charge = twin_charge.TwinCharge(self.ui_manager)
+            self.turn_charge.start(twin_charge.hyper_presses(pets[0]) if pets else None)
+        if source.finished and not getattr(self, '_turn_source_done', False):
+            self._turn_source_done = True
+            self.victory_status = "Victory" if source.winner == "us" else "Defeat"
+            runtime_globals.game_console.log(
+                f"[BattleEncounter] Live battle over: {self.victory_status}"
+                + (f" ({source.failed})" if source.failed else ""))
+
     def update_battle(self):
+        if self.turn_source is not None:
+            self._update_turn_source()
         self.battle_player.update()
 
         # Update debug battle logs based on current phases
@@ -2270,16 +2438,20 @@ class BattleEncounter:
             # first one past the last round is no reason to cut the others'
             # final shots -- but a lane that cannot move gets a few seconds
             # rather than holding the battle open.
-            if max_turn > battle_log_length:
+            live = self.turn_source is not None and not self.turn_source.finished
+            if max_turn > battle_log_length and not live:
                 self._log_overrun_frames += 1
-            log_played = (all(turn > battle_log_length for turn in self.battle_player.turns)
-                          or self._log_overrun_frames > 10 * constants.FRAME_RATE)
+            # A battle fought live is never played out while it runs: the
+            # next turn is still to come.
+            log_played = not live and (
+                all(turn > battle_log_length for turn in self.battle_player.turns)
+                or self._log_overrun_frames > 10 * constants.FRAME_RATE)
             # A team falling on screen ends a DCom battle, whose log comes
             # from the live exchange. Any other PvP battle replays a finished
             # simulation, where one lane can knock out the last Digimon while
             # a slower lane still owes a shot from the round before; the log
             # running out is what ends it.
-            if getattr(self, 'is_dcom_mode', False):
+            if getattr(self, 'is_dcom_mode', False) and not live:
                 knocked_out = (self.battle_player.team1_total_hp <= 0
                                or self.battle_player.team2_total_hp <= 0)
             else:
@@ -2444,6 +2616,12 @@ class BattleEncounter:
             self.battle_player.shot_wait[pet_index] = True
             return
 
+        # How the shot lands is read from the sprite itself, before it is turned
+        shot_power = 3 if getattr(attack_entry, "critical", False) else (2 if anim_hits >= 2 else 1)
+        self.show.aim("team1", pet_index, atk_sprite, shot_power,
+                      getattr(attack_entry, "critical", False), atk_id)
+        self.show.fired("team1", pet_index, shot_power)
+
         # Start position — store as character center Y so any sprite size is drawn centered
         y = self.get_y(pet_index, len(self.battle_player.team1)) + runtime_globals.PET_HEIGHT // 2
         x = self.get_team1_x(pet_index)
@@ -2463,7 +2641,7 @@ class BattleEncounter:
         rotated_sprite = pygame.transform.rotate(atk_sprite, angle)
 
         self.battle_player.team1_projectiles[pet_index] = []
-        self._play_shot_sound(self.battle_player.team1_hp)
+        self._play_shot_sound(self.battle_player.team1_hp, getattr(attack_entry, "critical", False))
         s = runtime_globals.UI_SCALE
         if style in ("count", "count_alt"):
             # One sprite per point of damage. A 2 is two shots, not one
@@ -2633,6 +2811,9 @@ class BattleEncounter:
                 f"[BattleEncounter] enemy has no drawable attack sprite "
                 f"({atk_id}); skipping its shot")
             return
+        shot_power = 3 if entry_is_crit else (2 if anim_hits >= 2 else 1)
+        shot_look_sprite = base_sprite
+        self.show.fired("team2", enemy_index, shot_power)
         base_sprite = pygame.transform.flip(base_sprite, True, False)
 
         y = self.get_y(enemy_index, len(self.battle_player.team2)) + runtime_globals.PET_HEIGHT // 2
@@ -2640,7 +2821,7 @@ class BattleEncounter:
 
         # Once per turn, not once per target: a boss firing at several pets is
         # still a single volley.
-        self._play_shot_sound(self.battle_player.team2_hp)
+        self._play_shot_sound(self.battle_player.team2_hp, entry_is_crit)
 
         # A lone enemy (a boss) fires one volley at several pets: one slot per
         # target, and its turn is lane 0's (update_battle_enemy_projectiles).
@@ -2663,6 +2844,7 @@ class BattleEncounter:
             slot = enemy_index if own_lane else defender_idx
             if not own_lane:
                 self.battle_player.team2_projectiles[slot] = []
+            self.show.aim("team2", slot, shot_look_sprite, shot_power, entry_is_crit, atk_id)
             # Target position
             if defender_idx < len(self.battle_player.team1):
                 target_pet_x = self.get_team1_x(defender_idx) - (runtime_globals.PET_WIDTH // 2)
@@ -2714,6 +2896,13 @@ class BattleEncounter:
 
     def _combine_projectile_sprites(self, sprite, offsets, base_pos, base_target, attack_entry):
         """Combine a sprite rendered at multiple offsets into a single projectile entry."""
+        if getattr(attack_entry, "critical", False) and self.show.on():
+            entry = self._combine_projectile_plain(sprite, offsets, base_pos, base_target, attack_entry)
+            entry[0], entry[1], entry[2] = self.show.critical_shot(entry[0], entry[1], entry[2])
+            return entry
+        return self._combine_projectile_plain(sprite, offsets, base_pos, base_target, attack_entry)
+
+    def _combine_projectile_plain(self, sprite, offsets, base_pos, base_target, attack_entry):
         if len(offsets) == 1:
             ox, oy = offsets[0]
             return [sprite.copy(), [base_pos[0] + ox, base_pos[1] + oy],
@@ -2785,11 +2974,16 @@ class BattleEncounter:
                     enemy = self.battle_player.team2[defender_idx]
                     enemy_y = self.get_y(defender_idx, len(self.battle_player.team2))
                     enemy_x = self.get_team2_x(defender_idx) + (runtime_globals.PET_WIDTH_BOSS if self.boss else runtime_globals.PET_WIDTH) // 2
-                    self.hit_animations.append([0, [enemy_x, enemy_y + (16 * runtime_globals.UI_SCALE)]])
+                    if not self.show.landed(("team1", i), "team2", defender_idx, damage):
+                        self.hit_animations.append([0, [enemy_x, enemy_y + (16 * runtime_globals.UI_SCALE)]])
                     runtime_globals.game_sound.play("attack_hit")
 
                     # Apply damage
+                    was_up = self.battle_player.team2_hp[defender_idx] > 0
                     self.battle_player.team2_hp[defender_idx] = max(0, self.battle_player.team2_hp[defender_idx] - damage)
+                    if was_up and self.battle_player.team2_hp[defender_idx] <= 0:
+                        self.show.knocked_out("team2", defender_idx,
+                                              self._get_flipped_enemy_sprite(enemy, PetFrame.IDLE1.value))
                     self.battle_player.team2_total_hp = sum(self.battle_player.team2_hp)
                     # Trigger HPBar animation for enemy (left side) and update current HP
                     self.hp_bar.add_damage('left', damage)
@@ -2802,7 +2996,8 @@ class BattleEncounter:
                         enemy = self.battle_player.team2[defender_idx]
                         enemy_y = self.get_y(defender_idx, len(self.battle_player.team2))
                         enemy_x = self.get_team2_x(defender_idx)
-                        runtime_globals.game_message.add("MISS", (enemy_x + (16 * runtime_globals.UI_SCALE), enemy_y - (10 * runtime_globals.UI_SCALE)), (255, 0, 0))
+                        if not self.show.missed("team2", defender_idx):
+                            runtime_globals.game_message.add("MISS", (enemy_x + (16 * runtime_globals.UI_SCALE), enemy_y - (10 * runtime_globals.UI_SCALE)), (255, 0, 0))
 
                 self.battle_player.team1_projectiles[i] = []
 
@@ -2852,9 +3047,15 @@ class BattleEncounter:
                 if hit:
                     pet_y = self.get_y(defender_idx, len(self.battle_player.team1))
                     pet_x = self.get_team1_x(defender_idx) + (runtime_globals.PET_WIDTH // 2)
-                    self.hit_animations.append([0, [pet_x, pet_y + (24 * runtime_globals.UI_SCALE)]])
+                    if not self.show.landed(("team2", i), "team1", defender_idx, damage):
+                        self.hit_animations.append([0, [pet_x, pet_y + (24 * runtime_globals.UI_SCALE)]])
                     runtime_globals.game_sound.play("attack_hit")
+                    was_up = self.battle_player.team1_hp[defender_idx] > 0
                     self.battle_player.team1_hp[defender_idx] = max(0, self.battle_player.team1_hp[defender_idx] - damage)
+                    if was_up and self.battle_player.team1_hp[defender_idx] <= 0:
+                        fallen = self.battle_player.team1[defender_idx]
+                        self.show.knocked_out("team1", defender_idx,
+                                              self._pet_frame(fallen, PetFrame.IDLE1.value))
                     self.battle_player.team1_total_hp = sum(self.battle_player.team1_hp)
                     # Trigger HPBar animation for player (right side) and update current HP
                     self.hp_bar.add_damage('right', damage)
@@ -2866,7 +3067,8 @@ class BattleEncounter:
                     if defender_idx >= 0 and defender_idx < len(self.battle_player.team1):
                         pet_y = self.get_y(defender_idx, len(self.battle_player.team1))
                         pet_x = self.get_team1_x(defender_idx)
-                        runtime_globals.game_message.add("MISS", (pet_x + (16 * runtime_globals.UI_SCALE), pet_y - (10 * runtime_globals.UI_SCALE)), (255, 0, 0))
+                        if not self.show.missed("team1", defender_idx):
+                            runtime_globals.game_message.add("MISS", (pet_x + (16 * runtime_globals.UI_SCALE), pet_y - (10 * runtime_globals.UI_SCALE)), (255, 0, 0))
                 
                 self.battle_player.team2_projectiles[i] = []
 
@@ -2941,7 +3143,7 @@ class BattleEncounter:
 
         if self.pvp_mode:
             # Play appropriate sound
-            runtime_globals.game_sound.play("happy" if self.victory_status == "Victory" else "fail")
+            runtime_globals.game_sound.play(self._result_sound())
 
             # Update each local pet's PvP counters. Pets on team1 are the local
             # owner's pets in PvP mode.
@@ -3004,26 +3206,33 @@ class BattleEncounter:
         
         # Random encounters skip progression and return to game immediately
         if self.is_special_encounter:
+            # A battle won like any other for the event chains, each round of
+            # a run included.
+            if self.victory_status == "Victory":
+                try:
+                    from utils.event_utils import note_battle_won
+                    note_battle_won(self.battle_player.team1)
+                except Exception as exc:
+                    runtime_globals.game_console.log(f"[Events] win count failed: {exc}")
             # Beating a Friend encounter is the only way to win the Friend:
             # it goes into the digidex and the module's Friend list, and the
             # main game shows it celebrating on the way back. Losing registers
             # nothing, so it stays in the pool for another attempt.
             if self.victory_status == "Victory":
                 try:
-                    from utils.xros_utils import register_friend, friend_record
+                    from utils.xros_utils import register_friend, friends_won
                     from utils.utils_unlocks import check_encounter_unlocks
+                    # The first Friend encounter among the enemies: its
+                    # Friends, at its join chance (friends_won).
                     for enemy in (self.battle_player.team2 or []):
-                        name = getattr(enemy, "name", None)
-                        if not name or not friend_record(self.module, name):
+                        names = friends_won(self.module, enemy)
+                        if names is None:
                             continue
-                        # A raisable Digimon joins only from its own
-                        # friend-flagged encounter (a recruit).
-                        if not getattr(enemy, "friend", False) and \
-                                name in self.module.get_recruit_friends():
-                            continue
-                        if register_friend(self.module.name, name):
-                            runtime_globals.friend_celebration = {
-                                "name": name, "module": self.module.name}
+                        for name in names:
+                            if register_friend(self.module.name, name) and \
+                                    not getattr(runtime_globals, "friend_celebration", None):
+                                runtime_globals.friend_celebration = {
+                                    "name": name, "module": self.module.name}
                         break
                     # Friends register first, so an unlock counting them sees
                     # the one just won.
@@ -3038,7 +3247,13 @@ class BattleEncounter:
                     runtime_globals.game_console.log(f"[CardBattle] rewards failed: {exc}")
             if self.special_run and self.victory_status == "Victory" and self._advance_special_run():
                 return
-            runtime_globals.game_sound.play("happy" if self.victory_status == "Victory" else "fail")
+            try:
+                from utils.event_utils import after_event_battle
+                after_event_battle(self.module.name, self.battle_player.team1,
+                                   self.victory_status == "Victory", self.event_id)
+            except Exception as exc:
+                runtime_globals.game_console.log(f"[Events] event battle trigger failed: {exc}")
+            runtime_globals.game_sound.play(self._result_sound())
             self.return_to_main_scene()
             return
 
@@ -3188,12 +3403,14 @@ class BattleEncounter:
         self.frame_counter = 0
         runtime_globals.game_console.log("[BattleEncounter] Feeding phase started")
 
-    def feed_protein_to_team(self):
-        """Feed protein to all team1 pets (called by view on Protein selection)."""
+    def feed_team(self):
+        """Feed all team1 pets at a rest area: food, which fills hunger (the
+        DMX quest's meat icon: "feed your Digimon to prevent it from becoming
+        famished", humulos; owner, 2026-11-17: "its food")."""
         for pet in self.battle_player.team1:
-            pet.set_eating("strength", 1)
+            pet.set_eating("hunger", 1)
         runtime_globals.game_sound.play("menu")
-        runtime_globals.game_console.log("[BattleEncounter] Fed all pets protein")
+        runtime_globals.game_console.log("[BattleEncounter] Fed all pets")
 
     def end_feeding_and_proceed(self):
         """End the feeding phase and proceed to retire check or next round."""
@@ -3426,6 +3643,9 @@ class BattleEncounter:
         elif self.phase == "retire_animation":
             self.draw_retire_animation(surface)
 
+        # The show's flashes and particles over everything, then its shake
+        self.show.draw_over(surface)
+
         # Draw debug battle logs if DEBUG_MODE and DEBUG_BATTLE_INFO flags are enabled
         if constants.DEBUG_MODE and constants.DEBUG_BATTLE_INFO and self.phase in ["battle"]:
             self.draw_debug_battle_logs(surface)
@@ -3488,7 +3708,11 @@ class BattleEncounter:
         Draws the intimidate phase, showing warning or battle sprites using AnimatedSprite component.
         """
         if self.frame_counter >= combat_constants.IDLE_ANIM_DURATION // 2:
-            # Draw the animated sprite (animation started in update_entry when entering phase)
+            # The banner starts as it shows, so its arrival is seen; it is
+            # stopped as the phase ends (update_intimidate)
+            if not getattr(self, "_intimidate_banner_started", False):
+                self._intimidate_banner_started = True
+                self._play_banner(self._intimidate_step(), 3.0)
             self.animated_sprite.draw(surface)
         else:
             self.draw_enemies(surface)
@@ -3524,7 +3748,7 @@ class BattleEncounter:
                 duration = (getattr(self, "alert_duration_frames",
                                     combat_constants.ALERT_DURATION_FRAMES)
                             / max(1, game_globals.configuration.frame_rate))
-                self.animated_sprite.play_ready(duration)
+                self.animated_sprite.play_ready(duration, sound=self._ready_sound())
 
             # Draw the animated sprite
             self.animated_sprite.draw(surface)
@@ -3541,16 +3765,9 @@ class BattleEncounter:
         """
         minigame = self._minigame()
 
-        # Punch/Mogera (shake punch) render full screen and draw their own
-        # pets, and Count Bar fills the screen with its RPM gauge; every other
-        # minigame draws over the battle roster.
-        full_screen = ((minigame in ("Punch", "Mogera") and self.shake_punch) or
-                       (minigame == "Count Bar" and self.count_bar) or
-                       (minigame == "RPM" and self.rpm_meter))
-        if not full_screen:
-            self.draw_enemies(surface)
-            self.draw_pets(surface)
-
+        # The minigame alone over the background: no roster, no bars (owner,
+        # 2026-11-11: with the Digimon behind it the screen was "a little
+        # too polluted ... only the background and the minigame").
         if minigame == "Dummy Bar" and self.dummy_charge:
             self.dummy_charge.draw(surface)
         elif minigame == "Command" and self.twin_charge:
@@ -3577,6 +3794,7 @@ class BattleEncounter:
         """
         Draws the battle phase, showing pets and enemies in combat.
         """
+        self.show.draw_under(surface)
         self.draw_enemies(surface)
         self.draw_pets(surface)
         runtime_globals.game_message.draw(surface)
@@ -3584,6 +3802,9 @@ class BattleEncounter:
         self.draw_projectiles(surface)
         self.draw_enemy_projectiles(surface)
         self.draw_health_bars_for_battlers(surface)
+        if self.turn_charge is not None:
+            # The Twin's charge before this turn, over the battle.
+            self.turn_charge.draw(surface)
 
     def draw_clear(self, surface):
         """
@@ -3591,12 +3812,11 @@ class BattleEncounter:
         This phase is only reached for boss battles - show win animation here.
         """
         if self.boss and self.victory_status == "Victory":
-            # Use AnimatedSprite component for win animation during clear phase
-            if not self.animated_sprite.is_animation_playing():
-                duration = 1.0  # 1 second win animation (will be followed by clear in result phase)
-                self.animated_sprite.play_win(duration)
-            
-            # Draw the animated sprite
+            # WIN for the clear phase's second, once: replayed when it ended
+            # a frame before the phase, its arrival flashed again
+            if not self._clear_banner_started:
+                self._clear_banner_started = True
+                self._play_banner("WIN", 1.0)
             self.animated_sprite.draw(surface)
 
     def draw_result(self, surface):
@@ -3612,20 +3832,18 @@ class BattleEncounter:
         if not self.result_animation_started:
             self.animated_sprite.stop()
             if self.victory_status == "Victory" and self.boss:
-                # For boss victory: play clear for 1 second (win was already shown in clear phase)
-                duration = 1.0
-                self.animated_sprite.play_clear(duration)
+                # A boss beaten (WIN was the clear phase's): CLEAR, or
+                # CHAMPION when it was the journey's last
+                if self._completes_journey():
+                    self._play_banner("CHAMPION", 2.5)
+                else:
+                    self._play_banner("CLEAR", 1.5)
             elif self.victory_status == "Victory":
-                # For normal victory: play win for 2 seconds
-                duration = 2.0
-                self.animated_sprite.play_win(duration)
+                self._play_banner("WIN", 2.0)
             elif self.victory_status == "Draw":
-                # No device has a draw screen; the result panel says it.
-                pass
+                self._play_banner("DRAW", 2.0)
             else:
-                # For defeat: play lose for 2 seconds
-                duration = 2.0
-                self.animated_sprite.play_lose(duration)
+                self._play_banner("LOSE", 2.0)
             self.result_animation_started = True
         
         # Show result animation for the first 1-2 seconds
@@ -3837,7 +4055,7 @@ class BattleEncounter:
                         from utils.asset_utils import image_load
                         self.xros_devolve_sprites = [
                             pygame.transform.scale(
-                                image_load(f"assets/X_{i}.png").convert_alpha(),
+                                image_load(f"assets/battle/x_{i}.png").convert_alpha(),
                                 (sprite_width, sprite_height))
                             for i in (1, 2)
                         ]
@@ -3955,6 +4173,13 @@ class BattleEncounter:
 
                 blit_with_cache(surface, sprite, (pet_x, self.result_pets_y))
 
+            # Won: sparks rise from one winner after the other (the show)
+            if self.victory_status == "Victory":
+                step = self.result_sprite_width + self.result_gap_between_pets
+                self.show.cheer([(self.result_offset_x + i * step + self.result_sprite_width // 2,
+                                  self.result_pets_y + self.result_sprite_height)
+                                 for i in range(len(pets))])
+
             # Tick the devolution flash (once per drawn frame)
             if getattr(self, 'xros_devolve_timer', 0) > 0:
                 self.xros_devolve_timer -= 1
@@ -4017,6 +4242,9 @@ class BattleEncounter:
             elapsed_30fps, is_crit, has_special
         )
 
+        if slide_progress is None and not (is_crit and has_special):
+            fwd, jmp = self.show.shape_prep(elapsed_30fps, fwd, jmp)
+
         ui_scale = runtime_globals.UI_SCALE
         pet_w = runtime_globals.PET_WIDTH
         dy = -int(jmp * ui_scale)
@@ -4030,6 +4258,8 @@ class BattleEncounter:
                 target_x = float(base_x - pet_w)
                 start_x = float(runtime_globals.SCREEN_WIDTH)
                 slide_x = int(start_x + (target_x - start_x) * slide_progress)
+                eased = self.show.slide(slide_progress, start_x, target_x, "team1")
+                slide_x = slide_x if eased is None else eased
         else:
             dx = -int(fwd * ui_scale)
             slide_x = None
@@ -4039,6 +4269,8 @@ class BattleEncounter:
                 target_x = float(base_x + int(2 * ui_scale))
                 start_x = float(-special_w)
                 slide_x = int(start_x + (target_x - start_x) * slide_progress)
+                eased = self.show.slide(slide_progress, start_x, target_x, "team2")
+                slide_x = slide_x if eased is None else eased
 
         return frame.value, dx, dy, slide_x
 
@@ -4162,7 +4394,8 @@ class BattleEncounter:
                 if slide_x is not None:
                     special_sprite_scaled = self._get_special_slide_sprite(enemy, flip=True)
                     if special_sprite_scaled is not None:
-                        blit_with_cache(surface, special_sprite_scaled, (slide_x, y))
+                        if not self.show.draw_special(surface, "team2", i, special_sprite_scaled, slide_x, y):
+                            blit_with_cache(surface, special_sprite_scaled, (slide_x, y))
                         continue
                 x += dx
                 y += dy
@@ -4177,7 +4410,11 @@ class BattleEncounter:
             sprite = self._get_flipped_enemy_sprite(enemy, frame_id)
 
             if sprite:
-                blit_with_cache(surface, sprite, (x + (2 * runtime_globals.UI_SCALE), y))
+                self.show.shadow(surface, x + (2 * runtime_globals.UI_SCALE), self.get_y(i, total),
+                                 sprite.get_height())
+                show_dx, show_dy = self.show.offset("team2", i)
+                blit_with_cache(surface, self.show.pose("team2", i, sprite),
+                                (x + show_dx + (2 * runtime_globals.UI_SCALE), y + show_dy))
 
     def draw_pets(self, surface: pygame.Surface):
         """
@@ -4202,6 +4439,9 @@ class BattleEncounter:
                 sprite = self._sized_pet_sprite(self._pet_frame(pet, frame_id))
                 x = offset_x + i * spacing
                 blit_with_cache(surface, sprite, (x, y))
+            if self.victory_status == "Victory":
+                self.show.cheer([(offset_x + i * spacing + runtime_globals.PET_WIDTH // 2,
+                                  y + runtime_globals.PET_HEIGHT) for i in range(total)])
         else:
             # Original vertical layout
             for i, pet in enumerate(self.battle_player.team1):
@@ -4236,7 +4476,8 @@ class BattleEncounter:
                     if slide_x is not None:
                         special_sprite_scaled = self._get_special_slide_sprite(pet, flip=False)
                         if special_sprite_scaled is not None:
-                            blit_with_cache(surface, special_sprite_scaled, (slide_x, y))
+                            if not self.show.draw_special(surface, "team1", i, special_sprite_scaled, slide_x, y):
+                                blit_with_cache(surface, special_sprite_scaled, (slide_x, y))
                             continue
                     x += dx
                     y += dy
@@ -4249,7 +4490,9 @@ class BattleEncounter:
                     frame_id = PetFrame.IDLE1.value if anim_toggle == 0 else PetFrame.IDLE2.value
 
                 sprite = self._sized_pet_sprite(self._pet_frame(pet, frame_id))
-                blit_with_cache(surface, sprite, (x, y))
+                self.show.shadow(surface, self.get_team1_x(i), self.get_y(i, total), sprite.get_height())
+                show_dx, show_dy = self.show.offset("team1", i)
+                blit_with_cache(surface, self.show.pose("team1", i, sprite), (x + show_dx, y + show_dy))
 
     def draw_projectiles(self, surface):
         """
@@ -4258,6 +4501,7 @@ class BattleEncounter:
         for data in self.battle_player.team1_projectiles:
             for sprite, pos, target, dt in data:
                 blit_with_cache(surface, sprite, (pos[0], pos[1]))
+                self.show.draw_shot(surface, sprite, pos[0], pos[1], getattr(dt, "critical", False))
 
     def draw_enemy_projectiles(self, surface):
         """
@@ -4266,6 +4510,7 @@ class BattleEncounter:
         for data in self.battle_player.team2_projectiles:
             for sprite, pos, target, dt in data:
                 blit_with_cache(surface, sprite, (pos[0], pos[1]))
+                self.show.draw_shot(surface, sprite, pos[0], pos[1], getattr(dt, "critical", False))
 
     def draw_strength_bar(self, surface):
         """
@@ -4315,7 +4560,10 @@ class BattleEncounter:
                     pygame.draw.rect(surface, green, (pet_x, pet_y, pet_bar_width, bar_height))
             else:
                 pet_y = self.get_y(i, total_pets)
-                if self._ko_sprite:
+                if self.show.draw_ko(surface, "team1", i, self._ko_sprite, pet_x, pet_y,
+                                     runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT):
+                    pass
+                elif self._ko_sprite:
                     ko_x = pet_x + (runtime_globals.PET_WIDTH - self._ko_sprite.get_width()) // 2
                     ko_y = pet_y + (runtime_globals.PET_HEIGHT - self._ko_sprite.get_height()) // 2
                     surface.blit(self._ko_sprite, (ko_x, ko_y))
@@ -4347,7 +4595,9 @@ class BattleEncounter:
             else:
                 enemy_y = self.get_y(i, total_enemies)
                 ko = self._ko_sprite_boss if self.boss else self._ko_sprite
-                if ko:
+                if self.show.draw_ko(surface, "team2", i, ko, enemy_x, enemy_y, width, height):
+                    pass
+                elif ko:
                     ko_x = enemy_x + (width - ko.get_width()) // 2
                     ko_y = enemy_y + (height - ko.get_height()) // 2
                     surface.blit(ko, (ko_x, ko_y))
@@ -4382,14 +4632,15 @@ class BattleEncounter:
         """
         Returns the x position for the player's team based on index.
         """
-        return runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH - (4 * runtime_globals.UI_SCALE)
+        return (runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH - (4 * runtime_globals.UI_SCALE)
+                + self.show.lean("team1", index))
     
     def get_team2_x(self, index):
         """
         Returns the x position for the enemy team based on index.
         If it's a boss, it returns the enemy's x position.
         """
-        return (3 * runtime_globals.UI_SCALE)
+        return (3 * runtime_globals.UI_SCALE) + self.show.lean("team2", index)
     #========================
     # Region: Event Handling
     #========================
@@ -4425,6 +4676,14 @@ class BattleEncounter:
         if self.phase == "alert":
             return
 
+        # A battle fought live (the Twin's) is not skipped and not left while
+        # it runs: the device on the other side is still fighting it. A,
+        # a click or a tap mash the turn's charge.
+        if self.turn_source is not None and self.phase in ("entry", "intimidate", "battle"):
+            if self.turn_charge is not None and event_type in ("A", "LCLICK", "DRAG_END"):
+                self.turn_charge.handle_event(event)
+            return
+
         # Skip animation-only phases on B or LCLICK. A is reserved for the
         # charge minigames (dummy charge mashes A) — with A doubling as skip,
         # leftover presses from the minigame skipped the whole battle.
@@ -4444,11 +4703,7 @@ class BattleEncounter:
                 self.phase = "intimidate"
                 self.frame_counter = 0
                 self.battle_player.reset_frame_counters()
-                duration = 3.0
-                if self.boss:
-                    self.animated_sprite.play_warning(duration)
-                else:
-                    self.animated_sprite.play_battle(duration)
+                self._intimidate_banner_started = False
             elif self.phase == "intimidate":
                 # Skipping the intimidate animation still goes through the
                 # temporary-evolution selection when a pet qualifies.
@@ -4547,14 +4802,17 @@ class BattleEncounter:
     #========================
 
     def finish_replay(self):
-        """Leave an arena replay for the connect view it was started from."""
-        view, kwargs = self.replay_return
+        """Leave an arena replay for the view it was started from (the
+        Battle scene's ARENA, or another scene's state)."""
+        view, kwargs = self.replay_return[:2]
+        scene = self.replay_return[2] if len(self.replay_return) > 2 else "battle"
         for pet in self.battle_player.team1 if self.battle_player else []:
             runtime_globals.pet_sprites.pop(pet, None)
         if hasattr(runtime_globals, 'pvp_battle_data'):
             delattr(runtime_globals, 'pvp_battle_data')
-        runtime_globals.scene_connect_initial_view = (view, kwargs)
-        change_scene("connect")
+        if scene == "battle":
+            runtime_globals.scene_battle_initial_view = (view, kwargs)
+        change_scene(scene)
 
     def apply_replay_hp(self, team1_hp, team2_hp):
         """Start a replay at the HP the server fought with, pet by pet.

@@ -301,6 +301,35 @@ def doubles_needs(module):
     return bool(getattr(module, "failed_evolution_double_needs", False))
 
 
+def counts_on_receive(module, name) -> bool:
+    """Whether the module's item *name* counts as used when it is received
+    (item.json ``counts_on_receive``: the Twin's Bomb)."""
+    return any(getattr(item, "name", None) == name and getattr(item, "counts_on_receive", False)
+               for item in getattr(module, "items", None) or [])
+
+
+def received_item_route(evo, pet, module) -> bool:
+    """Whether an ``item`` route is met by what *pet* has received: its item
+    counts when received, and ``item_amount`` have come. Such a route is
+    taken at the evolution like any other, ahead of those listed after it
+    (nhoko: a Bomb condition met outranks every other evolution)."""
+    name = evo.get("item")
+    if not name or not counts_on_receive(module, name):
+        return False
+    try:
+        needed = int(evo.get("item_amount") or 1)
+    except (TypeError, ValueError):
+        needed = 1
+    return (getattr(pet, "item_uses", None) or {}).get(name, 0) >= needed
+
+
+def kept_item_uses(pet, module) -> dict:
+    """What an evolution leaves of *pet*'s item counts: only those of items
+    that count when received (the Twin's running Bomb total)."""
+    return {name: count for name, count in (getattr(pet, "item_uses", None) or {}).items()
+            if counts_on_receive(module, name)}
+
+
 def should_fail(routes):
     """After the timer's try took no route: whether the pet now never
     evolves on the timer (it has a route that reads the win rate)."""

@@ -61,11 +61,11 @@ class ICShopSmoke(unittest.TestCase):
     def open_ic_specials(self):
         """Battle menu -> SPECIALS -> the iC module."""
         env = self.env
+        # SPECIALS is on no tab for now (owner, 2026-11-14): its view opens
+        # directly, as the training's Bonus list returns to it
+        env.rg.scene_battle_initial_view = ("specials", {})
         game = env.game("battle")
         env.frames(game, 3)
-        menu = game.scene.current_view
-        self.assertIsNotNone(menu.specials_button, "the iC's shops give the menu its SPECIALS")
-        self.tap(game, menu.specials_button)
         self.assertEqual(game.scene.current_view_name, "specials")
         hub = game.scene.current_view
         names = [module.name for module, _ in hub.entries]

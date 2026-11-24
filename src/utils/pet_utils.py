@@ -77,6 +77,16 @@ def needs_training(pet):
     return (getattr(pet, "effort", 0) or 0) < 16
 
 
+def battle_cost_short(pet):
+    """The resource *pet* lacks to battle (its module's `battle_cost_type`):
+    "Hunger" or "DP"; None when it can pay."""
+    if pet._has_battle_resources():
+        return None
+    module = runtime_globals.game_modules.get(getattr(pet, "module", None))
+    cost = getattr(module, "battle_cost_type", "DP")
+    return cost if cost in ("Hunger", "DP") else None
+
+
 def training_cost_short(pet):
     """The resource *pet* lacks to train, on a module that charges training as
     a battle (`training_uses_battle_cost`: the iC, DMM, XWM): "Hunger" or
@@ -84,10 +94,7 @@ def training_cost_short(pet):
     module = runtime_globals.game_modules.get(getattr(pet, "module", None))
     if not getattr(module, "training_uses_battle_cost", False):
         return None
-    if pet._has_battle_resources():
-        return None
-    cost = getattr(module, "battle_cost_type", "DP")
-    return cost if cost in ("Hunger", "DP") else None
+    return battle_cost_short(pet)
 
 
 def scene_strategy(scene):
@@ -428,11 +435,14 @@ def fix_positions_for_current_resolution():
     reposition_for_resolution(old[0], old[1])
 
 
-#: Outline points per sprite frame: tracing a mask every frame cost the Pi
-#: Zero 2W a few ms per frame. The frame itself is kept with its points, so
-#: an id is never reused for another surface while cached.
+#: Outline pictures per sprite frame and colour: tracing a mask every frame
+#: cost the Pi Zero 2W a few ms, and so did drawing its lines (a thick polyline
+#: of every edge pixel). The frame itself is kept with its picture, so an id is
+#: never reused for another surface while cached.
 _OUTLINE_CACHE = {}
 _OUTLINE_CACHE_SIZE = 64
+#: How far the 2 px line reaches outside the frame
+_OUTLINE_MARGIN = 2
 
 
 def draw_pet_outline(surface, frame, x, y, color=(255, 255, 0)):
@@ -440,14 +450,21 @@ def draw_pet_outline(surface, frame, x, y, color=(255, 255, 0)):
     Draws an outline around a pet sprite frame.
     """
     import pygame
-    key = (id(frame), frame.get_size())
+    from utils.pygame_utils import rle_accelerate
+    key = (id(frame), frame.get_size(), tuple(color))
     cached = _OUTLINE_CACHE.get(key)
     if cached is None or cached[0] is not frame:
         if len(_OUTLINE_CACHE) >= _OUTLINE_CACHE_SIZE:
             _OUTLINE_CACHE.pop(next(iter(_OUTLINE_CACHE)))
-        cached = (frame, pygame.mask.from_surface(frame).outline())
+        points = pygame.mask.from_surface(frame).outline()
+        picture = None
+        if len(points) >= 2:
+            margin = _OUTLINE_MARGIN
+            picture = pygame.Surface((frame.get_width() + 2 * margin, frame.get_height() + 2 * margin),
+                                     pygame.SRCALPHA)
+            pygame.draw.lines(picture, color, True, [(px + margin, py + margin) for px, py in points], 2)
+            rle_accelerate(picture)
+        cached = (frame, picture)
         _OUTLINE_CACHE[key] = cached
-    outline = cached[1]
-    if outline:
-        outline = [(x + px, y + py) for px, py in outline]
-        pygame.draw.lines(surface, color, True, outline, 2)
+    if cached[1] is not None:
+        surface.blit(cached[1], (x - _OUTLINE_MARGIN, y - _OUTLINE_MARGIN))

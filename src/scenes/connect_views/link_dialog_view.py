@@ -1,165 +1,108 @@
 """
-LinkDialogView - Discord account linking dialog
-Shows code entry for linking Discord account
+LinkDialogView - Discord account linking, on the Battle scene's frame (UI
+rework 3.0, 2026-11-21: battle_rest_mockups.py, DISCORD): the pairing code's
+boxes and CONFIRM (ui.components.code_form); the frame's BACK cancels.
 """
-from ui.ui_manager import UIManager
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.background import Background
-from ui.components.label import Label
-from ui.components.code_entry import CodeEntry
-from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
+from ui import library_kit as kit
+from ui.components.code_form import CodeForm, FormPicture
+
+HINT = "Use !link in Discord to get code"
 
 
 class LinkDialogView:
     """Discord account linking dialog view."""
-    
-    def __init__(self, ui_manager: UIManager, change_view_callback,
+
+    TITLE = "DISCORD"
+    HAS_BACK = True
+
+    def __init__(self, scene, change_view_callback,
                  is_online_mode=False, return_view="main_menu", discord_module=None):
         """Initialize the link dialog view.
-        
+
         Args:
-            ui_manager: The UI manager instance
+            scene: The Battle scene (the frame)
             change_view_callback: Callback to change to another view
             is_online_mode: Whether this is for online mode
             return_view: View to return to after linking (or cancelling)
             discord_module: Reference to the Discord module
         """
-        self.ui_manager = ui_manager
+        self.scene = scene
+        self.ui_manager = scene.ui_manager
         self.change_view = change_view_callback
         self.is_online_mode = is_online_mode
         self.return_view = return_view
         self.discord = discord_module
-        
-        # UI Components
-        self.background = None
-        self.title_scene = None
-        self.link_title = None
-        self.code_entry = None
-        self.instruction_label = None
-        self.confirm_button = None
-        self.cancel_button = None
-        
-        self._setup_ui()
-    
-    def _setup_ui(self):
-        """Setup the UI components."""
-        ui_width = ui_height = BASE_RESOLUTION
-        
-        # Background
-        self.background = Background(ui_width, ui_height)
-        self.background.set_regions([(0, ui_height, "black")])
-        self.ui_manager.add_component(self.background)
-        
-        # Title
-        self.title_scene = TitleScene(0, 9, "CONNECT")
-        self.ui_manager.add_component(self.title_scene)
-        
-        # Link title
-        self.link_title = Label(0, 40, "Enter Pairing Code", is_title=True)
-        self.ui_manager.add_component(self.link_title)
-        
-        # Code entry (4 characters)
-        self.code_entry = CodeEntry((BASE_RESOLUTION - 190) // 2, 80, length=4)
-        self.ui_manager.add_component(self.code_entry)
-        
-        # Instruction label
-        self.instruction_label = Label(0, 140, "Use !link in Discord to get code", is_title=False)
-        self.ui_manager.add_component(self.instruction_label)
-        
-        # Buttons
-        btn_y = 170
-        btn_w = 80
-        btn_h = 30
-        gap = 20
-        
-        self.confirm_button = Button(
-            (BASE_RESOLUTION // 2) - btn_w - (gap // 2), btn_y, btn_w, btn_h,
-            "Confirm", self._on_confirm
-        )
-        self.ui_manager.add_component(self.confirm_button)
-        
-        self.cancel_button = Button(
-            (BASE_RESOLUTION // 2) + (gap // 2), btn_y, btn_w, btn_h,
-            "Cancel", self._on_cancel
-        )
-        self.ui_manager.add_component(self.cancel_button)
-        
-        # Set focus to code entry
-        self.ui_manager.set_focused_component(self.code_entry)
-        
+
+        self.picture = FormPicture(self._paint)
+        self.ui_manager.add_component(self.picture)
+        self.form = CodeForm(self.ui_manager, 66, 4, self._on_confirm, HINT, 158)
+        self.code_entry = self.form.entry
+        self.confirm_button = self.form.confirm
         runtime_globals.game_console.log("[LinkDialogView] UI setup complete")
-    
+
+    @staticmethod
+    def _paint(canvas, P):
+        kit.T(canvas, "ENTER PAIRING CODE", 120, 22, P["title"], "c")
+        kit.T(canvas, HINT, 120, 102, P["text"], "c")
+
+    def _say(self, words):
+        self.form.say(words, bar=self.scene.description_bar)
+
     def _on_confirm(self):
-        """Confirm button clicked."""
-        # Get code from code entry
-        code = ''.join(self.code_entry.chars) if hasattr(self.code_entry, 'chars') else ""
-        
+        """CONFIRM, or OK on the keypad."""
+        code = self.form.text()
         if len(code) != 4:
-            self.instruction_label.set_text("Please enter a 4-character code")
+            self._say("Please enter a 4-character code")
             return
-        
+
         runtime_globals.game_console.log(f"[LinkDialogView] Attempting to link with code: {code}")
-        
+
         try:
             if self.discord:
                 if self.discord.login(code):
                     runtime_globals.game_console.log(f"[LinkDialogView] Linked as: {self.discord.get_account_name()}")
                     runtime_globals.game_sound.play("menu")
-                    
+
                     # Return to appropriate view
                     if self.is_online_mode:
                         self.change_view("pet_selection", is_online_mode=True)
                     else:
                         self.change_view(self.return_view)
                 elif getattr(self.discord, "last_error", None) == "offline":
-                    self.instruction_label.set_text("Discord is offline")
+                    self._say("Discord is offline")
                 else:
-                    self.instruction_label.set_text("Invalid or expired code")
+                    self._say("Invalid or expired code")
             else:
-                self.instruction_label.set_text("Discord not available")
+                self._say("Discord not available")
         except Exception as e:
             runtime_globals.game_console.log(f"[LinkDialogView] Link error: {e}")
-            self.instruction_label.set_text(f"Error: {str(e)}")
-    
-    def _on_cancel(self):
-        """Cancel button clicked."""
-        runtime_globals.game_sound.play("cancel")
+            self._say(f"Error: {str(e)}")
+
+    def on_back(self):
+        """The frame's BACK and B."""
         self.change_view(self.return_view)
-    
+        return True
+
     def update(self):
-        """Update the view."""
         pass
-    
+
     def draw(self, surface):
-        """Draw view-specific elements."""
-        pass
-    
+        self.form.draw(surface)
+
+    def handle_raw_event(self, event):
+        """Physical-keyboard input forwarded by the Battle scene."""
+        return self.form.handle_raw(event)
+
     def handle_event(self, event):
-        """Handle input events."""
         if not isinstance(event, tuple) or len(event) != 2:
-            return
-        
-        event_type, event_data = event
-        
-        if event_type == "B":
-            self._on_cancel()
-            return True
-        elif event_type == "A":
-            self._on_confirm()
-            return True
-    
+            return False
+        return self.form.handle_event(event)
+
     def cleanup(self):
         """Cleanup when view is destroyed."""
-        components = [
-            self.background, self.title_scene, self.link_title,
-            self.code_entry, self.instruction_label,
-            self.confirm_button, self.cancel_button,
-        ]
-        
-        for comp in components:
-            if comp and comp in self.ui_manager.components:
-                self.ui_manager.remove_component(comp)
-        
+        self.form.remove()
+        if self.picture in self.ui_manager.components:
+            self.ui_manager.remove_component(self.picture)
+        self.ui_manager.master_ui_dirty = True
         runtime_globals.game_console.log("[LinkDialogView] Cleanup complete")

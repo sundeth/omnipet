@@ -189,3 +189,4 @@ class BattleProtocol(Enum):
     DMC_BS = auto()
     DMX_BS = auto()
     PEN20_BS = auto()
+    TWIN_BS = auto()   # Digimon Twin: a header, then a packet a side a turn (battle.sim.twin_wire)

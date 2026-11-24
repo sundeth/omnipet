@@ -283,8 +283,11 @@ class TwinModule(unittest.TestCase):
             if row["outcome"] == "item":
                 with self.subTest(item=row["item"]):
                     self.assertIn(row["item"], item_names)
-        self.assertEqual(ec.egg_unlock(mod), "special_egg")
-        self.assertIn("special_egg", [u.get("name") for u in mod.unlocks])
+        # Left once by the Event, like a G-Cell Fragment's: no unlock to hold,
+        # and no Versus battle opens it (owner, 2026-11-21).
+        self.assertEqual(ec.egg_unlock(mod), "event_egg")
+        self.assertNotIn("event_egg", [u.get("name") for u in mod.unlocks])
+        self.assertFalse([u for u in mod.unlocks if u.get("type") == "versus"])
 
     def test_l_and_r_are_its_devices(self):
         mod = self.module

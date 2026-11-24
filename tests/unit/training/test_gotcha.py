@@ -412,7 +412,7 @@ class ArtTests(unittest.TestCase):
                 self.assertEqual(Image.open(original).size, size)
 
     def test_the_bonus_list_plays_it(self):
-        from scenes.scene_training import BONUS_MODES
+        from training.training_modes import BONUS_MODES
         self.assertIs(BONUS_MODES["gotcha"]["cls"], Gotcha)
 
 

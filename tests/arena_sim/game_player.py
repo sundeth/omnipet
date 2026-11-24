@@ -5,10 +5,11 @@ Started by ``run_seasons.py`` as its own process (one game instance each).
 It boots Omnipet with ``tests/support/harness.Env`` (SDL dummy drivers, a
 fake clock, sockets limited to this machine), logs in to the simulation
 server with a device key and then obeys one JSON command per stdin line,
-answering one JSON line on stdout. Every action goes through the arena
-screens with taps, as a player would: the hub, team creation, FIND BATTLE
-with the replay played to its end in the battle scene, history and
-defence replays, the ranks table, rules and the season results.
+answering one JSON line on stdout. Every action goes through the Battle
+scene's ARENA with taps, as a player would (battle_views.battle_tabs_view
+and arena_screens; the Connect scene's arena hub until 2026-11-21): the
+tab, TEAM, BATTLE with the replay played to its end in the battle scene,
+HISTORY and its replays, RANKS, RULES and the season's RESULTS.
 
 Commands: boot, prepare, create_team, attack, history, ranks, rules,
 results, evolve, state, quit. See ``Player.cmd_<name>``.
@@ -25,6 +26,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import simlib  # noqa: E402  (sets sys.path for src/ and tests/support)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "game", "battle"))  # battle_flow
 
 REAL_STDOUT = sys.stdout
 
@@ -60,25 +62,78 @@ class Player:
             return None
         return path
 
-    def hub(self):
-        """A fresh game on the arena hub, loaded."""
-        ui = self.ui()
-        self.game = ui.connect(self.env, "arena")
-        v = self.game.scene.current_view
-        if not ui.settle(self.env, self.game, lambda: not v._loading, timeout=60):
-            raise RuntimeError("the arena hub never loaded")
-        self.env.frames(self.game, 2)
-        return v
+    def until(self, cond, timeout=60):
+        """Step frames until *cond* (the screens take the workers' answers
+        on the main thread)."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if cond():
+                return True
+            self.env.frames(self.game, 1)
+            time.sleep(0.002)
+        return bool(cond())
 
-    def labels(self):
-        return [t for t in self.ui().labels(self.game) if t]
+    def view(self):
+        return self.game.scene.current_view
+
+    def card(self, view, key):
+        return next((c for c in view.grid.cards if c.key == key), None)
+
+    def tap(self, view, key, frames=30):
+        """A tap on tile *key* of *view* (its press, then what it does)."""
+        rect = view.card_rect(key)
+        if rect is None:
+            view.focus(key)
+            self.env.frames(self.game, 2)
+            rect = view.card_rect(key)
+        if rect is None:
+            raise RuntimeError(f"{key} is not on screen")
+        self.env.tap(self.game, rect.center)
+        self.env.frames(self.game, frames)
+
+    def data(self):
+        return getattr(self.view(), "_arena_data", None)
+
+    def hub(self, fresh=True):
+        """The Battle scene on its ARENA tab, the season loaded (a fresh
+        read from the server when *fresh*)."""
+        from scenes.battle_views.arena_data import ArenaData
+        from scenes.battle_views.battle_tabs_view import BattleTabsView
+        if fresh:
+            ArenaData.forget()
+        BattleTabsView._tab = "arena"
+        self.game = self.env.game("battle")
+        self.env.frames(self.game, 3)
+        return self.tab()
+
+    def tab(self):
+        """The ARENA tab shown now, once its data is in."""
+        tabs = self.view()
+        tabs.turn_to("arena")
+        if not self.until(lambda: self.game.scene.current_view_name == "main_menu"
+                          and self.data() is not None and self.data().rendered and not self.data()._loading
+                          and self.view()._arena_version == self.data().version):
+            raise RuntimeError("the arena never loaded")
+        self.env.frames(self.game, 3)
+        return self.view()
+
+    def texts(self):
+        """What the screen says: the ARENA header's lines on the tab, then
+        the tiles' descriptions."""
+        view = self.view()
+        out = []
+        if getattr(view, "_arena_data", None) is not None and getattr(view, "tab", None) == "arena":
+            lines, _live = view._arena_lines(view._arena_data, view._arena_state)
+            out += [text for text, _color in lines if text]
+        grid = getattr(view, "grid", None)
+        out += [str(c.description) for c in (grid.cards if grid else []) if c.description]
+        return out
 
     def wait_view(self, name, timeout=60):
-        ui = self.ui()
-        if not ui.wait_for(lambda: ui.view(self.game) == name, timeout):
-            raise RuntimeError(f"view {name!r} never opened (at {ui.view(self.game)!r})")
+        if not self.until(lambda: self.game.scene.current_view_name == name, timeout):
+            raise RuntimeError(f"view {name!r} never opened (at {self.game.scene.current_view_name!r})")
         self.env.frames(self.game, 2)
-        return self.game.scene.current_view
+        return self.view()
 
     def freezer(self):
         return self.ui().freezer_pets(self.env)
@@ -171,65 +226,72 @@ class Player:
             pickle.dump(pages, f)
 
     def cmd_create_team(self, size, probe_veteran=True):
-        ui = self.ui()
+        import battle_flow as bf
         env = self.env
-        hub = self.hub()
-        out = {"hub_labels": self.labels(), "claimed_first": []}
+        tabs = self.hub()
+        out = {"hub_labels": self.texts(), "claimed_first": []}
         # Results of a finished season come first, as for any player.
         for _ in range(3):
-            if hub.find_button.text != "SEASON RESULTS":
+            if tabs._arena_state != "pending":
                 break
             claimed = self.cmd_results()
             out["claimed_first"].append({k: claimed.get(k) for k in ("ok", "coins_before", "coins_after")})
-            hub = self.hub()
-        if ui.button(self.game, "CREATE TEAM") is None:
-            return dict(out, ok=False, error="no CREATE TEAM button")
-        ui.tap_button(env, self.game, "CREATE TEAM")
-        v = self.wait_view("arena_team_creation")
-        ui.settle(env, self.game, lambda: v._server_modules is not None, timeout=60)
-        out["rules_line"] = v.status_label.text
-        out["slots"] = v.team_display.SLOTS
-        enabled = list(v.pet_selector.enabled_pets)
+            tabs = self.hub()
+        battle = self.card(tabs, "arena:battle")
+        if battle is None or battle.name != "CREATE TEAM":
+            return dict(out, ok=False, error=f"no CREATE TEAM ({battle.name if battle else None})")
+        self.tap(tabs, "arena:team")
+        team = self.wait_view("arena_team")
+        self.until(lambda: team.server_modules is not None
+                   or team.modules_note not in (None, "Checking the arena's modules..."))
+        self.env.frames(self.game, 2)
+        filt = self.card(team, "filter")
+        out["rules_line"] = filt.description if filt else ""
+        out["slots"] = team.high
+        party = list(team.strip.selector.pets)
+        reasons = {i: team._reason(pet) for i, pet in enumerate(party)}
+        enabled = [i for i, why in reasons.items() if why is None]
         out["enabled"] = len(enabled)
-        out["reasons"] = sorted(set(v._reject_reasons.values()))
-        if probe_veteran and v._reject_reasons:
-            idx = next(iter(v._reject_reasons))
-            ui.tap_pet(env, self.game, v.pet_selector, idx)
-            out["refused_tap"] = v.status_label.text
+        out["reasons"] = sorted({why.split(": ", 1)[-1] for why in reasons.values() if why})
+        if probe_veteran and len(enabled) < len(party):
+            idx = next(i for i, why in reasons.items() if why)
+            env.tap(self.game, bf.pet_cell_center(team.strip.selector, idx))
+            env.frames(self.game, 1)
+            out["refused_tap"] = team.strip.message
         if len(enabled) < size:
             self.shot("team_short")
             return dict(out, ok=False, error=f"{len(enabled)} eligible for {size}")
-        for idx in enabled[:size]:
-            ui.tap_pet(env, self.game, v.pet_selector, idx)
-        out["selected"] = list(v._selected_pet_indices)
-        if not v.confirm_button.enabled:
-            self.shot("confirm_disabled")
-            return dict(out, ok=False, error="CONFIRM stayed disabled")
-        chosen = [v.pet_selector.pets[i] for i in v._selected_pet_indices]
-        ui.tap_button(env, self.game, "CONFIRM")
-        out["confirm_warning"] = v.status_label.text
+        bf.pick_pets(env, self.game, team.strip, enabled[:size])
+        out["selected"] = list(team.strip.selector.selected_pets)
+        go = self.card(team, "go")
+        if go.refusal:
+            self.shot("register_off")
+            return dict(out, ok=False, error=f"REGISTER stayed off: {go.refusal}")
+        chosen = list(team.strip.chosen)
+        self.tap(team, "go")
+        out["confirm_warning"] = self.card(team, "go").description
         self.shot("team_confirm")
-        ui.tap_button(env, self.game, "SURE?", frames=0)
-        if not ui.wait_for(lambda: ui.view(self.game) == "arena"
-                           or (not v._submitting and v.status_label.text != "Registering team..."),
-                           60):
+        self.tap(team, "go")
+        if not self.until(lambda: self.game.scene.current_view_name == "main_menu"
+                          or (not team.submitting and team.outcome is None)):
             return dict(out, ok=False, error="registration never answered")
-        if ui.view(self.game) != "arena":
+        if self.game.scene.current_view_name != "main_menu":
             env.frames(self.game, 2)
             self.shot("team_refused")
-            return dict(out, ok=False, error=v.status_label.text)
-        hub = self.game.scene.current_view
-        ui.settle(env, self.game, lambda: not hub._loading, timeout=60)
-        env.frames(self.game, 2)
+            return dict(out, ok=False, error=self.card(team, "go").description)
+        tabs = self.tab()
+        self.until(lambda: self.view()._arena_state == "team")
+        tabs = self.view()
         self.shot("hub_after_team")
+        data = self.data()
         frozen = self.freezer()
         locked = [p for p in frozen if any(p is c or getattr(p, "uid", 1) == getattr(c, "uid", 2)
                                            for c in chosen)]
-        out.update(ok=True, notice=hub.status_label.text, find=hub.find_button.text,
+        out.update(ok=True, notice=data.message(), find=self.card(tabs, "arena:battle").name,
                    pets=[p.name for p in chosen],
                    locked=[bool(env.gg.is_pet_arena_locked(p)) for p in locked],
                    in_party_after=[p.name for p in env.gg.pet_list],
-                   rank=hub.rank_value.value_text, team_display=hub.team_display.visible)
+                   rank=data.rank(), team_display=bool(data.team))
         return out
 
     def _play_replay(self, max_frames=40000):
@@ -262,11 +324,11 @@ class Player:
                 verdict_ok=enc.victory_status == {"device1": "Victory", "device2": "Defeat"}.get(
                     log.winner, "Draw"))
         self.shot("replay_result")
-        # Let the result screen hand back to the arena by itself.
+        # Let the result screen hand back to the Battle scene by itself.
         returned = False
         for i in range(600):
             env.frames(game, 5)
-            if ui.scene_name(game) == "SceneConnect":
+            if ui.scene_name(game) == "SceneBattle":
                 returned = True
                 break
             if i % 40 == 39:
@@ -282,103 +344,103 @@ class Player:
         env = self.env
         results = []
         for _ in range(times):
-            hub = self.hub()
-            text = hub.find_button.text
-            if not hub.find_button.enabled:
-                results.append({"ok": False, "button": text, "info": hub.info_label.text})
+            tabs = self.hub()
+            battle = self.card(tabs, "arena:battle")
+            if battle.disabled or tabs._arena_state != "team":
+                results.append({"ok": False, "button": battle.name, "info": battle.disabled or battle.description})
                 break
-            ui.tap_button(env, self.game, text, frames=0)
-            if not ui.wait_for(lambda: env.rg.game_state == "battle_pvp"
-                               or hub.status_label.text not in ("", "Finding an opponent..."), 60):
+            self.tap(tabs, "arena:battle")
+            match = self.wait_view("arena_match")
+            if not self.until(lambda: env.rg.game_state == "battle_pvp" or match.phase == "failed"):
                 results.append({"ok": False, "error": "find battle never answered"})
                 break
             if env.rg.game_state != "battle_pvp":
                 env.frames(self.game, 2)
-                results.append({"ok": False, "status": hub.status_label.text})
+                results.append({"ok": False, "status": match.message})
                 break
             check = self._play_replay()
-            back = self.game.scene.current_view if ui.scene_name(self.game) == "SceneConnect" else None
-            if back is not None and hasattr(back, "_loading"):
-                ui.settle(env, self.game, lambda: not back._loading, timeout=60)
-                env.frames(self.game, 2)
-                check["notice"] = back.status_label.text
-                check["after_button"] = back.find_button.text
-                check["score"] = back.score_value.value_text
-                check["record"] = back.record_value.value_text
-                check["info"] = back.info_label.text
+            if ui.scene_name(self.game) == "SceneBattle" and self.game.scene.current_view_name == "main_menu":
+                back = self.tab()
+                data = self.data()
+                team = data.team or {}
+                check["notice"] = data.message()
+                check["after_button"] = self.card(back, "arena:battle").name
+                check["score"] = str(team.get("score", ""))
+                check["record"] = f"{team.get('wins', 0)}-{team.get('losses', 0)}-{team.get('draws', 0)}"
+                check["info"] = data.info_label.text
                 self.shot("hub_after_battle")
-            results.append(dict(check, ok=True, button=text))
+            results.append(dict(check, ok=True, button=battle.name))
         return {"attacks": results}
 
     def cmd_history(self, watch_role="defense"):
-        ui = self.ui()
         env = self.env
-        hub = self.hub()
-        if not hub.history_button.enabled:
-            return {"ok": False, "error": "HISTORY disabled"}
-        ui.tap_button(env, self.game, "HISTORY")
+        tabs = self.hub()
+        history_card = self.card(tabs, "arena:history")
+        if history_card.disabled:
+            return {"ok": False, "error": f"HISTORY off: {history_card.disabled}"}
+        self.tap(tabs, "arena:history")
         v = self.wait_view("arena_history")
-        ui.settle(env, self.game, lambda: not v._loading, timeout=60)
-        env.frames(self.game, 2)
-        rows = list(v._battles)
+        self.until(lambda: v.rows is not None)
+        env.frames(self.game, 3)
+        rows = list(v.rows)
+        lines = [str(c.description) for c in v.grid.cards if c.key.startswith("row:")]
         out = {"ok": True, "rows": len(rows),
                "attacks": sum(1 for r in rows if r.get("role") == "attack"),
                "defences": sum(1 for r in rows if r.get("role") != "attack"),
-               "first_lines": [lbl.text for lbl in v._row_labels if lbl.visible][:3],
-               "detail": v.detail_label.text}
+               "first_lines": lines[:3],
+               "detail": v.error or ""}
         self.shot("history")
         target = next((i for i, r in enumerate(rows) if (r.get("role") == "attack") ==
                        (watch_role == "attack")), None)
         if target is None:
             return dict(out, watched=None)
-        while v._selected_index < target:
-            env.press(self.game, "DOWN")
-        env.frames(self.game, 1)
-        ui.tap_button(env, self.game, "WATCH", frames=0)
-        if not ui.wait_for(lambda: env.rg.game_state == "battle_pvp"
-                           or v.status_label.text not in ("", "Loading battle..."), 60):
+        v.focus(f"row:{target}")
+        env.frames(self.game, 2)
+        self.tap(v, f"row:{target}", frames=1)
+        if not self.until(lambda: env.rg.game_state == "battle_pvp"
+                          or (v.watching is None and self.card(v, f"row:{target}").description
+                              not in (lines[target], "Loading the battle..."))):
             return dict(out, watched={"error": "never loaded"})
         if env.rg.game_state != "battle_pvp":
-            return dict(out, watched={"error": v.status_label.text})
+            return dict(out, watched={"error": self.card(v, f"row:{target}").description})
         check = self._play_replay()
-        check["back_to"] = ui.view(self.game)
+        check["back_to"] = self.game.scene.current_view_name
         return dict(out, watched=dict(check, role=rows[target].get("role")))
 
     def cmd_ranks(self):
-        ui = self.ui()
         env = self.env
-        hub = self.hub()
-        if not hub.ranks_button.enabled:
-            return {"ok": False, "error": "RANKS disabled"}
-        ui.tap_button(env, self.game, "RANKS")
-        v = self.wait_view("arena_standings")
-        ui.wait_for(lambda: not v._loading and v._rows is not None, 60)
-        ui.wait_for(lambda: bool(v._rows) or v.status_label.text not in ("Loading ranks...",), 60)
-        env.frames(self.game, 2)
+        tabs = self.hub()
+        ranks_card = self.card(tabs, "arena:ranks")
+        if ranks_card.disabled:
+            return {"ok": False, "error": f"RANKS off: {ranks_card.disabled}"}
+        self.tap(tabs, "arena:ranks")
+        v = self.wait_view("arena_ranks")
+        self.until(lambda: v.rows is not None and (bool(v.rows) or v.grid.cards))
+        env.frames(self.game, 3)
         self.shot("ranks")
-        mine = next((r for r in v._rows if r.get("is_you")), None)
-        return {"ok": True, "rows": len(v._rows), "mine": mine,
-                "lines": [lbl.text for lbl in v._row_labels if lbl.visible]}
+        rows = list(v.rows or [])
+        mine = next((r for r in rows if r.get("is_you")), None)
+        return {"ok": True, "rows": len(rows), "mine": mine,
+                "lines": [str(c.description) for c in v.grid.cards]}
 
     def cmd_rules(self):
-        ui = self.ui()
-        hub = self.hub()
-        ui.tap_button(self.env, self.game, "RULES")
+        tabs = self.hub()
+        self.tap(tabs, "arena:rules")
         self.wait_view("arena_rules")
         self.shot("rules")
-        return {"ok": True, "labels": self.labels()}
+        return {"ok": True, "labels": self.texts()}
 
     def cmd_results(self):
-        """The finished season: SEASON RESULTS, claim, pets released."""
-        ui = self.ui()
+        """The finished season: RESULTS, CLAIM, pets released."""
         env = self.env
         gg = env.gg
         before = {p.uid: (int(getattr(p, "pvp_battles", 0) or 0), int(getattr(p, "pvp_wins", 0) or 0))
                   for p in self.freezer() + list(gg.pet_list) if getattr(p, "uid", None)}
         coins_before = gg.coins
-        hub = self.hub()
-        out = {"hub_button": hub.find_button.text, "hub_status": hub.status_label.text,
-               "hub_info": hub.info_label.text}
+        tabs = self.hub()
+        data = self.data()
+        out = {"hub_button": self.card(tabs, "arena:battle").name, "hub_status": data.message(),
+               "hub_info": data.info_label.text}
         self.shot("hub_season_over")
         after_pets = {p.uid: p for p in self.freezer() + list(gg.pet_list) if getattr(p, "uid", None)}
         out["records_added"] = {
@@ -390,22 +452,21 @@ class Player:
         out["still_locked"] = [p.name for p in self.freezer() if gg.is_pet_arena_locked(p)]
         out["still_pending"] = [p.name for p in after_pets.values()
                                 if getattr(p, "arena_pending", None)]
-        if hub.find_button.text != "SEASON RESULTS":
-            return dict(out, ok=False, error="no SEASON RESULTS")
-        ui.tap_button(env, self.game, "SEASON RESULTS")
-        v = self.wait_view("arena_reclaim")
-        out["results_screen"] = self.labels()
+        if tabs._arena_state != "pending":
+            return dict(out, ok=False, error="no RESULTS")
+        self.tap(tabs, "arena:battle")
+        results = self.wait_view("arena_results")
+        out["results_screen"] = [results.screen_text()] + self.texts()
         self.shot("results")
-        env.press(self.game, "A")
-        if not ui.wait_for(lambda: ui.view(self.game) == "arena", 60):
+        self.tap(results, "claim", frames=1)
+        if not self.until(lambda: self.game.scene.current_view_name == "main_menu"):
             return dict(out, ok=False, error="results never closed")
-        hub = self.game.scene.current_view
-        ui.settle(env, self.game, lambda: not hub._loading, timeout=60)
-        env.frames(self.game, 2)
+        tabs = self.tab()
+        data = self.data()
         self.shot("hub_after_results")
         out.update(ok=True, coins_before=coins_before, coins_after=gg.coins,
-                   hub_after=hub.find_button.text, notice_after=hub.status_label.text,
-                   create_visible=ui.button(self.game, "CREATE TEAM") is not None)
+                   hub_after=self.card(tabs, "arena:battle").name, notice_after=data.message(),
+                   create_visible=self.card(tabs, "arena:battle").name == "CREATE TEAM")
         return out
 
     def cmd_evolve(self, chance=0.7):

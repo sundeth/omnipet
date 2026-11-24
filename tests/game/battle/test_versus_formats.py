@@ -8,8 +8,8 @@ contract in CLAUDE.md says Versus is fought on the SELECTED physical
 protocol, which owns its HP, rounds, charge and patterns.
 
 For each format in protocol_constants.BATTLE_FORMATS the Battle menu is
-tapped through VERSUS -> two party slots -> CONFIRM -> the format's box in
-the protocol grid, and the battle is watched until the game is back on the
+tapped through LINK -> LOCAL -> the format's device in FIGHT's row ->
+FIGHT, and the battle is watched until the game is back on the
 main scene. The pair is one pet of a module native to the format and one VB
 pet (a module with no protocol of its own), so every format is also fought
 by a compatibility participant. Each battle must:
@@ -55,29 +55,32 @@ class VersusFormats(unittest.TestCase):
         bf.set_party(env, pets)
         return pets
 
-    def to_protocol_grid(self, slots=(0, 1)):
-        """Battle menu -> VERSUS -> tap *slots* -> CONFIRM; returns the game."""
+    def to_local(self, slots=None):
+        """Battle scene -> LINK -> LOCAL (link_local_view, UI rework 3.0:
+        one screen in place of versus, confirm and the protocol grid);
+        *slots*: the party cells tapped to choose the two. Returns the game."""
         env = self.env
         game = env.game("battle")
         env.frames(game, 3)
         scene = game.scene
-        env.tap(game, scene.current_view.versus_button.rect.center)
+        scene.current_view.turn_to("link")
         env.frames(game, 3)
-        self.assertEqual(scene.current_view_name, "versus")
+        env.tap(game, scene.current_view.card_rect("link:local").center)
+        env.frames(game, 30)
+        self.assertEqual(scene.current_view_name, "local")
         view = scene.current_view
-        for slot in slots:
-            env.tap(game, bf.pet_cell_center(view.pet_selector, slot))
-            env.frames(game, 1)
-        self.assertTrue(view.confirm_button.enabled, "two pets picked but CONFIRM is off")
-        env.tap(game, view.confirm_button.rect.center)
-        env.frames(game, 3)
-        self.assertEqual(scene.current_view_name, "protocol")
+        if slots is not None:
+            bf.pick_pets(env, game, view.strip, slots)
+        self.assertEqual(len(view.strip.chosen), 2, "two pets are not chosen")
         return game
 
     def choose(self, game, battle_format):
+        """Tap the line along FIGHT's device row, then FIGHT below it."""
         view = game.scene.current_view
-        self.env.tap(game, bf.selector_cell_center(view.protocol_menu, battle_format))
-        self.env.frames(game, 2)
+        self.assertTrue(bf.choose_line(self.env, game, view, battle_format), f"{battle_format} not reached")
+        rect = view.card_rect("fight")
+        self.env.tap(game, (rect.centerx, rect.bottom - 6))
+        self.env.frames(game, 30)
 
     def native_pet_module(self, battle_format):
         natives = bf.native_modules_of(battle_format)
@@ -97,8 +100,8 @@ class VersusFormats(unittest.TestCase):
         native = self.native_pet_module(battle_format)
         pet1, pet2 = self.party(native, "VB")
         before = [(p.battles, p.win, p.dp, p.hunger) for p in (pet1, pet2)]
-        game = self.to_protocol_grid()
-        self.assertEqual((game.scene.current_view.pet1, game.scene.current_view.pet2), (pet1, pet2))
+        game = self.to_local()
+        self.assertEqual(game.scene.current_view.strip.chosen, [pet1, pet2])
         self.choose(game, battle_format)
         self.assertEqual(game.scene.current_view_name, "versus_battle")
         encounter = game.scene.current_view.battle_encounter
@@ -121,7 +124,8 @@ class VersusFormats(unittest.TestCase):
         log = encounter.global_battle_log
         self.assertIn(log.winner, ("device1", "device2"))
         self.assertTrue(log.battle_log, "the simulation fought no round")
-        winner = pet1 if log.winner == "device1" else pet2
+        # The first chosen fights on the left, green: the battle's pet2 (device2)
+        winner = pet2 if log.winner == "device1" else pet1
         for pet, (battles, wins, dp, hunger) in zip((pet1, pet2), before):
             module = get_module(pet.module)
             cost_type = getattr(module, "battle_cost_type", "DP")
@@ -137,35 +141,24 @@ class VersusFormats(unittest.TestCase):
                     self.assertEqual((pet.dp, pet.hunger), (dp, hunger))
 
     # ------------------------------------------------------------ TWIN (BAT-06)
-    def test_choosing_twin_starts_no_battle(self):
-        """TWIN has no battle format: choosing it in the versus grid keeps the
-        grid open with a note, and no battle starts."""
-        from battle.sim import protocol_constants
-        if "TWIN" in protocol_constants.BATTLE_FORMATS:
-            self.skipTest("TWIN has a battle format now")
-        self.party("DMC", "VB")
-        game = self.to_protocol_grid()
-        view = game.scene.current_view
-        if "TWIN" not in [key for key, _, _ in view.protocol_menu.entries]:
-            return      # not offered at all: held back, as BAT-06 wants
-        self.choose(game, "TWIN")
-        self.assertEqual(game.scene.current_view_name, "protocol")
-        self.assertTrue(view.protocol_menu.visible)
-        # 1.0 greys TWIN out ("Coming soon"); a debug build offers it and says
-        # it is "not ready". Either way no battle starts.
-        self.assertTrue(any(word in (view.protocol_menu.note or "") for word in ("not ready", "Coming soon")),
-                        view.protocol_menu.note)
+    def test_twin_versus_is_fought_on_its_own_rules(self):
+        """TWIN has a battle format since 2026-11-24: a Twin pet (TWIN is not
+        a release module, so the generated case skips it) against a VB pet,
+        tapped through and fought whole (battle/twin_live.versus_result:
+        6 HP, damage 1-4, one random shot a turn for both)."""
+        if bf.installed("TWIN") is None:
+            self.skipTest("TWIN not installed")
+        with patch.object(type(self), "native_pet_module", lambda _self, _fmt: "TWIN"):
+            self.fight_on("TWIN")
 
-    # Fixed 2026-10-13; kept as a regression test.
-    def test_twin_is_not_offered_in_the_versus_grid(self):
-        """For 1.0 an unfinished line is not selectable: TWIN's box is absent
-        or disabled in the versus protocol grid."""
+    def test_twin_is_offered_in_the_versus_grid(self):
+        """TWIN is a battle format (2026-11-24): ready on LOCAL's device row
+        (it was locked for 1.0, BAT-06)."""
         self.party("DMC", "VB")
-        game = self.to_protocol_grid()
-        menu = game.scene.current_view.protocol_menu
-        keys = [key for key, _, _ in menu.entries]
-        if "TWIN" in keys:
-            self.assertFalse(menu.enabled[keys.index("TWIN")], "TWIN can be chosen")
+        game = self.to_local()
+        view = game.scene.current_view
+        if "TWIN" in view.pick.lines:
+            self.assertTrue(view.pick.ready("TWIN"), "TWIN cannot be chosen")
 
     # ------------------------------------------------------------ known defects
     # BAT-F5 (prepared by the protocol enum). Fixed 2026-10-14; kept as a regression test.
@@ -218,10 +211,46 @@ class VersusFormats(unittest.TestCase):
         the two tapped are the two that go to the protocol grid."""
         pets = self.party("DMC", "PENC", "DM20", "VB")
         self.env.rg.selected_pets = [pets[2], pets[3]]
-        game = self.to_protocol_grid(slots=(0, 1))
+        game = self.to_local()
         view = game.scene.current_view
-        self.assertIs(view.pet1, pets[2])
-        self.assertIs(view.pet2, pets[3])
+        self.assertEqual(view.strip.chosen, [pets[2], pets[3]], "the selection did not open chosen")
+        bf.pick_pets(self.env, game, view.strip, (3, 0))
+        self.choose(game, "DMC")
+        battle = game.scene.current_view
+        self.assertEqual(game.scene.current_view_name, "versus_battle")
+        # The first chosen is the battle's pet2: the left side, green
+        self.assertIs(battle.pet2, pets[3])
+        self.assertIs(battle.pet1, pets[0])
+
+
+    def test_the_sides_are_green_then_blue(self):
+        """Owner, 2026-11-18: the versus battle is green (left) against
+        blue (right): the first chosen is green in the strip and on the
+        stage, the second blue."""
+        pets = self.party("DMC", "PENC", "DM20")
+        game = self.to_local()
+        view = game.scene.current_view
+        bf.pick_pets(self.env, game, view.strip, (2, 0))
+        self.assertEqual(view.strip.selector.pet_custom_themes, {2: "GREEN", 0: "BLUE"})
+        bf.pick_pets(self.env, game, view.strip, (1,))
+        self.assertEqual(view.strip.selector.pet_custom_themes, {1: "GREEN"})
+        self.assertIs(view.strip.chosen[0], pets[1])
+
+    def test_a_drag_along_the_device_row_moves_the_line(self):
+        """Touch (owner, 2026-11-18): the row follows the finger, a device a
+        LINE_STEP."""
+        from scenes.battle_views.link_common import LINE_STEP, ROW_H
+        self.party("DMC", "PENC")
+        game = self.to_local()
+        view = game.scene.current_view
+        start = view.pick.i
+        rect = view.card_rect("fight")
+        y = rect.y + 2 + ROW_H // 2
+        bf.drag(self.env, game, (rect.centerx, y), (rect.centerx - 2 * LINE_STEP, y))
+        self.assertEqual(view.pick.i, start + 2)
+        bf.drag(self.env, game, (rect.centerx, y), (rect.centerx + LINE_STEP, y))
+        self.assertEqual(view.pick.i, start + 1)
+        self.assertEqual(self.env.error_logs(), [])
 
 
 def _format_test(battle_format):

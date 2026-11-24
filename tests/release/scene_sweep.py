@@ -48,23 +48,23 @@ SCENES = {
     "login": ("scenes.scene_login", "SceneLogin"),
     "egg": ("scenes.scene_eggselection", "SceneEggSelection"),
     "game": ("scenes.scene_maingame", "SceneMainGame"),
-    "settings": ("scenes.scene_settingsmenu", "SceneSettingsMenu"),
+    "settings": ("scenes.scene_library", "SceneLibrarySettings"),
     "tutorial": ("scenes.scene_tutorial", "SceneTutorial"),
     "error": ("scenes.scene_error", "SceneError"),
-    "status": ("scenes.scene_status", "SceneStatus"),
+    "status": ("scenes.scene_status", "SceneStatus"),  # UI rework 3.0
     "feeding": ("scenes.scene_inventory", "SceneInventory"),
-    "training": ("scenes.scene_training_new", "SceneTrainingNew"),
+    "training": ("scenes.scene_training", "SceneTraining"),
     "sleepmenu": ("scenes.scene_sleep", "SceneSleep"),
     "healing": ("scenes.scene_healing", "SceneHealing"),
     "battle": ("scenes.scene_battle", "SceneBattle"),
     "battle_pvp": ("scenes.scene_battle_pvp", "SceneBattlePvP"),
-    "connect": ("scenes.scene_connect", "SceneConnect"),
-    "digidex": ("scenes.scene_digidex", "SceneDigidex"),
+    "shop": ("scenes.scene_shop", "SceneShop"),
+    "digidex": ("scenes.scene_library", "SceneLibraryDigidex"),
     # "evolution" (the cutscene being rebuilt) is reached only from the main
     # screen's debug shortcut; see release finding UI-10.
-    "freezer": ("scenes.scene_freezerbox", "SceneFreezerBox"),
+    "freezer": ("scenes.scene_library", "SceneLibraryFreezer"),
     "library": ("scenes.scene_library", "SceneLibrary"),
-    "collection": ("scenes.scene_collection", "SceneCollection"),
+    "collection": ("scenes.scene_library", "SceneLibraryCards"),
     "debug": ("scenes.scene_debug", "SceneDebug"),
 }
 #: (module, version) of the party the sweep plays with: one per sprite library.

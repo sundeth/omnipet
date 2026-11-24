@@ -56,3 +56,10 @@ class GameItem:
     # World's evolution items work only one stage below their Digimon
     # (min_stage and max_stage the same).
     max_stage: int = 0
+    # The item leaves the inventory at midnight
+    # (`inventory_utils.expire_midnight_items`): the Twin's special foods.
+    expires_at_midnight: bool = False
+    # An Event's gift counts as used the moment it is received, and the
+    # count outlives an evolution (the Twin's Bomb, nhoko). It is not offered
+    # in the Armor / Item menu. See `evolution_rules.received_item_route`.
+    counts_on_receive: bool = False

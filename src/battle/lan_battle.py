@@ -32,6 +32,7 @@ import random
 
 from battle.arena import engine
 from battle.arena import replay
+from utils.module_names import current_module_name
 
 #: Bumped when a message or the log changes; a peer on another one is
 #: refused ("Different game version").
@@ -98,7 +99,7 @@ def clean_entry(raw):
     describe a Digimon that can fight."""
     if not isinstance(raw, dict):
         raise ValueError("not a Digimon")
-    name, module = _text(raw.get("name")), _text(raw.get("module"))
+    name, module = _text(raw.get("name")), current_module_name(_text(raw.get("module")))
     if not name or not module:
         raise ValueError("a Digimon needs a name and a module")
     atk_main = _bounded(raw.get("atk_main"), 0, 9999)

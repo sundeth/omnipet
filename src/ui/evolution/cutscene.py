@@ -116,7 +116,7 @@ FADE_FROM = 10.0
 #: The X-Antibody's orb (the owner's picture, 2026-11-03) and its seven
 #: orbs: centres as fractions of its size, in the order they light up; and
 #: an orb's radius, a fraction of its width.
-X_ORB_PATH = "assets/ui/X_Antibody.png"
+X_ORB_PATH = "assets/ui/x/antibody.png"
 X_ORBS = ((0.308, 0.297), (0.684, 0.297), (0.688, 0.493), (0.684, 0.695), (0.308, 0.695),
           (0.302, 0.493), (0.498, 0.493))
 X_ORB_RADIUS = 0.062

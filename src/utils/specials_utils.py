@@ -38,9 +38,9 @@ from utils.pet_utils import get_training_targets
 
 #: The icon a special uses when its module names none.
 GENERIC_ICONS = {
-    "shop": os.path.join("assets", "ui", "Specials_Shop_1.png"),
-    "password": os.path.join("assets", "ui", "Specials_Password_1.png"),
-    "event": os.path.join("assets", "Gift.png"),
+    "shop": os.path.join("assets", "ui", "specials", "shop.png"),
+    "password": os.path.join("assets", "ui", "specials", "password.png"),
+    "event": os.path.join("assets", "pet", "gift.png"),
 }
 
 
@@ -75,7 +75,7 @@ def password_title(module) -> str:
 def ic_players() -> list:
     """The pets that would play the iC's minigames: the training targets
     (the selected pets, or the party, that can train) that are iC Digimon --
-    as scenes.scene_training.bonus_targets. A non-iC Digimon selected, with
+    as training.training_modes.bonus_targets. A non-iC Digimon selected, with
     an iC one elsewhere in the party, could play none of them."""
     return [pet for pet in get_training_targets() if is_ic_native(pet)]
 

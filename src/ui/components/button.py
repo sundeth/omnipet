@@ -27,6 +27,14 @@ class Button(UIComponent):
         self.click_hold_frames = 8  # Number of frames to hold clicked state
         self.click_frame_counter = 0
         self.was_activated = False
+        #: ui.press: the button asks for its own press (activate), the
+        #: callback comes when it is over unless ``instant``; ``press_sound``
+        #: is played as it starts (None: "cancel" for a button that steps
+        #: back, else "menu") and the callback's own "menu"/"cancel" left out
+        self.own_press = True
+        self.instant = False
+        self.press_sound = None
+        self._waiting = False
         
         # Set shadow mode for this button
         self.shadow_mode = shadow_mode
@@ -529,19 +537,45 @@ class Button(UIComponent):
 
         return False
     
+    #: Labels whose button steps back: their press sounds "cancel"
+    BACK_WORDS = ("BACK", "EXIT", "CANCEL", "CLOSE", "NO", "RETURN", "QUIT")
+
+    def _press_sound(self):
+        if self.press_sound is not None:
+            return self.press_sound
+        return "cancel" if str(self.text or "").strip().upper() in self.BACK_WORDS else "menu"
+
     def activate(self):
-        """Activate the button (call callback)"""
+        """A, a click or a tap: the press (ui.press: the button flashes and
+        swells), then the callback, when the press is over. ``instant``: the
+        callback at once, the press still shown. A disabled button shakes."""
+        from ui import press
         if not self.enabled:
+            press.refuse(self.manager, self.rect)
             return False
-            
-        # Set visual feedback state
-        self.clicked = True
-        self.was_activated = True
-        self.click_frame_counter = self.click_hold_frames
-        self.click_time = pygame.time.get_ticks()  # Set click time to prevent premature reset
-        self.needs_redraw = True
-        
+        if self._waiting:
+            return True                # its press is still showing
+        callback = self.on_click_callback
+        if self.instant or not press.running(self.manager):
+            press.play(self.manager, self.rect) if self.manager else None
+            if callback:
+                callback()
+                return True
+            return False
+        if callback is None:
+            press.play(self.manager, self.rect)
+            return False
+        self._waiting = True
+        if not press.play(self.manager, self.rect, callback=self._press_done, sound=self._press_sound()):
+            self._waiting = False
+        return True
+
+    def _press_done(self):
+        self._waiting = False
         if self.on_click_callback:
             self.on_click_callback()
-            return True
-        return False
+
+    def show_press(self):
+        """The press alone (a key did what the button does)."""
+        from ui import press
+        press.play(self.manager, self.rect)

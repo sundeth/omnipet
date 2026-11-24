@@ -9,7 +9,7 @@ sweeps faster), with the DMX's own attack table behind the result.
 Its screen (minigame rework, 2026-11-07; the owner's review 2026-11-08), in
 the Digital Monster X's look rather than the scene's: a deep blue LCD with
 the device's dot grid and the DMXW READY screen's striped X faint behind;
-today's Xai die over the bar, the original's own (assets/Xai.png's faces at
+today's Xai die over the bar, the original's own (assets/minigames/excite/xai.png's faces at
 their true 1x, ui.minigames.xai_roll.load_faces: the blue X with its arcs,
 the cyan ring, the pips), scaled whole; as the play starts it hops and turns
 over once, lands blank and its pips light one by one to the day's face, then

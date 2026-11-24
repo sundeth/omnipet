@@ -183,7 +183,12 @@ class BaseScene:
             return True
         event_type, _ = event
         if event_type == "B":
-            if self.back_button is not None:
+            # B presses the button it stands for (ui.press: what it does
+            # comes when the press is over); a hidden BACK is asked directly
+            button = self.back_button if self.back_button is not None else self.exit_button
+            if button is not None and button.visible and button.enabled:
+                button.activate()
+            elif self.back_button is not None:
                 self.on_back()
             else:
                 self.on_exit()

@@ -668,7 +668,7 @@ def jogress_partners(route, form, ctx, bench):
     the target in the partner's own line (owner: both Digimon need it); in a
     Dual jogress each pet takes its own route, so a matching partner is
     enough. Pets of a module on the same battle protocol count too (PENGZ
-    with the Pendulum Color, DMRV with the DM20)."""
+    with the Pendulum Color, DMVR with the DM20)."""
     from utils.jogress_utils import matches_partner, is_jogress, is_dual
     owner = bench.pet(form, neutral(form, ctx))
     found, wrong_line = [], []

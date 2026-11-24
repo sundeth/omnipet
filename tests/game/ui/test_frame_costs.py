@@ -74,25 +74,31 @@ class FrameCosts(unittest.TestCase):
 
     def test_the_library_builds_module_by_module(self):
         from harness import quiet
-        with quiet():
-            game = self.env.game("digidex")
-        scene = game.scene
-        scene.LOAD_BUDGET_S = 0          # one module per frame
-        modules = len(self.env.rg.game_modules)
-        frames = 0
-        labels = set()
-        while scene._loading and frames < modules + 5:
+        from scenes.library_views.digidex import Roster
+        from scenes.scene_library import SceneLibrary
+        old, SceneLibrary.ROSTER_BUDGET = SceneLibrary.ROSTER_BUDGET, 0     # one module per frame
+        try:
             with quiet():
-                self.env.frames(game, 1)
-            labels.add(scene._loading_label.text if scene._loading else "")
-            frames += 1
-        self.assertFalse(scene._loading)
+                game = self.env.game("digidex")
+            scene = game.scene
+            modules = len(self.env.rg.game_modules)
+            frames = 0
+            labels = set()
+            while not scene.roster.done and frames < modules + 5:
+                with quiet():
+                    self.env.frames(game, 1)
+                labels.add(scene.view.describe())
+                frames += 1
+        finally:
+            SceneLibrary.ROSTER_BUDGET = old
+        self.assertTrue(scene.roster.done)
         self.assertGreaterEqual(frames, modules, "the roster was built in fewer frames than modules")
         self.assertTrue(any(l.startswith("Loading... ") for l in labels), labels)
+        whole = Roster()
         with quiet():
-            whole = scene.build_pet_list()
-        key = lambda e: (e.name, e.module, e.version, e.known, getattr(e, "availability", None))  # noqa: E731
-        self.assertEqual(sorted(map(key, scene.all_pets)), sorted(map(key, whole)))
+            whole.step(10.0)
+        key = lambda e: (e.real_name, e.module, e.version, e.known, getattr(e, "availability", None))  # noqa: E731
+        self.assertEqual(sorted(map(key, scene.roster.all["entries"])), sorted(map(key, whole.all["entries"])))
 
     def test_a_second_library_visit_parses_no_monster_json(self):
         from harness import quiet
@@ -114,7 +120,7 @@ class FrameCosts(unittest.TestCase):
                 self.env.frames(game, 40)
         finally:
             game_module.GameModule.get_all_monsters = original
-        self.assertFalse(game.scene._loading)
+        self.assertTrue(game.scene.roster.done)
         self.assertEqual(parses[0], 0)
 
     def test_every_frame_overlays_are_run_length_encoded(self):

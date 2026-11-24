@@ -29,6 +29,9 @@ def route_items(pet):
 def is_evolution_item(item, pets=()):
     """Whether *item* belongs in the menu: an armor or evolving item, or one
     a route of a party pet names."""
+    # Counted when it was received: there is nothing to use it for here.
+    if getattr(item, "counts_on_receive", False):
+        return False
     effect = getattr(item, "effect", "")
     if effect == DIGIMENTAL or effect in ITEM_EVOLUTIONS:
         return True
@@ -39,7 +42,7 @@ def is_evolution_item(item, pets=()):
 def can_use(pet, item):
     """Whether using *item* on *pet* does something: its own target or a
     next-stage form for an evolving item, a route naming it otherwise."""
-    if pet is None or item is None:
+    if pet is None or item is None or getattr(item, "counts_on_receive", False):
         return False
     if getattr(item, "effect", "") in ITEM_EVOLUTIONS:
         return getattr(item, "module", getattr(pet, "module", None)) == pet.module and item_effects.fits(item, pet)

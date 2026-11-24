@@ -1,23 +1,61 @@
 """
-Scene Error
-Displays an error message with configurable action buttons.
+Scene Error (UI rework 3.0, 2026-11-21: system_mockups.py, ERROR).
 
-Supports dual-button actions (A/B for different outcomes) and a
-confirmation flow for destructive operations like switching game modes.
+The frame without EXIT (this screen has no way out but its answers): a plate
+with what went wrong, and its answers as real buttons instead of a line of
+"A: ... B: ..." text. A presses the focused button, B is the second action.
+
+Supports dual-button actions (A/B for different outcomes) and a confirmation
+flow for destructive operations like switching game modes.
 """
 
 import pygame
 
-from ui.ui_manager import UIManager
-from ui.components.background import Background
-from ui.components.label import Label
-from ui.windows.window_background import WindowBackground
 from core import game_globals, runtime_globals
+from scenes.base_scene import BaseScene
+from ui import library_kit as kit
+from ui import pixel_art
+from ui.components.component import UIComponent
+from ui.components.frame_button import FrameButton
 from utils.scene_utils import change_scene
-from ui.ui_constants import BASE_RESOLUTION
 
 
-class SceneError:
+class ErrorPlate(UIComponent):
+    """The skull, the error in the title colour and what to do about it."""
+
+    RECT = (10, 40, 220, 124)
+
+    def __init__(self):
+        super().__init__(*self.RECT)
+        self.head = ""
+        self.body = ""
+
+    def set_text(self, head, body):
+        self.head, self.body = head, body or ""
+        self.needs_redraw = True
+
+    def render(self):
+        scale = self.manager.ui_scale if self.manager else 1
+        width, height = self.RECT[2:]
+        canvas = pygame.Surface((width, height), pygame.SRCALPHA)
+        if self.manager:
+            P = kit.palette(self.manager)
+            kit.plate(canvas, (0, 0, width, height), P)
+            skull = pygame.transform.scale(kit.icon("skull", P["title"]), (21, 21))
+            head = kit.wrap(self.head, width - 20)
+            body = kit.wrap(self.body, width - 20)
+            lines = 13 * len(head) + (6 + 12 * len(body) if body else 0)
+            top = max(36, (height + 28 - lines) // 2)
+            canvas.blit(skull, (width // 2 - 10, max(8, top - 28)))
+            for k, line in enumerate(head):
+                kit.T(canvas, line, width // 2, top + k * 13, P["title"], "c")
+            y = top + 13 * len(head) + 6
+            for k, line in enumerate(body):
+                kit.T(canvas, line, width // 2, y + k * 12, P["text"], "c")
+        return pixel_art.upscale(canvas, scale)
+
+
+class SceneError(BaseScene):
     """
     Error scene with configurable actions.
 
@@ -32,6 +70,11 @@ class SceneError:
             Targets can be scene names ("boot", "setup") or special actions:
                 "switch_free" — confirmation flow to switch to Free Mode.
     """
+
+    THEME = "RED_DARK_VARIANT"
+    TITLE = "ERROR"
+    #: The buttons' row (1x)
+    BUTTONS_Y = 176
 
     # Class-level parameters set before scene transition
     error_message = "An error has occurred."
@@ -50,7 +93,7 @@ class SceneError:
         Args:
             message: The error message to display.
             return_scene: The scene to return to on A press (simple mode).
-            bottom_message: Custom bottom message. If None, auto-generates.
+            bottom_message: What to do about it, under the error (optional).
             action_a: (target, label) for A button, or None.
             action_b: (target, label) for B button, or None.
         """
@@ -62,10 +105,6 @@ class SceneError:
 
     def __init__(self) -> None:
         """Initialize the error scene."""
-        # Use RED theme for errors
-        self.ui_manager = UIManager("RED")
-        self.ui_manager.set_input_manager(runtime_globals.game_input)
-
         # Read class-level config
         self.message = SceneError.error_message
         self.return_scene = SceneError.return_scene
@@ -76,141 +115,75 @@ class SceneError:
         # State machine: "error" (main screen) or "confirm" (confirmation prompt)
         self.state = "error"
         self.confirm_message = ""
-        self.confirm_bottom = ""
+        self.confirm_body = ""
         self.pending_action = None  # Callable for confirmed action
 
-        # Build display text
-        self.bottom_text = self._build_bottom_message()
-
-        # Background
-        self.window_background = WindowBackground(True)
-
-        # Build UI
+        self.plate = None
+        self.buttons = []
+        super().__init__()
+        self.ui_manager.set_input_manager(runtime_globals.game_input)
+        # No way out but the answers
+        self.exit_button.visible = self.exit_button.focusable = False
         self._build_ui()
-
         runtime_globals.game_console.log(f"[SceneError] Initialized: {self.message}")
-
-    # -----------------------------------------------------------------
-    # Bottom message helpers
-    # -----------------------------------------------------------------
-
-    def _build_bottom_message(self) -> str:
-        """Build the bottom instruction message from configuration."""
-        if self.custom_bottom_message:
-            return self.custom_bottom_message
-
-        # Dual-action mode
-        if self.action_a or self.action_b:
-            parts = []
-            if self.action_a:
-                parts.append(f"A: {self.action_a[1]}")
-            if self.action_b:
-                parts.append(f"B: {self.action_b[1]}")
-            return "  ".join(parts)
-
-        # Simple return_scene mode
-        if self.return_scene:
-            scene_name = self.return_scene.replace("_", " ").title()
-            return f"Press A to return to {scene_name}"
-
-        return "Restart the game"
 
     # -----------------------------------------------------------------
     # UI construction
     # -----------------------------------------------------------------
 
+    def setup_content(self):
+        self.plate = ErrorPlate()
+        self.ui_manager.add_component(self.plate)
+
+    def _answers(self):
+        """(label, what it does, what the bar says) of the screen's buttons."""
+        if self.state == "confirm":
+            return [("CONFIRM", self._confirm, "Switch to Free Mode"),
+                    ("CANCEL", self._cancel_confirm, "Stay here")]
+        answers = []
+        for action in (self.action_a, self.action_b):
+            if action:
+                answers.append((str(action[1]).upper(), (lambda target=action[0]: self._execute_action(target)),
+                                self._describe(action)))
+        if not answers and self.return_scene:
+            name = self.return_scene.replace("_", " ").title()
+            answers.append(("OK", lambda: change_scene(self.return_scene), f"Return to {name}"))
+        return answers
+
+    @staticmethod
+    def _describe(action):
+        target, label = action
+        if target == "switch_free":
+            return "Play without an account"
+        return "Try again" if str(label).lower() == "retry" else str(label)
+
     def _build_ui(self):
-        """Build or rebuild all UI components for the current state."""
-        # Recreate UIManager to clear old components
-        self.ui_manager = UIManager("RED")
-        self.ui_manager.set_input_manager(runtime_globals.game_input)
+        """The plate and buttons for the current state."""
+        for button in self.buttons:
+            self.ui_manager.remove_component(button)
+        self.buttons = []
+        confirming = self.state == "confirm"
+        self.set_title("CONFIRM" if confirming else "ERROR")
+        if confirming:
+            self.plate.set_text(self.confirm_message, self.confirm_body)
+        else:
+            self.plate.set_text(self.message, self.custom_bottom_message)
 
-        ui_width = ui_height = BASE_RESOLUTION
-        theme_colors = self.ui_manager.get_theme_colors()
-        error_color = theme_colors.get("highlight", (255, 100, 100))
-        text_color = theme_colors.get("text", (255, 255, 255))
-        dim_color = (150, 150, 150)
-
-        # Background
-        self.background = Background(ui_width, ui_height)
-        self.background.set_regions([(0, ui_height, "black")])
-        self.ui_manager.add_component(self.background)
-
-        # Title — "ERROR" or "CONFIRM" depending on state
-        is_confirm = self.state == "confirm"
-        title_text = "CONFIRM" if is_confirm else "ERROR"
-        self.title_label = Label(
-            x=ui_width // 2, y=20,
-            text=title_text,
-            is_title=True,
-            color_override=error_color,
-            center=True
-        )
-        self.ui_manager.add_component(self.title_label)
-
-        # Message body (word-wrapped)
-        display_msg = self.confirm_message if is_confirm else self.message
-        self._create_message_labels(ui_width, text_color, display_msg)
-
-        # Bottom instruction
-        bottom = self.confirm_bottom if is_confirm else self.bottom_text
-        self.bottom_label = Label(
-            x=ui_width // 2, y=ui_height - 45,
-            text=bottom,
-            color_override=dim_color,
-            center=True,
-            word_wrap=True,
-            max_width=ui_width - 10
-        )
-        self.ui_manager.add_component(self.bottom_label)
-
-    def _create_message_labels(self, ui_width: int, text_color: tuple,
-                                msg: str):
-        """Create labels for the message body with word wrapping."""
-        max_chars_per_line = 28
-        words = msg.split()
-        lines = []
-        current_line = ""
-        
-        for word in words:
-            test_line = f"{current_line} {word}".strip() if current_line else word
-            if len(test_line) <= max_chars_per_line:
-                current_line = test_line
-            else:
-                if current_line:
-                    lines.append(current_line)
-                current_line = word
-        
-        if current_line:
-            lines.append(current_line)
-        
-        # Create labels for each line
-        line_height = 25
-        start_y = 80  # Start below title
-        
-        self.message_labels = []
-        for i, line in enumerate(lines):
-            label = Label(
-                x=ui_width // 2, y=start_y + i * line_height,
-                text=line,
-                color_override=text_color,
-                center=True
-            )
-            self.ui_manager.add_component(label)
-            self.message_labels.append(label)
-
-    # -----------------------------------------------------------------
-    # Update / Draw
-    # -----------------------------------------------------------------
-
-    def update(self) -> None:
-        """Update the error scene."""
-        self.ui_manager.update()
-
-    def draw(self, surface: pygame.Surface) -> None:
-        """Draw the error scene."""
-        self.window_background.draw(surface)
-        self.ui_manager.draw(surface)
+        answers = self._answers()
+        count = len(answers)
+        width = 220 if count <= 1 else 106
+        for index, (label, action, words) in enumerate(answers):
+            button = FrameButton(10 + index * 114, self.BUTTONS_Y, width, label, callback=action)
+            button.centered = True
+            button.label_role = "icon"
+            button.description = words
+            self.buttons.append(button)
+            self.ui_manager.add_component(button)
+        if self.buttons:
+            self.ui_manager.set_focused_component(self.buttons[0])
+        else:
+            self.set_description("Restart the game")
+        self.ui_manager.master_ui_dirty = True
 
     # -----------------------------------------------------------------
     # Input handling
@@ -218,50 +191,43 @@ class SceneError:
 
     def handle_event(self, event) -> bool:
         """Handle input events based on current state."""
-        event_type, event_data = event
-
-        if self.state == "confirm":
-            return self._handle_confirm_event(event_type)
-        return self._handle_error_event(event_type)
-
-    def _handle_error_event(self, event_type: str) -> bool:
-        """Handle input on the main error screen."""
-        # Dual-action mode
-        if self.action_a or self.action_b:
-            if event_type in ("A", "START", "LCLICK") and self.action_a:
-                self._execute_action(self.action_a[0])
-                return True
-            if event_type == "B" and self.action_b:
-                self._execute_action(self.action_b[0])
-                return True
+        if not isinstance(event, tuple) or len(event) != 2:
             return False
-
-        # Simple return_scene mode
-        if self.return_scene:
-            if event_type in ("A", "START", "LCLICK", "B"):
-                change_scene(self.return_scene)
-                return True
-
-        return False
-
-    def _handle_confirm_event(self, event_type: str) -> bool:
-        """Handle input on the confirmation screen.
-
-        A/START confirms the pending action, B cancels back to the error screen.
-        """
-        if event_type in ("A", "START", "LCLICK"):
-            if self.pending_action:
-                runtime_globals.game_console.log("[SceneError] Confirmation accepted")
-                self.pending_action()
-            return True
+        event_type, _data = event
 
         if event_type == "B":
-            runtime_globals.game_console.log("[SceneError] Confirmation cancelled")
-            self.state = "error"
-            self._build_ui()
-            return True
+            return self._on_b()
+        if event_type == "START":
+            event = ("A", None)
+        return bool(self.ui_manager.handle_event(event))
 
+    def _on_b(self) -> bool:
+        """B: cancels the confirmation, or is the second action (the simple
+        mode's return)."""
+        if self.state == "confirm":
+            self._press(1)
+            return True
+        if self.action_b:
+            self._press(1 if self.action_a else 0)
+            return True
+        if not self.action_a and self.return_scene:
+            self._press(0)
+            return True
         return False
+
+    def _press(self, index):
+        if 0 <= index < len(self.buttons):
+            self.buttons[index].activate()
+
+    def _confirm(self):
+        if self.pending_action:
+            runtime_globals.game_console.log("[SceneError] Confirmation accepted")
+            self.pending_action()
+
+    def _cancel_confirm(self):
+        runtime_globals.game_console.log("[SceneError] Confirmation cancelled")
+        self.state = "error"
+        self._build_ui()
 
     # -----------------------------------------------------------------
     # Action execution
@@ -282,11 +248,8 @@ class SceneError:
     def _prompt_switch_to_free(self) -> None:
         """Show confirmation prompt for switching to Free Mode."""
         self.state = "confirm"
-        self.confirm_message = (
-            "Switch to Free Mode? "
-            "Progress data will not be deleted."
-        )
-        self.confirm_bottom = "A: Confirm  B: Cancel"
+        self.confirm_message = "Switch to Free Mode?"
+        self.confirm_body = "Progress data will not be deleted."
         self.pending_action = self._do_switch_to_free
         self._build_ui()
         runtime_globals.game_console.log(

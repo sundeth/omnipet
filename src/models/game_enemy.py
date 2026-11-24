@@ -30,6 +30,11 @@ class GameEnemy:
     # Battling this enemy registers it in the player's per-module Friend list
     # (used by Xros temporary evolutions and the digidex Friends view).
     friend: bool = False
+    # The chance in 100 a win makes Friends, and the Friends it makes instead
+    # of this enemy (battle.json round pet `friend_chance`, `friends`;
+    # utils.xros_utils.friends_won).
+    friend_chance: int = 100
+    friends: list = None
     # A shop.json currency this enemy charges and pays in: on a round 1 enemy
     # `currency_cost` is its area's entry fee, and `currency_reward` is paid
     # for beating it (the round's biggest, once). utils.currency_utils.

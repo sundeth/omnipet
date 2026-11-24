@@ -62,31 +62,41 @@ class AdventureSceneFlow(unittest.TestCase):
         self.env.tap(game, component.rect.center)
         self.env.frames(game, 3)
 
+    def open_card(self, game, tab, key):
+        """The Battle scene's *tab*, its tile *key* (battle_views.
+        battle_tabs_view, UI rework 3.0): scrolled into sight, tapped, then
+        its start played until its view opens."""
+        view = game.scene.current_view
+        view.turn_to(tab)
+        self.assertTrue(view.show_card(key), f"the {tab} tab has no {key} tile")
+        self.env.frames(game, 3)
+        rect = view.card_rect(key)
+        self.assertIsNotNone(rect, f"{key} is not on screen")
+        self.env.tap(game, rect.center)
+        self.env.frames(game, 30)
+
     def open_module(self, game, module_name, journey=None):
-        """ADVENTURE, then the module's button (paging with MORE), then GO;
-        then, for a module with several journeys, *journey*'s button (or the
-        one selected) and GO again."""
+        """The ADVENTURE tab's card of *module_name*: the module's adventure
+        screen (battle_views.adventure_trail_view, 2026-11-17); a module with
+        several journeys opens on their list: a tap on *journey*'s row (the
+        one under the cursor when None) goes in."""
         scene = game.scene
-        self.tap(game, scene.current_view.adventure_button)
-        self.assertEqual(scene.current_view_name, "adventure_module_selection")
+        self.open_card(game, "adventure", f"adv:{module_name}")
+        self.assertEqual(scene.current_view_name, "adventure")
         view = scene.current_view
-        for _ in range(len(view.module_buttons)):
-            button = next((b for b in view.module_buttons if b.module.name == module_name), None)
-            self.assertIsNotNone(button, f"{module_name} has no adventure button")
-            if button.visible:
-                break
-            self.tap(game, view.more_button)
-        if view.selected_module is None or view.selected_module.name != module_name:
-            self.tap(game, button)
-        self.assertEqual(view.selected_module.name, module_name)
-        self.tap(game, view.go_button)
-        if scene.current_view_name == "adventure_journey_selection":
-            view = scene.current_view
-            if journey is not None and view.selected.id != journey:
-                self.tap(game, next(b for b in view.buttons if b.journey.id == journey))
-            self.tap(game, view.go_button)
-        self.assertEqual(scene.current_view_name, "adventure_area_selection")
-        return scene.current_view
+        if view.picking:
+            self.tap_tile(game, view, f"pick:{journey}" if journey else view.grid.current().key)
+            self.assertFalse(view.picking)
+        if journey is not None:
+            self.assertEqual(view.journey.id, journey)
+        return view
+
+    def tap_tile(self, game, view, key):
+        """A tap on the adventure screen's tile *key*, its start played."""
+        rect = view.card_rect(key)
+        self.assertIsNotNone(rect, f"{key} is not on screen")
+        self.env.tap(game, rect.center)
+        self.env.frames(game, 30)
 
     def play(self, game, win=None, on_phase=None):
         """Watch the adventure until the game leaves the Battle scene, tapping
@@ -129,8 +139,8 @@ class AdventureSceneFlow(unittest.TestCase):
         game, pet = self.start("DMC")
         dp = pet.dp
         area_view = self.open_module(game, "DMC")
-        self.assertEqual(area_view.area_selection.get_selected_area_round(), (1, 1))
-        self.tap(game, area_view.fight_button)
+        self.assertEqual(area_view._fight_spot(), (1, 1))
+        self.tap_tile(game, area_view, "fight")
         self.assertEqual(game.scene.current_view_name, "adventure_battle")
         encounter = game.scene.current_view.battle_encounter
         self.assertEqual((encounter.module.name, encounter.area, encounter.round), ("DMC", 1, 1))
@@ -153,17 +163,20 @@ class AdventureSceneFlow(unittest.TestCase):
         self.assertEqual(self.env.gg.battle_round.get("DMC/adventure"), 1)
 
     def test_a_next_and_reset_module_fights_with_next(self):
-        """DM20: RESET puts the progress back to area 1, NEXT fights it."""
+        """DM20: RESET (pressed twice) puts the progress back to area 1, NEXT
+        fights it."""
         def far_along(pet):
             self.env.gg.battle_area["DM20/adventure"] = 7
             self.env.gg.battle_round["DM20/adventure"] = 1
         game, pet = self.start("DM20", prepare=far_along)
         area_view = self.open_module(game, "DM20")
-        self.assertIsNotNone(area_view.next_button)
-        self.assertIsNone(area_view.fight_button)
-        self.tap(game, area_view.reset_button)
+        self.assertTrue(area_view.next_and_reset())
+        self.assertIsNone(area_view.card_rect("trail"), "a Next and Reset journey has no area to choose")
+        self.tap_tile(game, area_view, "reset")
+        self.assertEqual(self.env.gg.battle_area["DM20/adventure"], 7, "one press only asks")
+        self.tap_tile(game, area_view, "reset")
         self.assertEqual((self.env.gg.battle_area["DM20/adventure"], self.env.gg.battle_round["DM20/adventure"]), (1, 1))
-        self.tap(game, area_view.next_button)
+        self.tap_tile(game, area_view, "fight")
         self.assertEqual(game.scene.current_view_name, "adventure_battle")
         encounter = game.scene.current_view.battle_encounter
         self.assertEqual((encounter.area, encounter.round), (1, 1))
@@ -177,7 +190,8 @@ class AdventureSceneFlow(unittest.TestCase):
         self.assertEqual(self.env.gg.battle_area["DM20/adventure"], 2 if verdicts == ["Victory"] else 1)
 
     def test_an_entry_fee_is_paid_on_fight_or_refused(self):
-        """IC: area 2 costs its Fight Money on FIGHT; short of it, No Money.
+        """IC: area 2 costs its Fight Money on FIGHT; short of it, FIGHT is
+        dimmed and says what is missing.
 
         The 10X's Coliseum (`adventure`), named: battle_pet builds the pet
         from its record, so it carries device_version 1 (its version), the
@@ -198,18 +212,20 @@ class AdventureSceneFlow(unittest.TestCase):
         game, pet = self.start("IC", prepare=at_area_2)
         currency_utils.add_currency("IC", currency, fee - 1 - currency_utils.get_balance("IC", currency))
         area_view = self.open_module(game, "IC", journey="adventure")
-        self.assertEqual(area_view.area_selection.get_selected_area_round(), (2, 1))
-        self.tap(game, area_view.fight_button)
-        self.assertEqual(game.scene.current_view_name, "adventure_area_selection")
+        self.assertEqual(area_view._fight_spot(), (2, 1))
+        fight = next(c for c in area_view.grid.cards if c.key == "fight")
+        self.assertIn("Entry", fight.disabled or "")
+        self.tap_tile(game, area_view, "fight")
+        self.assertEqual(game.scene.current_view_name, "adventure")
         self.assertEqual(currency_utils.get_balance("IC", currency), fee - 1)
-        self.assertIn("fail", self.env.sounds)
+        self.assertIn("cancel", self.env.sounds)
         self.assertEqual(pet.battles, 0)
 
         # With the fee: paid once, on FIGHT, and the battle is area 2's.
         game, pet = self.start("IC", prepare=at_area_2)
         currency_utils.add_currency("IC", currency, fee - currency_utils.get_balance("IC", currency))
         area_view = self.open_module(game, "IC", journey="adventure")
-        self.tap(game, area_view.fight_button)
+        self.tap_tile(game, area_view, "fight")
         self.assertEqual(game.scene.current_view_name, "adventure_battle")
         self.assertEqual(currency_utils.get_balance("IC", currency), 0)
         encounter = game.scene.current_view.battle_encounter
@@ -230,38 +246,50 @@ class AdventureSceneFlow(unittest.TestCase):
                                    if p.type == "currency" and p.name == currency and p.chance >= 100))
         self.assertEqual(currency_utils.get_balance("IC", currency), sum(rewards))
 
-    def test_several_journeys_are_chosen_one_is_skipped(self):
-        """DMX lists its three adventures between the module and its areas;
-        DMC, with one, goes straight to its areas."""
+    def test_several_journeys_a_list_then_the_header_turns(self):
+        """DMX's three adventures: the card opens their list; in a journey,
+        L/R turn it in the header and a tap on the header is the list again;
+        the journey left is the one under the cursor next time. DMC, with
+        one, has neither."""
+        from scenes.battle_views.adventure_trail_view import AdventureTrailView
         if bf.installed("DMX") is None or bf.installed("DMC") is None:
             self.skipTest("DMX or DMC not installed")
+        AdventureTrailView._journeys = {}
         game, pet = self.start("DMX")
         scene = game.scene
-        self.tap(game, scene.current_view.adventure_button)
+        view = self.open_module(game, "DMX", journey="xa_xb")
+        self.assertEqual([j.id for j in view.journeys], ["xa_xb", "xc_xd", "xe_xf"])
+        self.env.press(game, "R")
+        self.env.frames(game, 10)
+        self.assertEqual(view.journey.id, "xc_xd")
+        self.env.press(game, "R")
+        self.env.frames(game, 10)
+        self.assertEqual(view.journey.id, "xe_xf")
+        self.env.press(game, "L")
+        self.env.frames(game, 10)
+        self.assertEqual(view.journey.id, "xc_xd")
+        self.tap_tile(game, view, "journey")
+        self.assertTrue(view.picking, "the header did not open the list")
+        self.assertEqual(view.grid.current().key, "pick:xc_xd")
+        # Back: the ADVENTURE tab, on DMX's card; DMX's list is on xc_xd again
+        self.tap(game, scene.back_button)
+        self.assertEqual(scene.current_view_name, "main_menu")
+        self.assertEqual(scene.current_view.tab, "adventure")
+        self.assertEqual(scene.current_view.grid.current().key, "adv:DMX")
+        self.open_card(game, "adventure", "adv:DMX")
         view = scene.current_view
-        button = next(b for b in view.module_buttons if b.module.name == "DMX")
-        while not button.visible:
-            self.tap(game, view.more_button)
-        if view.selected_module is None or view.selected_module.name != "DMX":
-            self.tap(game, button)
-        self.tap(game, view.go_button)
-        self.assertEqual(scene.current_view_name, "adventure_journey_selection")
-        self.assertEqual([b.journey.id for b in scene.current_view.buttons], ["xa_xb", "xc_xd", "xe_xf"])
-        self.tap(game, scene.current_view.buttons[1])
-        self.tap(game, scene.current_view.go_button)
-        self.assertEqual(scene.current_view_name, "adventure_area_selection")
-        self.assertEqual(scene.current_view.journey.id, "xc_xd")
-        self.tap(game, scene.current_view.back_button)
-        self.assertEqual(scene.current_view_name, "adventure_journey_selection")
-        self.assertEqual(scene.current_view.selected.id, "xc_xd", "BACK did not return to the journey left")
+        self.assertTrue(view.picking)
+        self.assertEqual(view.grid.current().key, "pick:xc_xd", "the journey left is not the one it opens on")
 
         game, pet = self.start("DMC")
         area_view = self.open_module(game, "DMC")
         self.assertEqual(area_view.journey.id, "adventure")
+        self.assertIsNone(area_view.card_rect("journey"))
 
-    def test_the_feeding_menu_between_rounds(self):
-        """DMX: after round 3 of a five-round area the feeding menu opens;
-        Food feeds the team, Next starts round 4."""
+    def test_the_rest_area_between_rounds(self):
+        """DMX: after round 3 of a five-round area the REST AREA opens on
+        NEXT; FOOD feeds the team, B only brings the cursor back to NEXT,
+        NEXT starts round 4."""
         module = bf.installed("DMX")
         if module is None or module.journey("xa_xb") is None:
             self.skipTest("DMX not installed or without its XA/XB journey")
@@ -275,21 +303,25 @@ class AdventureSceneFlow(unittest.TestCase):
         def at_area(pet):
             from utils import journey_progress
             journey_progress.set_position(journey, area, 1)
-            pet.strength = 1        # room for the Food to show
+            pet.hunger = 1          # room for the Food to show
         game, pet = self.start("DMX", prepare=at_area)
         area_view = self.open_module(game, "DMX", journey="xa_xb")
-        self.assertEqual(area_view.area_selection.get_selected_area_round(), (area, 1))
-        self.tap(game, area_view.fight_button)
+        self.assertEqual(area_view._fight_spot(), (area, 1))
+        self.tap_tile(game, area_view, "fight")
         seen = {}
 
         def on_phase(view, encounter, phase):
             if phase == "feeding" and "fed" not in seen:
                 seen["round"] = encounter.round
-                seen["strength"] = pet.strength
-                game.scene.handle_event(("DOWN", None))     # Food
+                seen["hunger"] = pet.hunger
+                prompt = view._prompt
+                seen["opened_on"] = prompt.key() if prompt else None
+                game.scene.handle_event(("LEFT", None))     # FOOD
                 game.scene.handle_event(("A", None))
-                seen["fed"] = pet.strength
-                game.scene.handle_event(("B", None))        # Next
+                seen["fed"] = pet.hunger
+                game.scene.handle_event(("B", None))        # the cursor back on NEXT
+                seen["after_b"] = (encounter.phase, view._prompt.key() if view._prompt else None)
+                game.scene.handle_event(("A", None))        # NEXT
             if phase == "level" and "fed" in seen and "next" not in seen:
                 seen["next"] = encounter.round
 
@@ -299,11 +331,13 @@ class AdventureSceneFlow(unittest.TestCase):
 
         self.assert_back_in_the_game(game)
         self.assertEqual(verdicts, ["Victory"] * 5)
-        self.assertIn("fed", seen, "the feeding menu never opened")
+        self.assertIn("fed", seen, "the rest area never opened")
+        self.assertEqual(seen["opened_on"], "next")
+        self.assertEqual(seen["after_b"], ("feeding", "next"), "B acted instead of moving the cursor")
         # The feeding stop is round 4 of the area's six; the battle after it
         # is round 5 (the fourth of five battles).
         self.assertEqual(seen["round"], 4, "feeding opens after the third battle")
-        self.assertGreater(seen["fed"], seen["strength"], "Food did not feed the team")
+        self.assertGreater(seen["fed"], seen["hunger"], "Food did not feed the team")
         self.assertEqual(seen.get("next"), 5)
         self.assertEqual(self.env.gg.battle_area["DMX/xa_xb"], journey.next_area(area))
 

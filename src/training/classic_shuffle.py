@@ -48,6 +48,7 @@ import random
 
 import pygame
 
+from battle.attack_fx import look_of
 from core import runtime_globals
 import core.constants as constants
 from models.animation import PetFrame
@@ -301,7 +302,8 @@ class ClassicShuffleTraining(Training):
             runtime_globals.game_sound.play("attack_hit")
             if flashy():
                 for (sprite, (x, y)) in self.attack_positions:
-                    self.fx.hit(int(x) + int(4 * s), int(y) + sprite.get_height() // 2, 1)
+                    self.fx.hit(int(x) + int(4 * s), int(y) + sprite.get_height() // 2, 1,
+                                look=look_of(sprite))
             self.attack_positions = []
             self._struck = tick
 

@@ -275,7 +275,8 @@ def load_crowded_game(game, poops_per_pet=4):
 def load_training(game, key="dummy"):
     """A training minigame played by every pet, round after round: READY, the
     charge (mashed), the attack animation, the result."""
-    from scenes.scene_training import SceneTraining, TRAINING_MODES
+    from scenes.scene_training import SceneTraining
+    from training.training_modes import TRAINING_MODES
     minigames = TRAINING_MODES[key].get("minigames") or ("Dummy Bar",)
     press = CHARGE_PRESS.get(minigames[0], "A")
     game.load_note = f"{key} ({minigames[0]}), mashing {press}"

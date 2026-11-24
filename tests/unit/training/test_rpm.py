@@ -1349,8 +1349,8 @@ class ICAttackSpriteTests(unittest.TestCase):
                 continue
             # Enemies throw the standard sprites only (owner, 2026-10-01),
             # and below Perfect nothing has a strong shot (owner, 2026-10-05).
-            # The Burst (version 3) is held back for 1.0, Unobtainable for
-            # its missing data, not an enemy roster (owner, 2026-10-15).
+            # The Burst's two item forms are Unobtainable until their items
+            # exist (owner, 2026-11-23), not an enemy roster.
             enemy = record.get("availability") == "Unobtainable" and record.get("version") != 3
             alt = 1 if enemy else 2
             if record["stage"] < protocol_constants.IC.MAX_RELIABILITY_MIN_STAGE:
@@ -1517,7 +1517,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(ICDevice(pet).default_pattern(), [1, 1, 1, 1, 1])
 
     def test_the_training_mode_is_registered(self):
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         self.assertIn("rpm", TRAINING_MODES)
         self.assertEqual(TRAINING_MODES["rpm"]["minigames"], ("RPM",))
         self.assertEqual(TRAINING_MODES["count_bar"]["minigames"], ("Count Bar",))

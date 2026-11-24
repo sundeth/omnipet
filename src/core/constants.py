@@ -14,10 +14,17 @@ COMPATIBLE_SRCALPHA = pygame.SRCALPHA
 # The actual values are stored in game_globals.configuration
 #=====================================================================
 
+_game_globals = None
+
+
 def _get_frame_rate():
-    """Get frame rate from game_globals.configuration."""
-    from core import game_globals
-    return game_globals.configuration.frame_rate
+    """Get frame rate from game_globals.configuration. Read many times a frame
+    (each Digimon's update): the import statement cost more than the value."""
+    global _game_globals
+    if _game_globals is None:
+        from core import game_globals
+        _game_globals = game_globals
+    return _game_globals.configuration.frame_rate
 
 def _get_max_pets():
     """Get max pets from game_globals.configuration (1 to PARTY_LIMIT)."""
@@ -228,11 +235,11 @@ TERAHIT_MAX_COUNT = 31  # the highest count the Mini's meter reads
 
 # Weight at which the "Burpmon" 99g effect turns the pet into Burpmon, and the
 # weight it has to fall back to before the pet returns to its own form. The
-# Digimon Twin - the only device with this effect - uses 80 g, so the trigger
-# is not the 99 g the field name suggests. The device also only lets a pet out
-# of it at 65 g or below; that hysteresis is documented but not modelled, so
-# the pet reverts as soon as it is back under the trigger.
+# Digimon Twin - the only device with this effect - turns a pet into it over
+# 80 G (an Event sets the other pet to exactly 80), so the trigger is not the
+# 99 g the field name suggests, and lets it out at 65 G or below (nhoko).
 BURPMON_WEIGHT = 80
+BURPMON_RECOVER_WEIGHT = 65
 #=====================================================================
 # UI Settings
 #=====================================================================
@@ -256,140 +263,75 @@ BACKGROUND_COLOR = (198, 203, 173)
 # Paths: General Resources
 #=====================================================================
 MODULES_FOLDER = "modules"
-#FOOD_SHEET_PATH = "assets/FoodVitamin.png"
 ATK_FOLDER = "assets/atk"
 ATK_CRIT_FOLDER = "assets/atk_crit"
 
 #=====================================================================
 # Paths: UI Sprites
 #=====================================================================
-#SELECTION_OFF_PATH = "assets/SelectionOff.png"
-#SELECTION_ON_PATH = "assets/SelectionOn.png"
-#MENU_BACKGROUND_PATH = "assets/MenuBackground.png"
-#PET_SELECTION_BACKGROUND_PATH = "assets/PetSelectionBack.png"
-#PET_SELECTION_SMALL_ON_PATH = "assets/PetSelectionSmallOn.png"
-#PET_SELECTION_SMALL_OFF_PATH = "assets/PetSelectionSmallOff.png"
-GIFT_PATH = "assets/Gift.png"
-ALERT_ICON_PATH = "assets/Alert.png"
-CALL_SIGN_INVERSE_PATH = "assets/CallSignInverted.png"
+GIFT_PATH = "assets/pet/gift.png"
+ALERT_ICON_PATH = "assets/pet/alert.png"
+CALL_SIGN_INVERSE_PATH = "assets/pet/call_sign_inverted.png"
 
 #=====================================================================
 # Paths: Battle & Training Sprites
 #=====================================================================
-#BATTLE_BACKGROUND_PATH = "assets/BattleBackground.png"
-#TRAINING_BACKGROUND_PATH = "assets/TrainingBackground.png"
-#STRIKES_BACK_PATH = "assets/StrikesBar.png"
-#STRIKE_PATH = "assets/Strike.png"
-#BATTLE_ICON_PATH = "assets/BattleIcon.png"
-#NEXT_BATTLE_ICON_PATH = "assets/NextBattle.png"
-#RESTART_BATTLE_ICON_PATH = "assets/RestartBattle.png"
-#HEAD_TRAINING_ICON_PATH = "assets/HeadTrainingIcon.png"
-#VERSUS_BATTLE_ICON_PATH = "assets/VersusBattle.png"
-#JOGRESS_ICON_PATH = "assets/Jogress.png"
-#ARMOR_EVOLUTION_ICON_PATH = "assets/ArmorEvolution.png"
-#DUMMY_TRAINING_ICON_PATH = "assets/BagIcon.png"
-#SHAKE_MATCH_ICON_PATH = "assets/CountTrainingIcon.png"
-#EXCITE_MATCH_ICON_PATH = "assets/ExciteTrainingIcon.png"
-#PUNCH_MATCH_ICON_PATH = "assets/PunchTrainingIcon.png"
-XAIARROW_ICON_PATH = "assets/XaiArrow.png"
 BOSS_MULTIPLIER = 1.5 
 
 #=====================================================================
 # Paths: Pet Sprites
 #=====================================================================
-DEAD_FRAME_PATH = "assets/Dead.png"
-#AGE_ICON_PATH = "assets/Age.png"
-#WEIGHT_ICON_PATH = "assets/Scale.png"
-#MODULE_ICON_PATH = "assets/Module.png"
-#VERSION_ICON_PATH = "assets/Version.png"
-#MISTAKES_ICON_PATH = "assets/Mistakes.png"
-#TRAITED_ICON_PATH = "assets/Traited.png"
-#SPECIAL_ICON_PATH = "assets/Special.png"
-#SHINY_ICON_PATH = "assets/Shiny.png"
-#SHOOK_ICON_PATH = "assets/Shook.png"
-#OVERFEED_ICON_PATH = "assets/Overfeed.png"
-#SICK_ICON_PATH = "assets/Sick1.png"
-#SLEEP_DISTURBANCES_ICON_PATH = "assets/SleepDisturbances.png"
-XAI_ICON_PATH = "assets/Xai.png"
-TROPHIES_ICON_PATH = "assets/Trophies.png"
-#VITAL_VALUES_ICON_PATH = "assets/vitalvalues.png"
-#DIGIDEX_ICON_PATH = "assets/DigidexIcon.png"
-#FREEZER_ICON_PATH = "assets/FreezerIcon.png"
+DEAD_FRAME_PATH = "assets/pet/dead.png"
+XAI_ICON_PATH = "assets/minigames/excite/xai.png"
+TROPHIES_ICON_PATH = "assets/pet/trophies.png"
 
 
 #=====================================================================
 # Paths: UI Icons
 #=====================================================================
-HEART_EMPTY_ICON_PATH = "assets/Heart Empty.png"
-HEART_HALF_ICON_PATH = "assets/Heart Half.png"
-HEART_FULL_ICON_PATH = "assets/Heart Full.png"
-#ENERGY_BAR_ICON_PATH = "assets/Energy Bar Count - Green.png"
-#ENERGY_BAR_BACK_ICON_PATH = "assets/Energy Bar.png"
-#LEVEL_ICON_PATH = "assets/Level.png"
-#EXP_ICON_PATH = "assets/Exp.png"
+HEART_EMPTY_ICON_PATH = "assets/pet/heart_empty.png"
+HEART_HALF_ICON_PATH = "assets/pet/heart_half.png"
+HEART_FULL_ICON_PATH = "assets/pet/heart_full.png"
 
 #=====================================================================
 # Paths: Scene Backgrounds
 #=====================================================================
-SPLASH_PATH = "assets/Splash.png"
-MAIN_MENU_PATH = "assets/Menu.png"
-#DIGIDEX_BACKGROUND_PATH = "assets/Digidex.png"
+SPLASH_PATH = "assets/brand/splash.png"
+MAIN_MENU_PATH = "assets/system/menu.png"
 
 #=====================================================================
 # Paths: Battle Scene Sprites
 #=====================================================================
-#BATTLE_SPRITE_PATH = "assets/Battle.png"
-#BATTLE_LEVEL_SPRITE_PATH = "assets/BattleLevel.png"
-#BAR_BACK_PATH = "assets/StrengthBarBack.png"
-#BAR_PIECE_PATH = "assets/StrengthBar.png"
-#TRAINING_MAX_PATH = "assets/TrainingMax.png"
 
 # Themed dummy charge bar sprites
 
 # Head training specific sprites
 
-#ALERT_SPRITE_PATH = "assets/Alert.png"
-#GO_SPRITE_PATH = "assets/Go.png"
-#BAD_SPRITE_PATH = "assets/Bad.png"
-#GOOD_SPRITE_PATH = "assets/Good.png"
-#GREAT_SPRITE_PATH = "assets/Great.png"
-#EXCELLENT_SPRITE_PATH = "assets/Excellent.png"
-#READY_SPRITE_PATH = "assets/Ready.png"
-#BATTLE1_PATH = "assets/Battle1.png"
-#BATTLE2_PATH = "assets/Battle2.png"
-BAG1_PATH = "assets/Bag1.png"
-BAG2_PATH = "assets/Bag2.png"
-BRICK1_PATH = "assets/Brick1.png"
-BRICK2_PATH = "assets/Brick2.png"
-ROCK1_PATH = "assets/Rock1.png"
-ROCK2_PATH = "assets/Rock2.png"
-TREE1_PATH = "assets/Tree1.png"
-TREE2_PATH = "assets/Tree2.png"
+BAG1_PATH = "assets/minigames/common/bag1.png"
+BAG2_PATH = "assets/minigames/common/bag2.png"
+BRICK1_PATH = "assets/minigames/punch/brick1.png"
+BRICK2_PATH = "assets/minigames/punch/brick2.png"
+ROCK1_PATH = "assets/minigames/punch/rock1.png"
+ROCK2_PATH = "assets/minigames/punch/rock2.png"
+TREE1_PATH = "assets/minigames/punch/tree1.png"
+TREE2_PATH = "assets/minigames/punch/tree2.png"
 
 #=====================================================================
 # Paths: Training Sprites
 #=====================================================================
-HIT_ANIMATION_PATH = "assets/Hit.png"
-KO_PATH = "assets/KO.png"
+HIT_ANIMATION_PATH = "assets/battle/hit.png"
+KO_PATH = "assets/battle/ko.png"
 
 #=====================================================================
 # Paths: Additional Resources (previously hardcoded)
 #=====================================================================
-FONT_TTF_PATH = "assets/vpet_font.TTF"
-FONT_ALT_TTF_PATH = "assets/vpet_font_alt.ttf"
-ICON_ON_PATH = "assets/IconOn.png"
-ICON_OFF_PATH = "assets/IconOff.png"
-OMNI_WIFI_PATH = "assets/OmniWifi.png"
+FONT_TTF_PATH = "assets/fonts/vpet_font.ttf"
+FONT_ALT_TTF_PATH = "assets/fonts/vpet_font_alt.ttf"
 
 #: The adapter icon, shown in the jogress slot a real device occupies.
-SERIAL_PATH = "assets/Serial.png"
-UNKNOWN_SPRITE_PATH = "assets/Unknown.png"
-TRAITED_EGG_PATH = "assets/TraitedEgg.png"
-OMNIPET_LOGO_PATH = "assets/OmnipetLogo.png"
-CONTROLLERS_PC_PATH = "assets/ControllersPC.png"
-CONTROLLERS_BATO_PATH = "assets/ControllersBato.png"
-CONTROLLERS_PI_PATH = "assets/ControllersPi.png"
-CONTROLLERS_JOY_PATH = "assets/ControllersJoy.png"
+SERIAL_PATH = "assets/system/serial.png"
+UNKNOWN_SPRITE_PATH = "assets/pet/unknown.png"
+OMNIPET_LOGO_PATH = "assets/brand/omnipet_logo.png"
 DMC_SOUNDS_PATH = "assets/dmc_sounds"
 
 

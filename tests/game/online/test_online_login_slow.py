@@ -31,7 +31,8 @@ sys.path.insert(0, HERE)
 MODULES = os.path.join(REPO_ROOT, "modules")
 
 from fake_omninet import EMAIL_CODE, FakeOmninet, isolate_client, reset_service, wait_for  # noqa: E402
-from online_ui import button, labels, progress_mode, scene_name, tap_button, type_into  # noqa: E402
+from online_ui import (button, login_messages, progress_mode, scene_name, tap_button,  # noqa: E402
+                       type_into, until_routed)
 
 TIMEOUT = 1.0       # the service's timeout here (margin for a loaded machine:
 LATE = 2.0          # the suite runs four files at once); an answer after it
@@ -81,22 +82,33 @@ class SlowOmninetLogin(unittest.TestCase):
         env = self.env
         game = env.game("login")
         env.frames(game, 2)
-        tap_button(env, game, "Login")
+        self.assertEqual(game.scene.phase, "login", "SIGN IN is the first tab")
         type_into(env, game, game.scene.inp_email, acc["email"])
         type_into(env, game, game.scene.inp_password, acc["password"])
         return game
 
     def to_verify(self, acc):
         game = self.login_form(acc)
-        tap_button(self.env, game, "Login", frames=0)
+        tap_button(self.env, game, "SIGN IN", frames=0)
         self.settle(game)
         self.assertEqual(game.scene.phase, "verify")
         return game
 
     def verify(self, game, code=EMAIL_CODE):
-        type_into(self.env, game, game.scene.code_entry, code)
-        tap_button(self.env, game, "Verify", frames=0)
+        """The e-mailed code: it sends itself at the sixth digit."""
+        game.scene.code_entry.reset()
+        type_into(self.env, game, game.scene.code_entry, code, release=False)
         self.settle(game)
+
+    def close_keyboard(self, game):
+        """A tap beside the form: the on-screen keyboard closes (it covers
+        RESEND and VERIFY while it is open)."""
+        self.env.tap(game, (3, 40))
+        self.env.frames(game, 1)
+
+    def routed(self, game):
+        """Signed in: OK! for a moment, then the game goes on."""
+        return until_routed(self.env, game)
 
     # ------------------------------------------------------------ tests
     def test_a_late_login_answer_goes_on_to_the_code(self):
@@ -104,12 +116,12 @@ class SlowOmninetLogin(unittest.TestCase):
         acc = self.fake.add_account("Far")
         self.fake.fault("/api/v1/auth/login", mode="slow_after", delay=LATE, times=1)
         game = self.to_verify(acc)
-        self.assertIn(SLOW_CODE_NOTE, labels(game))
-        self.assertTrue(button(game, "Resend").enabled, "Resend opens: the mail may not arrive")
+        self.assertIn(SLOW_CODE_NOTE, login_messages(game))
+        self.assertTrue(button(game, "RESEND").enabled, "Resend opens: the mail may not arrive")
         self.assertEqual(len(self.fake.calls("/api/v1/auth/login")), 1, "no second code was asked for")
         self.verify(game)
         self.assertTrue(self.svc.is_logged_in())
-        self.assertNotEqual(scene_name(game), "SceneLogin")
+        self.assertTrue(self.routed(game))
 
     def test_a_late_verification_opens_resend_and_a_new_code_works(self):
         from scenes.scene_login import SLOW_VERIFY
@@ -117,12 +129,12 @@ class SlowOmninetLogin(unittest.TestCase):
         game = self.to_verify(acc)
         self.fake.fault("/api/v1/auth/verify-login", mode="slow_after", delay=LATE, times=1)
         self.verify(game)
-        self.assertIn(SLOW_VERIFY, labels(game))
+        self.assertIn(SLOW_VERIFY, login_messages(game))
         self.assertFalse(self.svc.is_logged_in())
-        tap_button(self.env, game, "Verify", frames=0)       # the same code: spent
-        self.settle(game)
-        self.assertTrue(button(game, "Resend").enabled, "a spent code must not wait 5 minutes")
-        tap_button(self.env, game, "Resend", frames=0)
+        self.verify(game)                                    # the same code: spent
+        self.assertTrue(button(game, "RESEND").enabled, "a spent code must not wait 5 minutes")
+        self.close_keyboard(game)
+        tap_button(self.env, game, "RESEND", frames=0)
         self.settle(game)
         self.verify(game)
         self.assertTrue(self.svc.is_logged_in())
@@ -133,7 +145,7 @@ class SlowOmninetLogin(unittest.TestCase):
         self.fake.fault("/api/v1/auth/validate-device", mode="slow_after", delay=LATE, times=1)
         self.verify(game)
         self.assertTrue(self.svc.is_logged_in())
-        self.assertNotEqual(scene_name(game), "SceneLogin")
+        self.assertTrue(self.routed(game))
         self.assertEqual(self.env.gg.coins, 9)
 
     def test_a_confirmation_that_never_comes_keeps_the_key_and_finishes_later(self):
@@ -142,44 +154,47 @@ class SlowOmninetLogin(unittest.TestCase):
         game = self.to_verify(acc)
         self.fake.fault("/api/v1/auth/validate-device", mode="slow_after", delay=LATE)
         self.verify(game)
-        self.assertIn(UNCONFIRMED_VERIFY, labels(game))
+        self.assertIn(UNCONFIRMED_VERIFY, login_messages(game))
         self.assertTrue(self.svc.has_unconfirmed_login(), "the key the code bought is kept")
-        self.assertTrue(button(game, "Verify").enabled)
+        self.assertTrue(button(game, "VERIFY").enabled)
         self.fake.clear_faults()
         verifies = len(self.fake.calls("/api/v1/auth/verify-login"))
-        tap_button(self.env, game, "Verify", frames=0)       # no code needed now
+        self.close_keyboard(game)
+        tap_button(self.env, game, "VERIFY", frames=0)       # no code needed now
         self.settle(game)
         self.assertEqual(len(self.fake.calls("/api/v1/auth/verify-login")), verifies,
                          "the spent code was sent again")
         self.assertTrue(self.svc.is_logged_in())
-        self.assertNotEqual(scene_name(game), "SceneLogin")
+        self.assertTrue(self.routed(game))
 
     def test_a_cancelled_request_does_not_act_on_the_menu(self):
         acc = self.fake.add_account("Cancel")
         self.fake.fault("/api/v1/auth/login", mode="slow_after", delay=LATE, times=1)
         game = self.login_form(acc)
-        tap_button(self.env, game, "Login", frames=0)
+        tap_button(self.env, game, "SIGN IN", frames=0)
         self.env.frames(game, 1)
-        self.env.press(game, "B")                            # back to the menu
+        self.assertTrue(game.scene._loading)
+        self.env.press(game, "B")                            # leave the form: the request is dropped
         self.env.frames(game, 1)
-        self.assertEqual(game.scene.phase, "menu")
+        self.assertEqual((scene_name(game), game.scene.phase), ("SceneLogin", "login"))
+        self.assertFalse(game.scene._loading)
         time.sleep(LATE + 0.3)
         self.env.frames(game, 3)
-        self.assertEqual(game.scene.phase, "menu", "the old answer moved the player on")
+        self.assertEqual(game.scene.phase, "login", "the old answer moved the player on")
 
     def test_buttons_come_back_and_the_wait_is_counted(self):
         acc = self.fake.add_account("Wait")
         self.fake.fault("/api/v1/auth/login", mode="slow", delay=TIMEOUT * 0.6, times=1)
         game = self.login_form(dict(acc, password="wrong-password"))
-        login = tap_button(self.env, game, "Login", frames=0)
+        login = tap_button(self.env, game, "SIGN IN", frames=0)
         self.env.frames(game, 1)
         self.assertFalse(login.enabled)
         game.scene._async_started -= 20                    # as if 20 s had passed
         self.env.frames(game, 1)
-        self.assertTrue(any("still waiting" in l for l in labels(game)), labels(game))
+        self.assertTrue(any("still waiting" in l for l in login_messages(game)), login_messages(game))
         self.settle(game)
         self.assertEqual(game.scene.phase, "login")
-        self.assertIn("Invalid email or password", labels(game))
+        self.assertIn("Invalid email or password", login_messages(game))
         # set_enabled (which redraws and restores focus), not a bare
         # .enabled: the buttons kept their disabled look after an answer.
         self.assertTrue(login.enabled and login.focusable)
@@ -189,9 +204,10 @@ class SlowOmninetLogin(unittest.TestCase):
         game = self.to_verify(acc)
         game.scene._verify_seconds = 0                      # the code expired
         game.scene._on_code_expired()
-        tap_button(self.env, game, "Resend", frames=0)
+        self.close_keyboard(game)
+        tap_button(self.env, game, "RESEND", frames=0)
         self.settle(game)
-        self.assertNotIn("Email not found", labels(game))
+        self.assertNotIn("Email not found", login_messages(game))
         self.verify(game)
         self.assertTrue(self.svc.is_logged_in())
 

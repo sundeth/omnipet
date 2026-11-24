@@ -375,8 +375,8 @@ class BattleProtocolTester:
     def test_dcom_wire_facts(self):
         self.section("DCom wire facts (per battle format)")
         self.check("every battle format has wire facts",
-                   set(protocol_constants.BATTLE_FORMATS) == set(self.WIRE_FACTS),
-                   f"{protocol_constants.BATTLE_FORMATS} vs {sorted(self.WIRE_FACTS)}")
+                   set(protocol_constants.EXCHANGE_FORMATS) == set(self.WIRE_FACTS),
+                   f"{protocol_constants.EXCHANGE_FORMATS} vs {sorted(self.WIRE_FACTS)}")
 
         fixture = make_digimon(power=130, attribute=1, index=7, shot1=12,
                                shot2=3, hp=14, level=5, stage=4, mini_game=2)
@@ -472,7 +472,7 @@ class BattleProtocolTester:
             def get_hp(self):
                 return 36
 
-        for fmt in protocol_constants.BATTLE_FORMATS:
+        for fmt in protocol_constants.EXCHANGE_FORMATS:
             dcom = DComBattleSimulator(None, battle_format=fmt)
             digimon = pet_to_digimon(MaxedPet(), fmt, 3)
             packets = dcom.generate_player_packets(digimon)
@@ -898,7 +898,7 @@ class BattleProtocolTester:
                     'DMXW': 3}
         # (Session.strength is 14 here, so PENOG's 40-wide meter reports the
         # 14 that was actually played rather than its cap.)
-        for fmt in protocol_constants.BATTLE_FORMATS:
+        for fmt in protocol_constants.EXCHANGE_FORMATS:
             dcom = DComBattleSimulator(None, battle_format=fmt)
             value = dcom.charge_value(Session())
             self.check(f"{fmt} sends a charge of {expected[fmt]}",
@@ -1186,13 +1186,13 @@ class BattleProtocolTester:
         # Both scenes build their menu from this one list, so a format cannot
         # be offered by one and missing from the other -- which is exactly
         # what happened to PENZ in the versus menu.
-        from scenes.battle_views.protocol_view import ProtocolView
+        # (The versus menu is the LINK screens' device line, LinePick, since
+        # the LOCAL screen replaced the old ProtocolView grid.)
+        from scenes.battle_views.link_common import LinePick
         from scenes.connect_views import dcom_view
 
         versus_labels = [label for _, label, _ in protocol_constants.menu_entries()]
-        versus_names = (ProtocolView.__init__.__code__.co_names
-                        + ProtocolView._setup_ui.__code__.co_names
-                        + ProtocolView._open_grid.__code__.co_names)
+        versus_names = LinePick.__init__.__code__.co_names
         self.check("the versus menu is built from the shared list",
                    "format_menu" in versus_names or "menu_entries" in versus_names)
         self.check("the DCom view no longer carries its own labels",
@@ -1662,7 +1662,7 @@ class BattleProtocolTester:
                    protocol_constants.DMC.PACKET_COUNT == 2)
 
         # Every format must name a layout that exists; there is no default.
-        for fmt in protocol_constants.BATTLE_FORMATS:
+        for fmt in protocol_constants.EXCHANGE_FORMATS:
             wire = protocol_constants.get_wire(fmt)
             self.check(f"{fmt} names a known wire", wire is not None, fmt)
 
@@ -3277,7 +3277,7 @@ class BattleProtocolTester:
         # Every format drives to completion between two peers, and both sides
         # agree the exchange is well formed. This is the versus battle, the
         # WiFiCom battle and the cable battle, all off one assembly.
-        for fmt in protocol_constants.BATTLE_FORMATS:
+        for fmt in protocol_constants.EXCHANGE_FORMATS:
             opener = PacketExchange(fmt, pet("A", 60, 4), opens=True)
             answerer = PacketExchange(fmt, pet("B", 40, 7, 1), opens=False)
             guard = 0
@@ -4331,22 +4331,34 @@ class BattleProtocolTester:
         from_wire = protocol_constants.shot_from_wire
 
         # Two different limits. DM20's field is six bits, so 0-62 fit below
-        # the sentinel -- but the device has 44 sprites, ids 0-43, and a
+        # the sentinel -- but the device has 46 sprites, ids 0-45, and a
         # value past the bank names nothing it can draw.
         dm20 = protocol_constants.get_constants("DM20")
         self.check("DM20 carries a 6-bit field", dm20.MAX_SHOT == 0x3F)
-        self.check("...over a bank of 44", dm20.SHOT_COUNT == 44)
+        self.check("...over a bank of 46", dm20.SHOT_COUNT == 46 == len(dm20.SHOT_BANK))
+        pictures = dm20.SHOT_BANK
+        self.check("the DM20's bank is 46 of the 117 pictures, in order",
+                   list(pictures) == sorted(set(pictures)) and max(pictures) <= 116)
 
         bank, field = dm20.SHOT_COUNT, dm20.MAX_SHOT
-        # Omnipet numbers from 1 and the device from 0, so a real sprite
-        # shifts down by one.
-        for ours, wire in ((1, 0), (2, 1), (44, 43)):
+        # Omnipet's ids are the shared pictures + 1; the DM20 numbers its own
+        # subset of them. BladeSabre's captures: Agumon sends strong 1 and
+        # weak 26 (pictures 1, 26), Zubamon strong 31 (picture 32), Coelamon
+        # weak 41 (picture 48), Apollomon strong 45 (picture 54).
+        for ours, wire in ((1, 0), (2, 1), (27, 26), (33, 31), (49, 41), (55, 45)):
             self.check(f"our sprite {ours} goes out as {wire}",
-                       to_wire(ours, field, bank) == wire,
-                       str(to_wire(ours, field, bank)))
-        # Anything past the bank clamps to its last sprite rather than
-        # naming one the device does not have.
-        for ours in (45, 60, 63, 200):
+                       to_wire(ours, field, bank, pictures) == wire,
+                       str(to_wire(ours, field, bank, pictures)))
+            self.check(f"...and wire {wire} reads back as our {ours}",
+                       from_wire(wire, field, pictures) == ours)
+        # A picture the DM20 does not have (here 20, 29, 117) falls back to
+        # the clamp: never past the bank's last sprite.
+        for ours in (21, 30, 117, 200):
+            self.check(f"sprite {ours}, not the DM20's, stays inside the bank",
+                       0 <= to_wire(ours, field, bank, pictures) <= bank - 1,
+                       str(to_wire(ours, field, bank, pictures)))
+        # Without a bank (every other line) the old rule stands.
+        for ours in (47, 60, 63, 200):
             self.check(f"sprite {ours} clamps to the bank's last",
                        to_wire(ours, field, bank) == bank - 1,
                        str(to_wire(ours, field, bank)))
@@ -4358,12 +4370,17 @@ class BattleProtocolTester:
                    from_wire(field, field) == 0)
 
         # PEN20's field is eight bits, so there the bank is much the
-        # tighter limit -- 108 sprites against a field that would carry 254.
+        # tighter limit -- 117 sprites against a field that would carry 254.
         pen20 = protocol_constants.get_constants("PEN20")
         self.check("PEN20 carries an 8-bit field", pen20.MAX_SHOT == 0xFF)
-        self.check("...over a bank of 108", pen20.SHOT_COUNT == 108)
+        self.check("...over a bank of 117", pen20.SHOT_COUNT == 117)
         self.check("so a sprite past the bank clamps well short of the field",
-                   to_wire(200, pen20.MAX_SHOT, pen20.SHOT_COUNT) == 107)
+                   to_wire(200, pen20.MAX_SHOT, pen20.SHOT_COUNT) == 116)
+        # A real DigiROM (the PEN20_ATTACK_INDEX sheet's RAW tab): Megadramon
+        # sends Shot_W 12 and Shot_S 116 -- files 13 and 117, the bank's last.
+        self.check("PEN20's last sprite goes out as the DigiROM's 116",
+                   (to_wire(13, pen20.MAX_SHOT, pen20.SHOT_COUNT),
+                    to_wire(117, pen20.MAX_SHOT, pen20.SHOT_COUNT)) == (12, 116))
 
         # The X lines carry a THIRD shot, and it draws from a different
         # folder: the ordinary two come from the module's own atk/ (58
@@ -4466,7 +4483,9 @@ class BattleProtocolTester:
                    to_wire(0, penog.MAX_SHOT, penog.SHOT_COUNT) == 0xFF)
 
         # The module's folder is what the bank counts, so the two must not
-        # drift: each atk/ is a contiguous run of exactly SHOT_COUNT.
+        # drift: each atk/ is a contiguous run of exactly SHOT_COUNT -- or,
+        # for a line that numbers a subset of the shared pictures (DM20's
+        # SHOT_BANK), the whole shared set its bank is drawn from.
         for module, limits in (("DM20", dm20), ("PEN20", pen20),
                                ("DMX", dmx), ("PENZ", penz),
                                ("PENOG", penog)):
@@ -4476,10 +4495,22 @@ class BattleProtocolTester:
             ids = {int(m.group(1)) for m in
                    (re.match(r"^(\d+)(_[A-Za-z0-9]+)?\.png$", f)
                     for f in os.listdir(atk)) if m}
-            self.check(f"{module}'s atk folder is a contiguous "
-                       f"1..{limits.SHOT_COUNT}",
-                       ids == set(range(1, limits.SHOT_COUNT + 1)),
+            count = pen20.SHOT_COUNT if getattr(limits, "SHOT_BANK", None) else limits.SHOT_COUNT
+            self.check(f"{module}'s atk folder is a contiguous 1..{count}",
+                       ids == set(range(1, count + 1)),
                        "%d ids, max %s" % (len(ids), max(ids) if ids else 0))
+        # The two 20th lines share one folder: the same 117 pictures.
+        twenty = [os.path.join(root, "modules", m, "atk") for m in ("DM20", "PEN20")]
+        if all(os.path.isdir(p) for p in twenty):
+            def _bytes(path):
+                if not os.path.isfile(path):
+                    return None
+                with open(path, "rb") as fh:
+                    return fh.read()
+            names = {f for p in twenty for f in os.listdir(p) if f.endswith(".png")}
+            same = all(_bytes(os.path.join(twenty[0], f)) == _bytes(os.path.join(twenty[1], f))
+                       for f in names)
+            self.check("DM20's and PEN20's atk folders are the same files", same)
 
         # atk_alt_2 names the CRIT bank -- a different folder, and the global
         # one for every module -- so the renumber must leave it alone. PEN20
@@ -5128,17 +5159,23 @@ class BattleProtocolTester:
                        len(capped.get_selected_pets()) <= 1,
                        str(capped.get_selected_pets()))
 
-        # And the view hands its own cap over rather than only printing it.
+        # And the screens hand their own cap over rather than only printing
+        # it: the LINK strip (link_common.PickStrip, since the Battle
+        # scene's LINK screens replaced the old pet selection view) sets it
+        # on the selector, and a device battle's (D-Com, WiFiCom) is 1.
         import os
         root = _REPO_ROOT
-        source = open(os.path.join(root, "src", "scenes", "connect_views",
-                                   "pet_selection_view.py"),
+        common = open(os.path.join(root, "src", "scenes", "battle_views", "link_common.py"),
                       encoding="utf-8").read()
-        self.check("the selection view sets the cap on the selector",
-                   "self.pet_selector.max_selection = self.max_pets" in source)
+        devices = open(os.path.join(root, "src", "scenes", "battle_views", "link_device_views.py"),
+                       encoding="utf-8").read()
+        self.check("the LINK strip sets the cap on the selector",
+                   "selector.max_selection = count" in common)
+        front = devices.split("class _Front", 1)[1].split("\nclass ", 1)[0]
         self.check("...and a device battle's cap is 1",
-                   "1 if (is_dcom_mode or is_wificom_mode) else max_pets"
-                   in source)
+                   "PickStrip(1," in front
+                   and "class DComFrontView(_Front)" in devices
+                   and "class WiFiComFrontView(_Front)" in devices)
 
     def test_fought_winner_is_the_shown_winner(self):
         self.section("A fought battle decides its own winner")
@@ -5216,7 +5253,7 @@ class BattleProtocolTester:
         # `generate_player_packets` takes the Order bit from the turn --
         # "the initiating device will have a 1 for order" -- so every wire
         # can already open. What was missing was a way to ask for it.
-        for fmt in protocol_constants.BATTLE_FORMATS:
+        for fmt in protocol_constants.EXCHANGE_FORMATS:
             listening = DComBattleSimulator(None, battle_format=fmt)
             opening = DComBattleSimulator(None, battle_format=fmt)
             opening.opening = True
@@ -6229,7 +6266,7 @@ class BattleProtocolTester:
         # Nothing falls off the end of get_attack_pattern any more. PENC used
         # to return None there, which a caller indexing the result would have
         # died on.
-        for fmt in protocol_constants.BATTLE_FORMATS:
+        for fmt in protocol_constants.EXCHANGE_FORMATS:
             self.check(f"{fmt} always answers with a pattern",
                        get_attack_pattern(1, 3, fmt, stage=4) is not None)
 
@@ -6730,13 +6767,12 @@ class BattleProtocolTester:
 
         # A DM20 opponent resolves to a real Digimon from its index, so the
         # battle shows what the toy is actually holding rather than a bare
-        # attribute name. A real Ver.20th announces version **0** in an
-        # ordinary battle -- not a version at all -- and inverting that used
-        # to give every out-of-range number, a set the roster never uses, so
-        # nothing ever resolved.
-        self.check("an unstated version is outside the format's own range",
-                   not (protocol_constants.VERSION_RANGES["DM20"][0]
-                        <= 0 <= protocol_constants.VERSION_RANGES["DM20"][1]))
+        # attribute name. Version A announces **0**, and so does an outsider,
+        # so the version never narrows the search: no index on this roster
+        # names two species (owner's 0-4 numbering, 2026-11-23).
+        self.check("the DM20 version never filters the roster lookup",
+                   all(protocol_constants.module_versions_for_wire("DM20", version) is None
+                       for version in range(6)))
 
         # A compatibility battle must announce a version the wire accepts.
         # Sending 0, which is outside the DMX's declared 1-6, is the only

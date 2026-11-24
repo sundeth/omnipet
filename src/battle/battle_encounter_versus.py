@@ -195,6 +195,7 @@ class BattleEncounterVersus(BattleEncounter):
         BattleProtocol.PEN20_BS: 'PEN20',
         BattleProtocol.DMX_BS: 'DMX',
         BattleProtocol.DMC_BS: 'DMC',
+        BattleProtocol.TWIN_BS: 'TWIN',
     }
 
     #: Versus has no charge minigame; both sides get the same charge so the
@@ -219,6 +220,17 @@ class BattleEncounterVersus(BattleEncounter):
         # The chosen line, not the shared wire enum: PENC and DMXW share
         # DMC's, PENZ shares DMX's (BAT-F5)
         battle_format = self.battle_format or 'DM20'
+
+        if protocol_constants.turn_based(battle_format):
+            # The Digimon Twin's: played whole on its own rules (no charge,
+            # one random shot a turn for both; battle/twin_live.py), and
+            # replayed as any versus battle.
+            from battle import twin_live
+            self.global_battle_log = twin_live.versus_result(
+                self.battle_player.team1[0], self.battle_player.team2[0])
+            self.turn_limit = max(self.turn_limit, len(self.global_battle_log.battle_log))
+            self.victory_status = "Victory" if self.global_battle_log.winner == "device1" else "Defeat"
+            return
 
         # Built by the same conversion a DCom battle uses, so a versus packet
         # says the same thing about a pet as a packet sent to a real device.

@@ -1,348 +1,232 @@
 """
 Tutorial Battle Scene
-Inherits from SceneBattle and overrides input handling for tutorial control.
+The Battle scene the game opens (scenes.scene_battle, UI rework 3.0)
+with its way to the Tutorial module's adventure gated by the tutorial:
+
+    tabs       the ADVENTURE tab, the cursor on the Tutorial's card; every
+               other card dimmed (the bar says it comes after the tutorial),
+               the tabs do not turn (TutorialTabsView)
+    adventure  the Tutorial's screen: FIGHT only; the trail, VIEW and the
+               rest dimmed, BACK and the journey list refused
+               (TutorialTrailView)
+    battle     the adventure's battle as ever (adventure_fight_view); its
+               return to the main screen tells the tutorial instead (the
+               battle encounter's change_scene is patched while it runs;
+               SceneTutorial puts it back on its end or a skip)
+
+EXIT, BACK and B never leave. The views keep their own session memory (the
+tab, the card and area last used) apart from the game's.
+Ported 2026-11-20 from the old Battle scene (before UI rework 3.0).
 """
 
 from scenes.scene_battle import SceneBattle
-from core import runtime_globals
+from scenes.battle_views.battle_tabs_view import TABS, BattleTabsView
+from scenes.battle_views.adventure_trail_view import AdventureTrailView
+from scenes.tutorial_scenes.tutorial_focus import to_base
+from core import game_globals, runtime_globals
+
+#: The tutorial's module, and its card on the ADVENTURE tab
+TUTORIAL = "Tutorial"
+TUTORIAL_CARD = f"adv:{TUTORIAL}"
+#: What the bar says of what the tutorial does not open
+NOT_NOW = "After the tutorial"
+
+
+def _refuse():
+    runtime_globals.game_sound.play("cancel")
+    return True
+
+
+class TutorialTabsView(BattleTabsView):
+    """The ADVENTURE tab with only the Tutorial's card to open."""
+
+    #: Its own session memory (the game's tab and cards are left as they were)
+    _tab = "adventure"
+    _focus = {}
+
+    def __init__(self, scene, change_view_callback, tab=None, **kwargs):
+        super().__init__(scene, change_view_callback, tab="adventure", **kwargs)
+        self.show_card(TUTORIAL_CARD)
+        self.scene.set_description(self.grid.description)
+
+    def _build_adventure(self):
+        cards, rects, area, header = super()._build_adventure()
+        for card in cards:
+            if card.key != TUTORIAL_CARD:
+                card.disabled = NOT_NOW
+        return cards, rects, area, header
+
+    def _turn(self, step):
+        """The tabs stay on ADVENTURE."""
+        return _refuse()
+
+    def _pick_tab(self, index):
+        if index != [key for key, _label in TABS].index(self.tab):
+            _refuse()
+
+
+class TutorialTrailView(AdventureTrailView):
+    """The Tutorial's adventure screen with only FIGHT to press."""
+
+    _boards = set()
+    _picked = {}
+    _journeys = {}
+    #: What the bar says of the tiles that are not FIGHT
+    NOTES = {"trail": "Press FIGHT to battle here"}
+
+    def __init__(self, scene, change_view_callback, **kwargs):
+        super().__init__(scene, change_view_callback, **kwargs)
+        # The strip's taps would choose who fights: the arrows never reach it
+        self.strip.selector.focusable = False
+
+    def _card(self, key, size):
+        card = super()._card(key, size)
+        if key != "fight":
+            card.disabled = self.NOTES.get(key, NOT_NOW)
+        return card
+
+    def _act(self, card):
+        if card.key == "fight" or card.key.startswith("pick:"):
+            super()._act(card)
+        else:
+            _refuse()
+
+    def fight(self):
+        # The adventure the player last fought stays theirs
+        last = getattr(game_globals, "last_adventure_module", None)
+        super().fight()
+        game_globals.last_adventure_module = last
+
+    def on_back(self):
+        _refuse()
+        return True
 
 
 class TutorialBattle(SceneBattle):
-    """
-    Tutorial-controlled version of SceneBattle.
-    Overrides view creation to inject tutorial-controlled views.
-    """
-    
+    """The Battle scene under the tutorial's control."""
+
+    FRAMED_VIEWS = dict(SceneBattle.FRAMED_VIEWS, main_menu=TutorialTabsView, adventure=TutorialTrailView)
+
     def __init__(self) -> None:
-        """Initialize the tutorial battle scene."""
-        super().__init__()
-        
         # Tutorial control flags
         self.allow_adventure_selection = False
-        self.allow_go_selection = False
         self.allow_fight_selection = False
-        self.battle_in_progress = False  # True when battle is running
+        self.battle_in_progress = False
         self.on_adventure_callback = None
-        self.on_go_callback = None
         self.on_fight_callback = None
         self.on_battle_complete_callback = None
-        
-        # Track which tutorial module to force-load
-        self.force_tutorial_module = True
-        
+        # The scene opens on its tabs: an encounter or a view the game left
+        # for the Battle scene waits for the real one
+        waiting = (runtime_globals.special_encounter, runtime_globals.scene_battle_initial_view)
+        runtime_globals.special_encounter = []
+        runtime_globals.scene_battle_initial_view = None
+        try:
+            super().__init__()
+        finally:
+            runtime_globals.special_encounter, runtime_globals.scene_battle_initial_view = waiting
         runtime_globals.game_console.log("[TutorialBattle] Tutorial battle scene initialized")
-    
+
+    # ------------------------------------------------------------ the tutorial's settings
     def set_allow_adventure_selection(self, allow: bool, callback=None):
-        """Set whether adventure mode selection is allowed."""
+        """Let the Tutorial's card open its adventure; *callback* when it did."""
         self.allow_adventure_selection = allow
         self.on_adventure_callback = callback
-        
-        # When allowing adventure selection, disable other buttons
-        if allow:
-            self._disable_non_adventure_buttons()
-        
-        # Replace the adventure button callback in the current view
-        if self.current_view and hasattr(self.current_view, 'adventure_button') and self.current_view.adventure_button:
-            if allow:
-                # Store original and replace (button uses on_click_callback, not on_click)
-                if not hasattr(self, '_original_adventure_callback'):
-                    self._original_adventure_callback = self.current_view.adventure_button.on_click_callback
-                self.current_view.adventure_button.on_click_callback = self._tutorial_on_adventure
-                runtime_globals.game_console.log("[TutorialBattle] Adventure button callback replaced")
-    
-    def _disable_non_adventure_buttons(self):
-        """Disable focusability of all buttons except adventure."""
-        if not self.current_view:
-            return
-        
-        # Disable jogress, versus, armor, exit buttons
-        buttons_to_disable = ['jogress_button', 'versus_button', 'armor_button', 'exit_button']
-        
-        for attr in buttons_to_disable:
-            button = getattr(self.current_view, attr, None)
-            if button:
-                button.focusable = False
-                runtime_globals.game_console.log(f"[TutorialBattle] Disabled focusability for {attr}")
-        
-        # Ensure adventure button IS focusable and focused
-        if hasattr(self.current_view, 'adventure_button') and self.current_view.adventure_button:
-            self.current_view.adventure_button.focusable = True
-            self.ui_manager.set_focused_component(self.current_view.adventure_button)
-            runtime_globals.game_console.log("[TutorialBattle] Focused on adventure button")
-    
-    def set_allow_go_selection(self, allow: bool, callback=None):
-        """Set whether GO button selection is allowed."""
-        self.allow_go_selection = allow
-        self.on_go_callback = callback
-        
-        runtime_globals.game_console.log(f"[TutorialBattle] set_allow_go_selection: allow={allow}, view={self.current_view_name}")
-        
-        # Hook GO button if view is already adventure_module_selection
-        if allow and self.current_view_name == "adventure_module_selection":
-            self._hook_go_button()
-    
+        if allow and self.current_view_name == "main_menu":
+            self.current_view.show_card(TUTORIAL_CARD)
+            self.ui_manager.set_focused_component(self.current_view.grid)
+
     def set_allow_fight_selection(self, allow: bool, callback=None):
-        """Set whether Fight button selection is allowed."""
+        """Let FIGHT start the battle; *callback* when it started."""
         self.allow_fight_selection = allow
         self.on_fight_callback = callback
-        
-        # Hook Fight button if view is already adventure_area_selection
-        if allow and self.current_view_name == "adventure_area_selection":
-            self._hook_fight_button()
-    
-    def set_on_battle_complete(self, callback):
-        """Set callback for when battle is complete."""
-        self.on_battle_complete_callback = callback
-    
-    def _tutorial_on_adventure(self):
-        """Tutorial-controlled adventure button handler."""
-        runtime_globals.game_console.log("[TutorialBattle] Adventure button clicked")
-        runtime_globals.game_console.log(f"[TutorialBattle] Before original callback: view={self.current_view_name}")
-        # Call original FIRST to change view
-        if hasattr(self, '_original_adventure_callback') and self._original_adventure_callback:
-            self._original_adventure_callback()
-        runtime_globals.game_console.log(f"[TutorialBattle] After original callback: view={self.current_view_name}")
-        # Then notify tutorial AFTER view has changed
-        if self.on_adventure_callback:
-            self.on_adventure_callback()
-    
-    def _tutorial_on_go(self):
-        """Tutorial-controlled GO button handler."""
-        runtime_globals.game_console.log("[TutorialBattle] GO button clicked")
-        # Whatever moved the selection (a page change selects the page's
-        # first module), GO starts the Tutorial's adventure.
-        tutorial = self._tutorial_module()
-        if tutorial is not None and getattr(self.current_view, 'selected_module', None) is not tutorial:
-            self.current_view.selected_module = tutorial
-        # Call original FIRST to change view
-        if hasattr(self, '_original_go_callback') and self._original_go_callback:
-            self._original_go_callback()
-        # Then notify tutorial AFTER view has changed
-        if self.on_go_callback:
-            self.on_go_callback()
-    
-    def _tutorial_on_fight(self):
-        """Tutorial-controlled Fight button handler."""
-        runtime_globals.game_console.log("[TutorialBattle] Fight button clicked")
-        # Mark battle as in progress - this allows events to pass through
-        self.battle_in_progress = True
-        # Notify tutorial FIRST
-        if self.on_fight_callback:
-            self.on_fight_callback()
-        # Then call original to start battle
-        if hasattr(self, '_original_fight_callback') and self._original_fight_callback:
-            self._original_fight_callback()
-    
-    def _change_view(self, view_name, **kwargs):
-        """Override view change to inject tutorial module for module selection."""
-        runtime_globals.game_console.log(f"[TutorialBattle] _change_view called: {view_name}")
-        # Call parent to change view
-        super()._change_view(view_name, **kwargs)
-        runtime_globals.game_console.log(f"[TutorialBattle] View changed, current_view_name={self.current_view_name}")
-        
-        # After view is created, modify it for tutorial
-        if view_name == "adventure_module_selection" and self.force_tutorial_module:
-            self._setup_tutorial_module_selection()
-        
-        # If this is the battle view, patch the battle_encounter's change_scene function
-        if view_name == "adventure_battle":
-            self._patch_battle_encounter()
-        
-        # If GO selection was already allowed before view change, hook it now
-        if view_name == "adventure_module_selection" and self.allow_go_selection and self.on_go_callback:
-            self._hook_go_button()
-        
-        # If Fight selection was already allowed before view change, hook it now
-        if view_name == "adventure_area_selection" and self.allow_fight_selection and self.on_fight_callback:
-            self._hook_fight_button()
-    
-    def _patch_battle_encounter(self):
-        """Patch the battle encounter's scene exit to notify tutorial instead."""
-        if not self.current_view or not hasattr(self.current_view, 'battle_encounter'):
-            return
-        
-        encounter = self.current_view.battle_encounter
-        if not encounter:
-            return
-        
-        # Monkey-patch the change_scene function in the battle_encounter module.
-        # The encounter lives in battle.battle_encounter and calls the
-        # change_scene it imported from utils.scene_utils, so replacing the
-        # name in that module's namespace intercepts its "game" transition.
-        import battle.battle_encounter as battle_encounter_module
-        original_change_scene = battle_encounter_module.change_scene
+        view = self.current_view
+        if allow and self.current_view_name == "adventure":
+            index = next((i for i, c in enumerate(view.grid.cards) if c.key == "fight"), None)
+            if index is not None:
+                view.grid.go_to(index)
+            self.ui_manager.set_focused_component(view.grid)
 
-        # Store original so we can restore it later
-        if not hasattr(self, '_original_change_scene'):
-            self._original_change_scene = original_change_scene
+    def set_on_battle_complete(self, callback):
+        self.on_battle_complete_callback = callback
+
+    # ------------------------------------------------------------ views
+    def _change_view(self, view_name, **kwargs):
+        super()._change_view(view_name, **kwargs)
+        name = self.current_view_name
+        if name == "adventure" and self.on_adventure_callback:
+            self.on_adventure_callback()
+        elif name == "adventure_battle":
+            self.battle_in_progress = True
+            self._patch_battle_encounter()
+            if self.on_fight_callback:
+                self.on_fight_callback()
+
+    def _patch_battle_encounter(self):
+        """The battle's return to the main game tells the tutorial instead.
+
+        The encounter (battle.battle_encounter) calls the change_scene it
+        imported from utils.scene_utils: replacing the name in that module
+        intercepts its "game"."""
+        import battle.battle_encounter as battle_encounter_module
+        from utils import scene_utils
+        original = scene_utils.change_scene
 
         def patched_change_scene(scene_name: str, **kwargs):
-            """Patched change_scene that intercepts game scene transitions."""
-            if scene_name == "game":
-                runtime_globals.game_console.log("[TutorialBattle] Battle exit intercepted via patched change_scene")
-                # Restore immediately so the patch never leaks into the real
-                # game (otherwise the next real battle's exit would be hijacked).
-                battle_encounter_module.change_scene = self._original_change_scene
-                self.battle_in_progress = False
-                if self.on_battle_complete_callback:
-                    self.on_battle_complete_callback()
-            else:
-                # For other scenes, call original
-                original_change_scene(scene_name, **kwargs)
+            if scene_name != "game":
+                original(scene_name, **kwargs)
+                return
+            runtime_globals.game_console.log("[TutorialBattle] Battle exit intercepted via patched change_scene")
+            # Put back at once: the next real battle's exit must not land here
+            battle_encounter_module.change_scene = original
+            self.battle_in_progress = False
+            if self.on_battle_complete_callback:
+                self.on_battle_complete_callback()
 
         battle_encounter_module.change_scene = patched_change_scene
         runtime_globals.game_console.log("[TutorialBattle] Patched battle_encounter.change_scene")
 
-    def _restore_change_scene(self):
-        """Undo the battle_encounter.change_scene monkey-patch, if active."""
-        if hasattr(self, '_original_change_scene'):
-            import battle.battle_encounter as battle_encounter_module
-            battle_encounter_module.change_scene = self._original_change_scene
-    
-    def _hook_go_button(self):
-        """Hook the GO button callback in the current view."""
-        runtime_globals.game_console.log(f"[TutorialBattle] _hook_go_button: current_view={self.current_view}, has_go_button={hasattr(self.current_view, 'go_button') if self.current_view else 'N/A'}")
-        if self.current_view and hasattr(self.current_view, 'go_button') and self.current_view.go_button:
-            if not hasattr(self, '_original_go_callback') or self._original_go_callback is None:
-                self._original_go_callback = self.current_view.go_button.on_click_callback
-            self.current_view.go_button.on_click_callback = self._tutorial_on_go
-            runtime_globals.game_console.log("[TutorialBattle] GO button callback hooked in view")
-        else:
-            runtime_globals.game_console.log("[TutorialBattle] WARNING: Could not hook GO button - button not found")
-    
-    def _hook_fight_button(self):
-        """Hook the Fight button callback in the current view."""
-        if self.current_view and hasattr(self.current_view, 'fight_button') and self.current_view.fight_button:
-            if not hasattr(self, '_original_fight_callback') or self._original_fight_callback is None:
-                self._original_fight_callback = self.current_view.fight_button.on_click_callback
-            self.current_view.fight_button.on_click_callback = self._tutorial_on_fight
-            runtime_globals.game_console.log("[TutorialBattle] Fight button callback hooked in view")
-    
-    def _setup_tutorial_module_selection(self):
-        """Setup the module selection view to only show tutorial module."""
-        if not self.current_view:
-            return
-        
-        # Find and pre-select the Tutorial module; every other module's button
-        # is disabled, or a stray press toggles it and GO starts that module's
-        # real adventure (its own area style, its own battle) under the tutorial
-        if hasattr(self.current_view, 'module_buttons'):
-            for button in self.current_view.module_buttons:
-                if hasattr(button, 'module') and button.module:
-                    if button.module.name == "Tutorial":
-                        # Toggle this button on
-                        button.set_toggled(True)
-                        self.current_view.selected_module = button.module
-
-                        # Update adventure panel
-                        if hasattr(self.current_view, 'adventure_panel') and self.current_view.adventure_panel:
-                            self.current_view.adventure_panel.set_module(button.module)
-
-                        runtime_globals.game_console.log("[TutorialBattle] Tutorial module pre-selected")
-                    else:
-                        button.set_enabled(False)
-        # LEFT/RIGHT on a module button cycles modules (paging included)
-        self.current_view._navigate_module = self._refuse_module_change
-
-    def _refuse_module_change(self, direction):
-        """The tutorial's adventure is the Tutorial module's only."""
-        runtime_globals.game_sound.play("cancel")
-
-    def _tutorial_module(self):
-        """The Tutorial module of the module selection view, if shown."""
-        for button in getattr(self.current_view, 'module_buttons', None) or []:
-            module = getattr(button, 'module', None)
-            if module and module.name == "Tutorial":
-                return module
-        return None
-    
-    def handle_event(self, event) -> bool:
-        """
-        Handle input events with tutorial control.
-        """
-        if not isinstance(event, tuple) or len(event) != 2:
-            return True
-        
-        event_type, event_data = event
-        
-        # If battle is in progress, let events through but intercept scene exit.
-        # The player can confirm/skip the result with A / LCLICK / B; any of
-        # these should resume the tutorial rather than drop to the main game.
-        # (Battles that end on their own are caught by the change_scene patch.)
-        if self.battle_in_progress:
-            if event_type in ("A", "B", "LCLICK") and self._is_in_result_phase():
-                runtime_globals.game_console.log("[TutorialBattle] Battle complete, notifying tutorial")
-                # Restore the patch so it can't leak into the real game.
-                self._restore_change_scene()
-                self.battle_in_progress = False
-                if self.on_battle_complete_callback:
-                    self.on_battle_complete_callback()
-                return True
-            # Let all other events pass through to the battle
-            return super().handle_event(event)
-        
-        # B is each view's way out (to the main game, or the view before),
-        # which would leave the tutorial behind: refuse it, as TutorialStatus
-        # does while exit is not allowed.
-        if event_type == "B":
-            runtime_globals.game_sound.play("cancel")
-            return True
-
-        # If adventure selection is allowed, let the UI manager handle button clicks
-        if self.allow_adventure_selection or self.allow_go_selection or self.allow_fight_selection:
-            return super().handle_event(event)
-        
-        # Block most inputs when not explicitly allowed
-        if event_type in ["A", "B", "LCLICK"]:
-            return True
-        
-        # Allow navigation for visual feedback
-        if event_type in ["UP", "DOWN", "LEFT", "RIGHT"]:
-            return super().handle_event(event)
-        
-        # Allow mouse motion for hover effects
-        if event_type == "MOUSE_MOTION":
-            return super().handle_event(event)
-        
-        return True
-    
     def _is_in_result_phase(self):
-        """Check if the battle encounter is in the result phase."""
-        if self.current_view and hasattr(self.current_view, 'battle_encounter'):
-            encounter = self.current_view.battle_encounter
-            if encounter and hasattr(encounter, 'phase'):
-                return encounter.phase == "result"
-        return False
-    
-    # Helper methods to get button positions for focus
+        encounter = getattr(self.current_view, "battle_encounter", None)
+        return getattr(encounter, "phase", None) == "result"
+
+    # ------------------------------------------------------------ leaving
+    def on_back(self):
+        _refuse()
+
+    def on_exit(self):
+        _refuse()
+
+    # ------------------------------------------------------------ input
+    def handle_event(self, event) -> bool:
+        if not isinstance(event, tuple) or len(event) != 2:
+            return False
+        event_type, _data = event
+        if self.battle_in_progress:
+            # The battle reads every press as play; B would quit it before
+            # its result (after it, B goes on as A does)
+            if event_type == "B" and not self._is_in_result_phase():
+                return _refuse()
+            return super().handle_event(event)
+        if event_type in ("B", "SELECT"):
+            return _refuse()
+        if event_type in ("A", "ENTER", "LCLICK"):
+            view = self.current_view_name
+            allowed = ((view == "main_menu" and self.allow_adventure_selection)
+                       or (view == "adventure" and self.allow_fight_selection))
+            if not allowed:
+                return _refuse()
+        return super().handle_event(event)
+
+    # ------------------------------------------------------------ where things are (base 240)
+    def _card_base_rect(self, key):
+        view = self.current_view
+        rect = view.card_rect(key) if view is not None and hasattr(view, "card_rect") else None
+        return to_base(self.ui_manager, rect)
+
     def get_adventure_button_rect(self):
-        """Get the Adventure button bounds in base 240 coordinates."""
-        # Based on adventure_view.py: x=21, y=120, width=199, height=34
-        return (21, 120, 199, 34)
-    
-    def get_jogress_button_rect(self):
-        """Get the Jogress button bounds in base 240 coordinates."""
-        return (19, 60, 61, 56)
-    
-    def get_versus_button_rect(self):
-        """Get the Versus button bounds in base 240 coordinates."""
-        return (19 + 61 + 9, 60, 61, 56)
-    
-    def get_armor_button_rect(self):
-        """Get the Armor button bounds in base 240 coordinates."""
-        return (19 + (61 + 9) * 2, 60, 61, 56)
-    
-    def get_exit_button_rect(self):
-        """Get the Exit button bounds in base 240 coordinates."""
-        # exit: x = (240 - 75) // 2 = 82, y ~= 157, width = 75, height = 25
-        return (82, 157, 75, 25)
-    
-    def get_go_button_rect(self):
-        """Get the GO button bounds in base 240 coordinates."""
-        # From adventure_module_selection_view.py: (179, 43, 52, 55)
-        return (179, 43, 52, 55)
-    
+        """The Tutorial's card on the ADVENTURE tab."""
+        return self._card_base_rect(TUTORIAL_CARD) or (4, 97, 115, 62)
+
     def get_fight_button_rect(self):
-        """Get the Fight button bounds in base 240 coordinates."""
-        # From adventure_area_selection_view.py: (9, 198, 145, 25)
-        return (9, 198, 145, 25)
+        """FIGHT on the Tutorial's adventure screen."""
+        return self._card_base_rect("fight") or (4, 142, 232, 36)

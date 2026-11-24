@@ -18,8 +18,8 @@ from one of these starts (fixtures):
     first     no pets: a first run; ends in egg selection
     shop      no pets, no modules, Progress Mode logged in to a fake
               Omninet that sells DMOG: the first run of a fresh build,
-              which ends in the Connect shop; ends in egg selection with
-              the module bought and installed
+              which ends in the Shop (Omninet's MODULES shelf); ends in egg
+              selection with the module bought and installed
     shop-free the same in Free Mode (downloads, never buys)
 
 The player does what the screen shows: it reads on when a dialog waits;
@@ -27,8 +27,8 @@ acts on the highlight (what the overlay leaves undimmed, as drawn) once
 it has faded in: the keyboard player walks its cursor there with the
 arrows; where nothing is shown it waits, then, in a minigame or battle,
 presses or taps as the dialog asked ("smash A"); where the tutorial lets it
-choose (the first module) it takes the first row and the detail's action
-button. A press that shows no effect is tried once more about 7 s later;
+choose (the first module) it presses the module the shelf shows first. A
+press that shows no effect is tried once more about 7 s later;
 then the step is stuck: it is reported and the run is helped past it (the
 action the step waits for is notified), so one broken step does not hide
 the ones after it.
@@ -108,7 +108,7 @@ FIXTURES = ("replay", "first", "shop", "shop-free")
 RESOLUTIONS = ("240x240", "480x480", "320x240", "800x480")
 RUNS = ("play", "fumble", "skip")
 #: The scene each start ends in: a party plays on, nobody to play with picks
-#: an egg (or, with no module installed, is sent to the shop: SceneConnect).
+#: an egg (or, with no module installed, is sent to the shop: SceneShop).
 NEXT_SCENE = {"replay": "SceneMainGame", "first": "SceneEggSelection",
               "shop": "SceneEggSelection", "shop-free": "SceneEggSelection"}
 #: Save keys the tutorial may change: show_tutorial (it is done), the
@@ -172,7 +172,7 @@ class Player:
             from scenes.scene_maingame import SceneMainGame
             from scenes.scene_battle import SceneBattle
             SceneMainGame()
-            SceneBattle()._change_view("adventure_module_selection")
+            SceneBattle()._change_view("main_menu", tab="adventure")
             gg.save()
         self.before_party = [id(p) for p in gg.pet_list]
         self.before_names = [p.name for p in gg.pet_list]
@@ -231,12 +231,17 @@ class Player:
 
     def progress(self, t):
         """The phases of what the embedded scene runs (a minigame, a battle, a
-        shop list or detail): a wait whose phases move on is not stuck."""
+        shop's place and what it is getting): a wait whose phases move on is
+        not stuck."""
         e = t.embedded_scene
         view = getattr(e, "current_view", None)
-        objs = (e, view, getattr(e, "mode", None), getattr(view, "battle_encounter", None))
-        return tuple(str(getattr(o, a, None)) for o in objs if o is not None
-                     for a in ("phase", "state", "round", "current_round"))
+        objs = (e, view, getattr(e, "mode", None), getattr(view, "battle_encounter", None),
+                getattr(e, "board", None))
+        out = tuple(str(getattr(o, a, None)) for o in objs if o is not None
+                    for a in ("phase", "state", "round", "current_round", "place"))
+        stock = getattr(e, "stock", None)
+        busy = getattr(stock, "busy", None) if stock is not None else None
+        return out + ((busy.name, str(busy.busy)) if busy is not None else ())
 
     def step_label(self, t):
         i = t.current_step_index
@@ -267,19 +272,23 @@ class Player:
         return any(r.inflate(margin, margin).collidepoint(pos) for r in rects)
 
     def chooser(self, t):
-        """Where the tutorial shows nothing but lets the player choose: the
-        first module of the shop list, then the detail's action button."""
-        e = t.embedded_scene
-        view = getattr(e, "current_view", None)
-        if t.waiting_for_action != "purchase_module" or getattr(e, "current_view_name", None) != "shop_modules":
+        """Where the tutorial lets the player choose with nothing shown: the
+        module the Shop's shelf shows first (its row: a tap on the focused
+        row presses its GET)."""
+        board = getattr(t.embedded_scene, "board", None)
+        if t.waiting_for_action != "install_module" or board is None or board.place != "shop":
             return []
-        if getattr(view, "state", None) == "list" and getattr(view, "shop_list", None) and view.shop_list.items:
-            r = view.shop_list.get_item_rect(0)
-            return [r.move(view.shop_list.rect.topleft)] if r else []
-        button = getattr(view, "_action_button", None)
-        if getattr(view, "state", None) == "detail" and button is not None and button.visible and button.enabled:
-            return [button.rect]
-        return []
+        r = self.board_cursor(board)
+        return [r] if r is not None else []
+
+    def board_cursor(self, board):
+        """The Shop board's cursor (what A presses) on screen, or None."""
+        cur = getattr(getattr(board, "cursor", None), "rect", None)
+        if cur is None:
+            return None
+        scale = board.manager.ui_scale if board.manager else 1
+        x, y, w, h = (int(round(v)) for v in cur)
+        return self.pygame.Rect(board.rect.x + x * scale, board.rect.y + y * scale, w * scale, h * scale)
 
     def cursor(self, t):
         """Where the keyboard cursor is: the main game's icon, or the focused
@@ -294,6 +303,14 @@ class Player:
             for c in mgr.focusable_components:
                 if not (getattr(c, "focused", False) and getattr(c, "visible", True)):
                     continue
+                if hasattr(c, "stock") and hasattr(c, "cursor"):          # the Shop's board: its cursor
+                    r = self.board_cursor(c)
+                    if r is not None:
+                        return r
+                if hasattr(c, "card_rect") and hasattr(c, "cards"):       # a tile grid: the tile under its cursor
+                    r = c.card_rect(c.index())
+                    if r is not None:
+                        return r
                 if hasattr(c, "get_focused_sub_rect"):
                     r = c.get_focused_sub_rect()
                     if r is not None:
@@ -707,7 +724,7 @@ class Player:
         scene = type(self.game.scene).__name__
         want = NEXT_SCENE[self.fixture]
         if not any(k.lower() != "tutorial" for k in rg.game_modules):
-            want = "SceneConnect"
+            want = "SceneShop"
         if scene != want:
             self.finding("end", None, f"{how} went to {scene}, not {want}")
         if gg.show_tutorial:
@@ -867,7 +884,7 @@ def child(run, family, res, fixture, part, out):
     fake = None
     if fixture.startswith("shop"):
         from fake_omninet import FakeOmninet, isolate_client, module_zip
-        env = Env(res, network="local", fixture="empty")
+        env = Env(res, network="local", fixture="empty", press_wait=True)
         fake = FakeOmninet().start()
         isolation = isolate_client(env, fake, timeout=2.0)
         fake.svc = isolation.__enter__()
@@ -877,7 +894,7 @@ def child(run, family, res, fixture, part, out):
         fake.add_module("DMOG", module_zip(os.path.join(MODULES, "DMOG")), version=version,
                         description="The original Digital Monster.")
     else:
-        env = Env(res, fixture="empty" if fixture == "first" else "default")
+        env = Env(res, fixture="empty" if fixture == "first" else "default", press_wait=True)
     player = Player(env, family, fixture, run, fake)
     player.start()
     player.play()

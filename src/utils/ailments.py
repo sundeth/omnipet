@@ -36,6 +36,8 @@ evolution_rules and lifespan_rules are.
     death_injury_timer     minutes injured and awake, untreated, that kill
     care_can_battle_while_sick / _injured, care_can_train_while_sick /
     _injured           what each ailment still allows
+    death_route_keeps_ailments  a death route (at_death) keeps the ailment
+                       (the Mini Xros Wars' release; `keep`)
   A module from before the split lacks the new four: the loader gives each
   its old counterpart's value (models.game_module), and rules code reads
   them through the functions here, which do the same for test stand-ins.
@@ -216,6 +218,29 @@ def reset(pet):
         setattr(pet, kind, 0)
         setattr(pet, TOTALS[kind], 0)
         setattr(pet, TIMERS[kind], 0)
+
+
+def held(pet):
+    """*pet*'s ailment doses by kind, to carry through an evolution (keep)."""
+    return {kind: doses(pet, kind) for kind in KINDS}
+
+
+def keep(pet, before, module):
+    """After a death route, give *pet* back the ailment it had (*before*,
+    from held) when the module's ``death_route_keeps_ailments`` says so: the
+    Mini Xros Wars' starter "stays sick or injured" after the release
+    (nhoko). The new form's counts and untreated clock start at 0, as any
+    form's do; a form that cannot take an ailment (heal_doses 0) takes none.
+    True when it kept one."""
+    if not getattr(module, "death_route_keeps_ailments", False) or not before:
+        return False
+    if int(getattr(pet, "heal_doses", 0) or 0) <= 0:
+        return False
+    for kind in KINDS:
+        if int(before.get(kind, 0) or 0) > 0:
+            setattr(pet, kind, int(before[kind]))
+            return True
+    return False
 
 
 # ----------------------------------------------------------------------------

@@ -311,8 +311,10 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
             # id goes out as it stands -- 0 is still "no sprite", and a real
             # one stays below the field's all-ones sentinel.
             return max(0, min(int(value or 0), field_max - 1))
+        # The DM20 numbers its own subset of the shared pictures (SHOT_BANK).
+        pictures = getattr(limits, 'SHOT_BANK', None) if limit_name == 'MAX_SHOT' else None
         return protocol_constants.shot_to_wire(value, field_max,
-                                               getattr(limits, bank, 0))
+                                               getattr(limits, bank, 0), pictures)
 
     if limits.NAME == 'DMX':
         # Three shots on this wire: atk_main is the weak one, atk_alt strong,
@@ -992,8 +994,9 @@ class DComBattleSimulator:
                 shot_max = getattr(self.wire, 'MAX_SHOT', 0x3F)
                 if shot_max > 0 and not getattr(
                         self.wire, 'SHOT_IS_OMNIPET_NUMBERED', False):
-                    opponent.shot1 = protocol_constants.shot_from_wire(opponent.shot1, shot_max)
-                    opponent.shot2 = protocol_constants.shot_from_wire(opponent.shot2, shot_max)
+                    pictures = getattr(self.wire, 'SHOT_BANK', None)
+                    opponent.shot1 = protocol_constants.shot_from_wire(opponent.shot1, shot_max, pictures)
+                    opponent.shot2 = protocol_constants.shot_from_wire(opponent.shot2, shot_max, pictures)
                 # A wire whose device ids are not yet mapped onto its bank
                 # (PENOG) keeps them inside the bank rather than naming a
                 # sprite that does not exist. 0 stays "none".
@@ -1450,7 +1453,11 @@ class DComBattleSimulator:
             pkt4 = packets[3]
             opponent_index = ((pkt4[0] & 0x3F) << 2) | ((pkt4[1] >> 6) & 0x03)  # 8 bits across bytes
             opponent_attribute = (pkt4[1] >> 4) & 0x03  # Bits 4-5 of byte 1
-            
+            if opponent_index == 0:
+                # Index 0 is an outsider, which announces 0 too: since
+                # Version A is 0, it must not count as a battle with one.
+                self.opponent_device_version = None
+
             # Parse packet 5: Shot_S(6) Shot_W(6) EOL(4)
             pkt5 = packets[4]
             shot1 = (pkt5[0] >> 2) & 0x3F                              # Upper 6 bits of byte 0
@@ -1967,11 +1974,11 @@ class DComBattleSimulator:
         # by asking which module versions would have produced this one.
         #
         # A version outside the format's own range is not a version at all --
-        # it is what a device sends when it has nothing to say, and a real
-        # Ver.20th announces **0** in an ordinary battle. Inverting that gave
-        # every out-of-range number instead, a set the roster never uses, so
-        # the lookup found nothing and every opponent stayed a bare attribute
-        # name. Unstated means search the whole roster.
+        # it is what a device sends when it has nothing to say. Inverting that
+        # gave every out-of-range number instead, a set the roster never uses,
+        # so the lookup found nothing and every opponent stayed a bare
+        # attribute name. Unstated means search the whole roster, and so does
+        # the Ver.20th's whole wire (`DM20.INDEX_NAMES_THE_DIGIMON`).
         wire_version = getattr(self, 'opponent_device_version', None)
         versions = protocol_constants.module_versions_for_wire(
             self.battle_format, wire_version)

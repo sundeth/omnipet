@@ -82,15 +82,6 @@ BAR_W, BAR_H = BAR_SRC_W // SRC_BLOCK, BAR_SRC_H // SRC_BLOCK
 #: What each result value is called on the wire, for the log.
 QUALITY = ("Bad", "Good", "Great", "Excellent")
 
-#: The old arrow art, keyed by result value, not by color name (see above).
-#: The arrow is drawn in code now (``arrow_picture``), keyed the same way.
-ARROW_SPRITES = {
-    None: "assets/XaiArrow.png",
-    3: "assets/XaiArrow_Red.png",
-    2: "assets/XaiArrow_Yellow.png",
-    1: "assets/XaiArrow_Blue.png",
-}
-
 #: The gap between the pin's tip and the bar, and the prompt's, in bar pixels
 PIN_GAP, PROMPT_GAP = 1, 2
 #: The effects step at 30 a second
@@ -265,10 +256,10 @@ class XaiBar:
 
         bar_type = self._bar_type(pet)
         bar_level = self._bar_level(pet)
-        self.bar_name = f"XaiBar_{bar_type}_{bar_level}"
+        self.bar_name = f"xai_bar_{bar_type}_{bar_level}"
         self._last_src_x = None
         self.bar_source = image_load(
-            f"assets/{self.bar_name}.png").convert_alpha()
+            f"assets/minigames/excite/{self.bar_name}.png").convert_alpha()
 
         k = self.scale
         self.width = BAR_W * k

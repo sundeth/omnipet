@@ -325,8 +325,9 @@ def load_misc_sprites():
         "Dots1.png", "Dots2.png",
     ]
     misc_sprites = {}
+    from utils.asset_utils import asset_snake
     for filename in sprite_files:
-        path = os.path.join("assets", filename)
+        path = os.path.join("assets", "pet", asset_snake(filename))
         try:
             sprite = sprite_load(path)
             misc_sprites[filename.split('.')[0]] = pygame.transform.scale(

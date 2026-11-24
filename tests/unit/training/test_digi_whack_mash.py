@@ -363,7 +363,7 @@ class ArtTests(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(ASSETS, "ui", f"Combat_IC20{name.title()}_1.png")), name)
 
     def test_the_bonus_list_plays_them(self):
-        from scenes.scene_training import BONUS_MODES
+        from training.training_modes import BONUS_MODES
         self.assertIs(BONUS_MODES["digi_whack"]["cls"], DigiWhack)
         self.assertIs(BONUS_MODES["digi_mash"]["cls"], DigiMash)
 

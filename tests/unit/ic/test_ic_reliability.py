@@ -169,7 +169,11 @@ class CallTests(ICCase):
         self.tick(pet, 30)
         self.assertEqual((pet.reliability, pet.mistakes), (14, 1), "the call does not repeat")
         self.assertFalse(pet.answer_call("sleep"), "too late to answer")
+        # After its mistake it sleeps in the light (the lights, 2026-11-20);
+        # the morning wakes it (check_wake_up at its wake time).
+        self.assertEqual(pet.state, "nap")
         pet._test_bedtime = False                # morning
+        pet.set_state("idle")
         self.tick(pet)
         pet._test_bedtime = True                 # the next night
         self.tick(pet, 3)

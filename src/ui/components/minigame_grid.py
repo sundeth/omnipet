@@ -26,6 +26,18 @@ Input, every mode reaching everything with few presses:
     mouse     hovering moves the cursor (the bar describes the tile); a
               click starts it; the wheel turns the page
     touch     a tap starts the tile; a sideways swipe turns the page
+A free layout (opt-in, ``set_layout``: the battle menu) gives every tile of a
+page its own rectangle; the arrows then go to the nearest tile that way,
+coming back down to the column they came from, and the cursor's corners
+take each tile's size as they slide.
+Opt-ins for the Battle scene's tabs (2026-11-14): ``on_turn(step)`` takes
+the turns (L/R, the arrows past the left or right edge, a sideways swipe)
+instead of the pages, the wheel and an upright swipe then move the cursor a
+row; ``slide(direction)`` slides the next content in (set it after);
+``decor(canvas, x, ms)`` paints moving pictures under the tiles (a header),
+repainted when ``decor_key(ms)`` changes; ``set_layout(rects,
+scroll_area)`` lets the layout run below the grid: the tiles show only in
+that area, which scrolls to keep the cursor's tile whole.
 Starting flashes and swells the tile before ``on_start(card)``;
 ``on_change(card)`` follows every move of the cursor and ``on_page(page,
 pages)`` every page.
@@ -42,6 +54,7 @@ from ui.components.component import UIComponent
 from ui.components.grid import Grid, GridItem
 from ui.scene_palette import scene_palette, dim
 from ui import pixel_art, scene_backdrop
+from ui import press
 from core import runtime_globals
 from core import constants
 
@@ -64,7 +77,7 @@ class Card:
     """One minigame tile."""
 
     def __init__(self, key, name, art, art_lit=None, description="", featured=False, pets=(),
-                 disabled=None, frames=None, frame_ms=100):
+                 disabled=None, frames=None, frame_ms=100, plate=None, art_box=False):
         self.key = key
         self.name = name
         #: The art at 1x (ART square), and its lit version for the tile under the cursor
@@ -80,6 +93,13 @@ class Card:
         #: the tile is under the cursor, frame_ms each, round and round
         self.frames = list(frames or [])
         self.frame_ms = max(16, int(frame_ms))
+        #: Opt-in (the battle menu): the tile's own plate, plate(w, h, lit,
+        #: pressed) -> a 1x picture, or False for none (the art is its own
+        #: plate); None: the grid's bevelled plate
+        self.plate = plate
+        #: Opt-in: the art centred in the tile as (size - art) // 2, as the
+        #: old Button placed its decorators
+        self.art_box = art_box
 
 
 def _ease(t):
@@ -98,7 +118,10 @@ class MinigameGrid(Grid):
     #: The footer's Digimon (16x16 each, whole scale)
     PETS = 3
     #: Frames: a page sliding in, the tiles popping in, a start
-    SLIDE_FRAMES, POP_FRAMES, LAUNCH_FRAMES = 8, 10, 12
+    SLIDE_FRAMES, POP_FRAMES, LAUNCH_FRAMES = 8, 10, press.FRAMES
+    #: How far a tile and the cursor's corners may reach past the grid (1x):
+    #: the lift (2) and the corners (1 outside the tile)
+    OVERHANG = 3
 
     def __init__(self, x, y, width, height):
         super().__init__(x, y, width, height, rows=self.ROWS, columns=self.COLUMNS)
@@ -119,9 +142,140 @@ class MinigameGrid(Grid):
         self._last_index = None
         self._drag = None
         self._render_key = None
+        self._rim = None                # render: the canvas with what reaches past the grid
         self._cache = {}
         self._anim_index = None         # the card whose animation plays
         self._anim_start = 0
+        self._layout = None             # set_layout: a rectangle per tile of a page
+        #: Opt-in: a still picture (1x, the grid's size) under the tiles (the
+        #: battle menu's frame art)
+        self.underlay = None
+        self._anchor_x = None           # the column the arrows come back to
+        #: Opt-in (the Battle scene's tabs): on_turn(step) -> bool takes the
+        #: page turns; decor(canvas, x, ms) paints under the tiles, again
+        #: whenever decor_key(ms) changes
+        self.on_turn = None
+        self.decor = None
+        self.decor_key = None
+        self._scroll_area = None        # set_layout: where the tiles show
+        self._scroll = 0.0              # how far the layout is scrolled (1x)
+        #: A finger moved the scroll: it stays where it was left until the
+        #: cursor moves (touch, owner 2026-11-18)
+        self._free_scroll = False
+        self._drag_scroll = None        # the scroll when a drag along it began
+
+    # ------------------------------------------------------------ layout
+    def set_layout(self, rects, scroll_area=None):
+        """Opt-in: every tile of a page in its own rectangle (1x, inside the
+        grid; *rects* in card order), or None for the rows and columns. Set
+        before the cards. *scroll_area* (1x, inside the grid): the tiles show
+        only there, the layout scrolling up to keep the cursor's whole."""
+        self._layout = [pygame.Rect(r) for r in rects] if rects else None
+        self.rows, self.columns = (1, len(self._layout)) if self._layout else (self.ROWS, self.COLUMNS)
+        self.items_per_page = max(1, self.rows * self.columns)
+        self._scroll_area = pygame.Rect(scroll_area) if (scroll_area and self._layout) else None
+        self._scroll = 0.0
+        self._free_scroll = False
+        self._cursor_xy = None
+        self._anchor_x = None
+        self.needs_redraw = True
+
+    def slide(self, direction):
+        """Opt-in: the content shown now slides out towards -*direction* as
+        the content set next (set_layout, set_cards) slides in."""
+        self._previous = (self.current_page, self._compose_page(self.current_page, cursor=False))
+        self._slide_start = self._tick
+        self._slide_dir = direction
+        self._launch = -1
+        self.needs_redraw = True
+
+    def skip_pop(self):
+        """The tiles shown at once, without popping in (after a slide)."""
+        self._pop_start = self._tick - 99
+
+    def _scroll_goal(self):
+        """The scroll that shows the cursor's tile whole (by whole rows in a
+        layout of rows)."""
+        area = self._scroll_area
+        local = self.cursor_row * self.columns + self.cursor_col
+        if area is None or not 0 <= local < len(self._layout):
+            return 0.0
+        rect = self._layout[local]
+        goal = self._scroll
+        if rect.top - goal < area.top:
+            goal = rect.top - area.top
+        elif rect.bottom - goal > area.bottom:
+            goal = rect.bottom - area.bottom
+        bottom = max(r.bottom for r in self._layout)
+        return float(max(0, min(goal, bottom - area.bottom)))
+
+    def scroll_to_cursor(self):
+        """The scroll jumps to the cursor's tile (no slide)."""
+        self._scroll = self._scroll_goal()
+        self._free_scroll = False
+        self._cursor_xy = None
+        self.needs_redraw = True
+
+    def _max_scroll(self):
+        area = self._scroll_area
+        if area is None or not self._layout:
+            return 0.0
+        return float(max(0, max(r.bottom for r in self._layout) - area.bottom))
+
+    def scroll_marks(self):
+        """(rows above, rows below) hidden by the scroll area."""
+        area = self._scroll_area
+        if area is None:
+            return False, False
+        top = int(round(self._scroll))
+        return (any(r.top - top < area.top for r in self._layout),
+                any(r.bottom - top > area.bottom for r in self._layout))
+
+    def _shown(self, local):
+        """Whether tile *local* is in the scroll area (always, without one)."""
+        if self._scroll_area is None:
+            return True
+        return self._scroll_area.contains(self._cell_rect(local))
+
+    def _tile_clip(self):
+        """Where tiles are drawn: the scroll area with room above for the
+        lifted tile and the cursor's corners (None: anywhere)."""
+        area = self._scroll_area
+        if area is None:
+            return None
+        w = self._size()[0]
+        return pygame.Rect(-w, area.top - 3, 3 * w, area.height + 3)
+
+    def _move_in_layout(self, dx, dy):
+        """The arrows in a free layout: the nearest tile that way; down or up,
+        the one under the column the cursor came from."""
+        count = len(self.get_current_page_items())
+        here = self._cell_rect(self.cursor_col)
+        anchor = here.centerx if self._anchor_x is None else self._anchor_x
+        ahead = []
+        for local in range(count):
+            rect = self._cell_rect(local)
+            if local == self.cursor_col:
+                continue
+            if dx and (rect.left >= here.right if dx > 0 else rect.right <= here.left)                     and min(rect.bottom, here.bottom) > max(rect.top, here.top):
+                ahead.append((abs(rect.centerx - here.centerx), 0, local))
+            elif dy and (rect.top >= here.bottom if dy > 0 else rect.bottom <= here.top):
+                under = 0 if rect.left <= anchor < rect.right else 1
+                ahead.append((abs(rect.centery - here.centery), (under, abs(rect.centerx - anchor)), local))
+        if not ahead:
+            return None
+        if dy:
+            # The nearest row, then the tile under the column
+            row = min(a[0] for a in ahead)
+            local = min((a for a in ahead if a[0] == row), key=lambda a: a[1])[2]
+        else:
+            local = min(ahead)[2]
+        target = self._cell_rect(local)
+        if dx or not target.left <= anchor < target.right:
+            anchor = target.centerx
+        self._anchor_x = anchor
+        self.cursor_col = local
+        return True
 
     # ------------------------------------------------------------ cards
     def set_cards(self, cards, index=0):
@@ -136,6 +290,21 @@ class MinigameGrid(Grid):
         self._last_index = self.index()
         if self.on_page:
             self.on_page(self.current_page, self.get_total_pages())
+
+    def replace_card(self, card):
+        """Opt-in (the adventure's screen): the card with *card*'s key takes
+        *card*'s place (new art, a new state) where it stands, without the
+        tiles popping in again. Whether it was there."""
+        for item in self.items:
+            if item.data.key == card.key:
+                item.data = card
+                item.sprite = card.art
+                self._cache = {k: v for k, v in self._cache.items()
+                               if not (isinstance(k, tuple) and len(k) > 1 and k[1] == card.key)}
+                self._render_key = None
+                self.needs_redraw = True
+                return True
+        return False
 
     @property
     def cards(self):
@@ -171,6 +340,7 @@ class MinigameGrid(Grid):
         index = self.index()
         if index != self._last_index:
             self._last_index = index
+            self._free_scroll = False
             if self.on_change and self.current() is not None:
                 self.on_change(self.current())
 
@@ -186,7 +356,10 @@ class MinigameGrid(Grid):
 
     def turn_page(self, step, row=None, column=None):
         """Turn *step* pages, round from the last to the first; the cursor
-        goes to *row*/*column* (its own by default), or the nearest tile."""
+        goes to *row*/*column* (its own by default), or the nearest tile.
+        With on_turn set, the turn is its own (the Battle scene's tabs)."""
+        if self.on_turn is not None:
+            return False if self._launch >= 0 else bool(self.on_turn(step))
         pages = self.get_total_pages()
         if pages <= 1 or self._launch >= 0:
             return False
@@ -210,6 +383,18 @@ class MinigameGrid(Grid):
         the bottom (or onto an empty cell below) the focus leaves."""
         if self._launch >= 0:
             return True
+        if self._layout is not None:
+            moved = self._move_in_layout(dx, dy)
+            if moved is None:
+                if dx and self.on_turn is not None:
+                    return self.turn_page(dx)
+                if dx and self.get_total_pages() > 1:
+                    return self.turn_page(dx)
+                return False
+            runtime_globals.game_sound.play("menu")
+            self.needs_redraw = True
+            self._moved()
+            return True
         count = len(self.get_current_page_items())
         row, col = self.cursor_row + dy, self.cursor_col + dx
         if dx and (col < 0 or col >= self.columns or row * self.columns + col >= count):
@@ -229,6 +414,16 @@ class MinigameGrid(Grid):
         self._moved()
         return True
 
+    def press_rect(self, pos=None):
+        """ui.press: an enabled tile shows its own press (its art flashes and
+        swells before on_start); a disabled one is where the shake goes."""
+        card = self.current()
+        if card is None or not card.disabled or not self.manager:
+            return None
+        scale = self.manager.ui_scale
+        cell = self._cell_rect(self.cursor_row * self.columns + self.cursor_col)
+        return pygame.Rect(self.rect.x + cell.x * scale, self.rect.y + cell.y * scale, cell.w * scale, cell.h * scale)
+
     def start(self):
         """A, a click or a tap: flash, swell, then on_start."""
         card = self.current()
@@ -247,6 +442,10 @@ class MinigameGrid(Grid):
             return False
         event_type, data = event
         if event_type == "SCROLL" and data:
+            if self.on_turn is not None:
+                # Turns are the tabs': the wheel goes along the rows
+                self.move_cursor(0, -1 if data.get("direction") == "UP" else 1)
+                return True
             return self.turn_page(-1 if data.get("direction") == "UP" else 1)
         if event_type == "LCLICK":
             if data and "pos" in data and self.rect.collidepoint(data["pos"]):
@@ -276,8 +475,12 @@ class MinigameGrid(Grid):
     def _cell_at(self, pos):
         lx, ly = self._local(pos)
         count = len(self.get_current_page_items())
+        area = self._scroll_area
         for local in range(count):
-            if self._cell_rect(local).collidepoint(lx, ly):
+            if not self._cell_rect(local).collidepoint(lx, ly):
+                continue
+            # A tile a drag left cut by the scroll area: its part in sight
+            if self._shown(local) or (area is not None and area.collidepoint(lx, ly)):
                 return local
         return None
 
@@ -300,7 +503,7 @@ class MinigameGrid(Grid):
         if self._launch < 0 and runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE:
             lx, ly = mouse_pos[0] - base.x, mouse_pos[1] - base.y
             for local in range(len(self.get_current_page_items())):
-                if self._cell_rect(local).collidepoint(lx, ly):
+                if self._cell_rect(local).collidepoint(lx, ly) and self._shown(local):
                     if divmod(local, self.columns) != (self.cursor_row, self.cursor_col):
                         self.cursor_row, self.cursor_col = divmod(local, self.columns)
                         self.needs_redraw = True
@@ -315,15 +518,35 @@ class MinigameGrid(Grid):
         pos = (data or {}).get("pos")
         if event_type == "DRAG_START":
             if pos and self.rect.collidepoint(pos):
-                self._drag = self._local(pos)[0]
+                self._drag = self._local(pos)
+                self._drag_scroll = None
                 return True
             return False
         if self._drag is None:
             return False
+        area = self._scroll_area
+        if pos and area is not None and event_type in ("DRAG_MOTION", "DRAG_END"):
+            # Along a scrolling layout the list follows the finger
+            dx = self._local(pos)[0] - self._drag[0]
+            dy = self._local(pos)[1] - self._drag[1]
+            if self._drag_scroll is None and abs(dy) >= 4 and abs(dy) > abs(dx) and area.collidepoint(self._drag):
+                self._drag_scroll = self._scroll
+            if self._drag_scroll is not None:
+                self._scroll = max(0.0, min(self._max_scroll(), self._drag_scroll - dy))
+                self._free_scroll = True
+                self._cursor_xy = None
+                self.needs_redraw = True
+                if event_type == "DRAG_END":
+                    self._drag = self._drag_scroll = None
+                return True
         if event_type == "DRAG_END":
             if pos:
-                dx = self._local(pos)[0] - self._drag
-                if abs(dx) >= self.cell_width / 2:
+                dx = self._local(pos)[0] - self._drag[0]
+                dy = self._local(pos)[1] - self._drag[1]
+                if self.on_turn is not None and abs(dy) > abs(dx) and abs(dy) >= 20:
+                    # The tabs: an upright swipe goes along the rows
+                    self.move_cursor(0, -1 if dy > 0 else 1)
+                elif abs(dx) >= self.cell_width / 2 or (self.on_turn is not None and abs(dx) >= 40):
                     self.turn_page(-1 if dx > 0 else 1)
             self._drag = None
             return True
@@ -343,25 +566,36 @@ class MinigameGrid(Grid):
                 card = self.current()
                 if self.on_start and card is not None:
                     self.on_start(card)
+        if self._scroll_area is not None and not self._free_scroll:
+            goal = self._scroll_goal()
+            if abs(goal - self._scroll) < 0.5:
+                self._scroll = goal
+            else:
+                self._scroll += (goal - self._scroll) * min(1.0, 0.45 * self._speed())
         target = self._cell_rect(self.cursor_row * self.columns + self.cursor_col)
-        goal = (float(target.x), float(target.y))
+        # x, y, width, height: in a free layout the corners take each tile's size
+        goal = (float(target.x), float(target.y), float(target.w), float(target.h))
         if self._cursor_xy is None:
             self._cursor_xy = goal
         elif self._cursor_xy != goal:
-            cx, cy = self._cursor_xy
             k = min(1.0, 0.45 * self._speed())
-            nx, ny = cx + (goal[0] - cx) * k, cy + (goal[1] - cy) * k
-            self._cursor_xy = goal if abs(nx - goal[0]) < 0.5 and abs(ny - goal[1]) < 0.5 else (nx, ny)
+            moved = tuple(c + (g - c) * k for c, g in zip(self._cursor_xy, goal))
+            self._cursor_xy = goal if all(abs(m - g) < 0.5 for m, g in zip(moved, goal)) else moved
         if self.index() != self._anim_index:
             self._anim_index = self.index()
             self._anim_start = self._tick
         key = (self.current_page, self.cursor_row, self.cursor_col, self.focus_visible(),
                tuple(int(v) for v in self._cursor_xy), self._slide_offset(), self._pop_step(),
                int(self._launch) if self._launch >= 0 else -1, self._bob(),
-               tuple((c.disabled, len(c.pets)) for c in self.cards), self._anim_frame(self.current()))
+               tuple((c.disabled, len(c.pets)) for c in self.cards), self._anim_frame(self.current()),
+               int(round(self._scroll)), self.decor_key(self._ms()) if self.decor_key else None)
         if key != self._render_key:
             self._render_key = key
             self.needs_redraw = True
+
+    def _ms(self):
+        """The grid's clock (ms), for the decor."""
+        return self._tick * 1000 // max(1, constants.FRAME_RATE)
 
     def _frames_since(self, start):
         return (self._tick - start) * self._speed()
@@ -398,6 +632,11 @@ class MinigameGrid(Grid):
         return base.width, base.height
 
     def _cell_rect(self, local):
+        if self._layout is not None:
+            rect = self._layout[local].copy()
+            if self._scroll_area is not None:
+                rect.y -= int(round(self._scroll))
+            return rect
         row, col = divmod(local, self.columns)
         x = self.PADDING + col * (self.cell_width + self.PADDING)
         y = self.PADDING + row * (self.cell_height + self.PADDING)
@@ -406,6 +645,8 @@ class MinigameGrid(Grid):
     def card_rect(self, index):
         """Card *index*'s tile on screen (on the page shown), or None."""
         if not 0 <= index < len(self.items) or index // self.items_per_page != self.current_page:
+            return None
+        if not self._shown(index % self.items_per_page):
             return None
         local = self._cell_rect(index % self.items_per_page)
         scale = self.manager.ui_scale if self.manager else 1
@@ -459,8 +700,8 @@ class MinigameGrid(Grid):
             cached = self._cache[key] = (frame, icon)
         return cached[1]
 
-    def _draw_tile(self, canvas, palette, local, card, page_now, offset_x=0, pop=None):
-        rect = self._cell_rect(local).move(offset_x, 0)
+    def _draw_tile(self, canvas, palette, local, card, page_now, offset_x=0, pop=None, origin=(0, 0)):
+        rect = self._cell_rect(local).move(offset_x + origin[0], origin[1])
         under = page_now and local == self.cursor_row * self.columns + self.cursor_col
         lit = under and self._lit()
         launching = under and self._launch >= 0
@@ -476,13 +717,20 @@ class MinigameGrid(Grid):
         fill = palette["panel_shadow"] if not under else dim(palette["panel"], 0.3, palette["panel_shadow"])
         colors = (line, palette["panel_light"] if under else palette["panel"], fill,
                   dim(palette["panel_shadow"], 0.45, (0, 0, 0)))
-        swell = int(6 * math.sin(math.pi * min(1.0, self._launch / self.LAUNCH_FRAMES))) if launching else 0
+        # The press (ui.press): a flash, once, and a swell
+        phase = min(1.0, self._launch / self.LAUNCH_FRAMES) if launching else None
+        swell = press.swell(phase, press.TILE_SWELL)
         plate_rect = rect.inflate(2 * swell, 2 * swell)
-        canvas.blit(self._plate(plate_rect.w, plate_rect.h, colors), plate_rect.topleft)
-        flash = launching and int(self._launch) % 4 < 2
+        if card.plate is None:
+            canvas.blit(self._plate(plate_rect.w, plate_rect.h, colors), plate_rect.topleft)
+        elif card.plate:
+            canvas.blit(card.plate(plate_rect.w, plate_rect.h, lit, launching), plate_rect.topleft)
+        flash = press.flash(phase)
         frame = self._anim_frame(card) if under else None
         art = self._art(card, under, card.disabled is not None, flash, swell, frame)
-        if art is not None:
+        if art is not None and card.art_box:
+            canvas.blit(art, (rect.x + (rect.w - art.get_width()) // 2, rect.y + (rect.h - art.get_height()) // 2))
+        elif art is not None:
             if card.featured:
                 # The favourites' row at the top, the art's square under it
                 top = rect.bottom - 2 - self.ART + (self.ART - art.get_height()) // 2
@@ -522,26 +770,49 @@ class MinigameGrid(Grid):
         # Keyed: it slides out over the scene's backdrop (render)
         canvas.fill(KEY)
         canvas.set_colorkey(KEY)
+        if self.underlay is not None:
+            canvas.blit(self.underlay, (0, 0))
+        if self.decor is not None:
+            self.decor(canvas, 0, self._ms())
+        canvas.set_clip(self._tile_clip())
         start = page * self.items_per_page
         for local, item in enumerate(self.items[start:start + self.items_per_page]):
             self._draw_tile(canvas, palette, local, item.data, page_now=cursor and page == self.current_page)
+        canvas.set_clip(None)
         return canvas
 
     def render(self):
         scale = self.manager.ui_scale if self.manager else 1
         w, h = self._size()
-        canvas = pygame.Surface((w, h))
+        self._rim = None
         if not self.manager:
-            return pixel_art.upscale(canvas, scale)
+            return pixel_art.upscale(pygame.Surface((w, h)), scale)
         palette = scene_palette(self.manager.theme, self.manager.get_theme_colors())
+        # The tiles on a canvas OVERHANG wider all round: a lifted (or
+        # swelling) tile and the cursor's corners reach past the grid's edge
+        # (a tile along it lost its top row and its corners, owner
+        # 2026-11-18). Inside the grid it is drawn as before; what reaches
+        # past it is drawn as the rim (draw), keyed.
+        o = self.OVERHANG
+        big = pygame.Surface((w + 2 * o, h + 2 * o))
+        big.fill(KEY)
+        big.set_colorkey(KEY)
+        canvas = big.subsurface((o, o, w, h))
         # Over the scene's backdrop where it has one (ui.scene_backdrop): the
         # canvas keyed, its background the backdrop's own piece
         ground = scene_backdrop.area(self)
-        canvas.fill(KEY if ground is not None else palette["background"])
+        if ground is None:
+            canvas.fill(palette["background"])
+        if self.underlay is not None:
+            canvas.blit(self.underlay, (0, 0))
         offset = self._slide_offset()
         if offset and self._previous is not None:
             # The page before slides out as this one slides in.
             canvas.blit(self._previous[1], (offset - self._slide_dir * w, 0))
+        if self.decor is not None:
+            self.decor(canvas, offset, self._ms())
+        clip = self._tile_clip()
+        big.set_clip(clip.move(o, o) if clip is not None else None)
         start = self.current_page * self.items_per_page
         pop_step = self._pop_step()
         for local, item in enumerate(self.items[start:start + self.items_per_page]):
@@ -550,10 +821,11 @@ class MinigameGrid(Grid):
             pop = int(round(10 * (1 - _ease(t)))) if t < 1 else None
             if t <= 0:
                 continue
-            self._draw_tile(canvas, palette, local, item.data, page_now=True, offset_x=offset, pop=pop)
+            self._draw_tile(big, palette, local, item.data, page_now=True, offset_x=offset, pop=pop,
+                            origin=(o, o))
         # Which page: a pip each, the one shown lit
         pages = self.get_total_pages()
-        if pages > 1:
+        if pages > 1 and self.on_turn is None:
             gap = 9
             x0 = w // 2 - ((pages - 1) * gap + 7) // 2
             for page in range(pages):
@@ -563,18 +835,39 @@ class MinigameGrid(Grid):
         # The cursor's corners, sliding from tile to tile
         if self._cursor_xy is not None and self.current() is not None and self._launch < 0 \
                 and (self.focus_visible() or runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE):
-            x, y = int(self._cursor_xy[0]) + offset, int(self._cursor_xy[1]) - 1 - self._bob()
-            cw, ch = self.cell_width, self.cell_height
+            x, y = int(self._cursor_xy[0]) + offset + o, int(self._cursor_xy[1]) - 1 - self._bob() + o
+            cw, ch = int(round(self._cursor_xy[2])), int(round(self._cursor_xy[3]))
             color = palette["highlight"]
             arm = 6
             for cx, cy, sx, sy in ((x - 1, y - 1, 1, 1), (x + cw, y - 1, -1, 1),
                                    (x - 1, y + ch, 1, -1), (x + cw, y + ch, -1, -1)):
-                canvas.fill(color, (min(cx, cx + sx * arm), cy, arm + 1, 1))
-                canvas.fill(color, (cx, min(cy, cy + sy * arm), 1, arm + 1))
+                big.fill(color, (min(cx, cx + sx * arm), cy, arm + 1, 1))
+                big.fill(color, (cx, min(cy, cy + sy * arm), 1, arm + 1))
+        big.set_clip(None)
         self.needs_redraw = False
-        scaled = pixel_art.upscale(canvas, scale)
+        scaled_big = pixel_art.upscale(big, scale)
+        scaled_big.set_colorkey(KEY)
+        s = o * scale
+        self._rim = scaled_big
+        scaled = scaled_big.subsurface((s, s, w * scale, h * scale))
         if ground is not None and ground.get_size() == scaled.get_size():
-            scaled.set_colorkey(KEY)
             ground.blit(scaled, (0, 0))
             return ground
+        scaled = scaled.copy()
+        scaled.set_colorkey(None)
         return scaled
+
+    def draw(self, surface, ui_local=False):
+        """The grid, then its rim: what reaches past its edge (render)."""
+        UIComponent.draw(self, surface, ui_local)
+        rim = self._rim
+        if rim is None or not self.visible:
+            return
+        if ui_local and self.manager:
+            x, y = self.rect.x - self.manager.ui_offset_x, self.rect.y - self.manager.ui_offset_y
+        else:
+            x, y = self.rect.topleft
+        s = self.OVERHANG * (self.manager.ui_scale if self.manager else 1)
+        rw, rh = rim.get_size()
+        for area in ((0, 0, rw, s), (0, rh - s, rw, s), (0, s, s, rh - 2 * s), (rw - s, s, s, rh - 2 * s)):
+            surface.blit(rim, (x - s + area[0], y - s + area[1]), area)

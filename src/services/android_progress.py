@@ -74,7 +74,7 @@ def snapshot(meta, monotonic_time=None, restored=False):
     at = meta['clock']['wall']
     data = {k: copy.deepcopy(getattr(game, k)) for k in (
         'unlocks', 'traited', 'generations', 'gcell_fragments', 'quests', 'friends',
-        'friend_event_pending', 'xai', 'xai_date', 'event_time', 'event')}
+        'event_progress', 'friend_event_pending', 'xai', 'xai_date', 'event_time', 'event')}
     data.update(at=at, generation=meta['generation'], rng=meta['rng'],
                 zone=meta.get('zone'), utc_offset=meta.get('utc_offset', 0),
                 event_until=at + meta.get('event_remaining', 60),

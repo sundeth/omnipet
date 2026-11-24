@@ -11,8 +11,8 @@ the others:
   (minigame_driver.expected_training, read from the module files);
 * a success is the owner's reading of the device: three presses in one
   window succeed even where the score pays the lowest band;
-* each Digimon is graded on its own row (a Baby I's Hyper takes 9 presses, a
-  Child's 10, an Adult's 12 or 13);
+* each Digimon is graded on its own module's row, its shot from the same
+  thresholds at every stage (a Hyper from 10 presses; owner, 2026-11-24);
 * three Hypers win a trophy;
 * nobody pressing, it still ends (three Singles, BAD) and hands the screen back;
 * it plays by touch;
@@ -179,14 +179,15 @@ class TwinOutcomeTests(unittest.TestCase):
         self.check(run, 0, False)
 
     def test_each_digimon_is_graded_on_its_own_row(self):
-        """Nine presses a window: a Hyper for YukimiBotamon (measured), a
-        Double for a Child (10) and an Adult (13)."""
+        """Nine presses a window: a Double at every stage, ten a Hyper (owner,
+        2026-11-24: the thresholds stay constant; the Baby I's 9 of
+        2026-11-01 was the conflict). Each pet moves by its own module's row."""
         party = [("TWIN", {"stage": 1}), "TWIN", ("TWIN", {"stage": 4}), "IC"]
         run = self.play((9, 9, 9), party=party)
         by_stage = {pet.stage: (list(run.mode.shots[pet]), run.result.grades[pet]) for pet in run.pets
                     if pet.module == "TWIN"}
-        self.assertEqual(by_stage, {1: ([HYPER] * 3, 3), 3: ([DOUBLE] * 3, 2), 4: ([DOUBLE] * 3, 2)})
-        self.assertEqual(run.result.grade, 3, "the first Digimon's")
+        self.assertEqual(by_stage, {1: ([DOUBLE] * 3, 2), 3: ([DOUBLE] * 3, 2), 4: ([DOUBLE] * 3, 2)})
+        self.assertEqual(run.result.grade, 2, "the first Digimon's")
         for pet in run.pets:
             before, after = run.before[pet], run.after[pet]
             exp = md.expected_training(pet.module, before, run.result.grades[pet], True)

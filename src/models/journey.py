@@ -52,6 +52,12 @@ class RoundPet:
     attack_pattern: Optional[list] = None
     #: Beating it registers it as a Friend.
     friend: bool = False
+    #: The chance in 100 a win makes Friends (None: always). 0: never, even
+    #: for a monster of availability "Friend" (DMXW's chain MailBirdramon).
+    friend_chance: Optional[int] = None
+    #: The Friends a win makes instead of the pet itself (DMXW: beating
+    #: MetalGreymon (2010) makes Greymon (2010) and MailBirdramon Friends).
+    friends: Optional[list] = None
     #: A converted 1.0 row whose Digimon has no monster.json entry: its own
     #: stats (never written; utilities/claude/docs/journeys.md).
     legacy: Optional[dict] = None
@@ -65,7 +71,9 @@ class RoundPet:
                    handicap=_opt_int(data.get("handicap")),
                    experience=_opt_int(data.get("experience")),
                    attack_pattern=[_int(a) for a in pattern] if isinstance(pattern, list) and pattern else None,
-                   friend=bool(data.get("friend", False)))
+                   friend=bool(data.get("friend", False)),
+                   friend_chance=_opt_int(data.get("friend_chance")),
+                   friends=[str(n) for n in data.get("friends") or [] if n] or None)
 
     def to_dict(self):
         out = {"name": self.name, "version": self.version}
@@ -76,6 +84,10 @@ class RoundPet:
             out["attack_pattern"] = list(self.attack_pattern)
         if self.friend:
             out["friend"] = True
+        if self.friend_chance is not None:
+            out["friend_chance"] = self.friend_chance
+        if self.friends:
+            out["friends"] = list(self.friends)
         return out
 
 
@@ -108,6 +120,8 @@ class Round:
     #: A feeding stop between rounds: no battle, the feeding phase.
     feeding: bool = False
     music: str = ""
+    #: This round's background, over the area's and the journey's.
+    background: str = ""
     prizes: List[Prize] = field(default_factory=list)
     pets: List[RoundPet] = field(default_factory=list)
 
@@ -115,6 +129,7 @@ class Round:
     def from_dict(cls, data):
         return cls(round=_int(data.get("round")), boss=bool(data.get("boss", False)),
                    feeding=bool(data.get("feeding", False)), music=str(data.get("music") or ""),
+                   background=str(data.get("background") or ""),
                    prizes=[Prize.from_dict(p) for p in data.get("prizes") or [] if isinstance(p, dict)],
                    pets=[RoundPet.from_dict(p) for p in data.get("pets") or [] if isinstance(p, dict)])
 
@@ -126,6 +141,8 @@ class Round:
             out["feeding"] = True
         if self.music:
             out["music"] = self.music
+        if self.background:
+            out["background"] = self.background
         if self.prizes:
             out["prizes"] = [p.to_dict() for p in self.prizes]
         if self.pets:
@@ -139,6 +156,8 @@ class Area:
     name: str = ""
     icon: str = ""
     unlock: str = ""
+    #: The background of its battles, over the journey's.
+    background: str = ""
     currency: str = ""
     entry_cost: int = 0
     rounds: List[Round] = field(default_factory=list)
@@ -147,12 +166,13 @@ class Area:
     def from_dict(cls, data):
         return cls(area=_int(data.get("area")), name=str(data.get("name") or ""),
                    icon=str(data.get("icon") or ""), unlock=str(data.get("unlock") or ""),
+                   background=str(data.get("background") or ""),
                    currency=str(data.get("currency") or ""), entry_cost=max(0, _int(data.get("entry_cost"))),
                    rounds=[Round.from_dict(r) for r in data.get("rounds") or [] if isinstance(r, dict)])
 
     def to_dict(self):
         out = {"area": self.area}
-        for key in ("name", "icon", "unlock"):
+        for key in ("name", "icon", "unlock", "background"):
             if getattr(self, key):
                 out[key] = getattr(self, key)
         if self.entry_cost:
@@ -184,6 +204,10 @@ class Journey:
     unlock: str = ""
     music: str = ""
     boss_music: str = ""
+    #: The background of its battles and of its boss rounds: a name of the
+    #: module's backgrounds/ folder; "" is the player's own background.
+    background: str = ""
+    boss_background: str = ""
     style: str = "Area Selection"
     #: The battle minigame; "" is the module's `battle_minigame`.
     minigame: str = ""
@@ -200,6 +224,8 @@ class Journey:
                    type=kind if kind in JOURNEY_TYPES else "adventure",
                    icon=str(data.get("icon") or ""), unlock=str(data.get("unlock") or ""),
                    music=str(data.get("music") or ""), boss_music=str(data.get("boss_music") or ""),
+                   background=str(data.get("background") or ""),
+                   boss_background=str(data.get("boss_background") or ""),
                    style=style if style in STYLES else "Area Selection",
                    minigame=str(data.get("minigame") or ""),
                    sequential_rounds=bool(data.get("sequential_rounds", False)),
@@ -208,7 +234,7 @@ class Journey:
 
     def to_dict(self):
         out = {"id": self.id, "name": self.name, "type": self.type}
-        for key in ("icon", "unlock", "music", "boss_music"):
+        for key in ("icon", "unlock", "music", "boss_music", "background", "boss_background"):
             if getattr(self, key):
                 out[key] = getattr(self, key)
         if self.type == "adventure" and self.style != "Area Selection":
@@ -259,6 +285,20 @@ class Journey:
         numbers = [r.round for r in a.rounds]
         later = [n for n in numbers if n > _int(number, 0)]
         return later[0] if later else None
+
+    def background_for(self, area, number) -> str:
+        """The background of the battle in round *number* of *area*: the
+        round's own, else a boss round's `boss_background`, else the
+        area's, else the journey's; "" is the player's own background."""
+        a = self.area_at(area)
+        r = a.round_at(_int(number, -1)) if a else None
+        if r is not None and r.background:
+            return r.background
+        if r is not None and r.boss and self.boss_background:
+            return self.boss_background
+        if a is not None and a.background:
+            return a.background
+        return self.background
 
     def is_boss(self, area, number) -> bool:
         r = self.round_at(area, number)
@@ -397,6 +437,8 @@ def enemy_fields(journey, area, number, rp, record, protocol_fixed_hp, enemy_id=
         handicap=rp.handicap if rp.handicap is not None else _int(stats.get("handicap") if record is None else 0),
         id=enemy_id, stage=stage, hp=hp, unlock=None, prize=None,
         special_encounter=journey.type != "adventure", friend=bool(rp.friend),
+        friend_chance=100 if rp.friend_chance is None else max(0, min(100, rp.friend_chance)),
+        friends=list(rp.friends) if rp.friends else None,
         attack_pattern=list(rp.attack_pattern) if rp.attack_pattern else None,
         experience=rp.experience)
 

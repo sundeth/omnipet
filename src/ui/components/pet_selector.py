@@ -33,6 +33,7 @@ from core import runtime_globals
 import core.constants as constants
 from models.animation import PetFrame, FRAME_FALLBACKS
 from ui import pixel_art
+from ui import press as ui_press
 from ui.scene_palette import scene_palette, dim, theme_colors
 from ui.ui_constants import TEXT_FONT
 from utils.asset_utils import image_load, base_font
@@ -108,6 +109,17 @@ class PetSelector(UIComponent):
         #: index -> frames the pet plays instead of its idle ones, half a
         #: second each (training's LOSE and ANGRY for a pet that cannot pay)
         self.poses = {}
+        #: Pet indices whose cell is dark, their screen's light off (the
+        #: Sleep scene); the pet is drawn darker too
+        self.dark_cells = set()
+        #: index -> a picture drawn in place of the pet (the Sleep scene's
+        #: fridge for a frozen Digimon)
+        self.pictures = {}
+        #: Called after a pet is drawn, (canvas, index, center_x, top, box,
+        #: phase): the scene draws over it (the Sleep scene's Zz) and, with
+        #: show_hearts_row, under it instead of the meter. phase is 0 or 1,
+        #: in time with the idle and nap frames.
+        self.decorate = None
         #: Draw set_hearts' hearts under the pets.
         self.show_hearts_row = False
         #: Animate the pets and the changes of state (see the module doc).
@@ -296,6 +308,17 @@ class PetSelector(UIComponent):
             self.poses = poses
             self.needs_redraw = True
 
+    def set_dark_cells(self, indices):
+        indices = set(indices)
+        if indices != self.dark_cells:
+            self.dark_cells = indices
+            self.needs_redraw = True
+
+    def set_pictures(self, pictures):
+        if pictures != self.pictures:
+            self.pictures = dict(pictures)
+            self.needs_redraw = True
+
     def react(self, index, kind, delay=0):
         """Play a pet's reaction after *delay* frames: "happy" (HAPPY, with a
         hop) or "nope" (NOPE, with a shake). Animated only."""
@@ -307,10 +330,29 @@ class PetSelector(UIComponent):
         self.needs_redraw = True
 
     def press(self, key):
-        """Show the arrow or the mode cell (*key*) pressed in for a moment."""
-        if self.animate:
-            self._pressed[key] = self._frames(0.15)
-            self.needs_redraw = True
+        """Show the arrow or the mode cell (*key*) pressed (ui.press)."""
+        if self.animate and self.manager:
+            ui_press.play(self.manager, self._cell_screen_rect(self._special.get(key)))
+
+    def _cell_screen_rect(self, position):
+        """The square round a cell's base centre, on screen (None without one)."""
+        if position is None or not self.manager:
+            return None
+        scale = self.manager.ui_scale
+        radius = self._radius()
+        return pygame.Rect(self.rect.x + (position[0] - radius) * scale, self.rect.y + (position[1] - radius) * scale,
+                           2 * radius * scale, 2 * radius * scale)
+
+    def press_rect(self, pos=None):
+        """ui.press: the cell under the pointer, or the focused one."""
+        if pos is None:
+            return self._cell_screen_rect(self._focused_position())
+        hit = self._hit(pos)
+        if hit is None:
+            return None
+        if hit[0] == "pet":
+            return self._cell_screen_rect(self.cell_positions[hit[1]])
+        return self._cell_screen_rect(self._special.get(hit[0]))
 
     def settle(self):
         """End every animation where it is going: no fade, reaction or
@@ -847,6 +889,14 @@ class PetSelector(UIComponent):
             return self.ART_SIZE * self.pet_scale
         return max(8, 2 * (radius - max(4, radius // 8)))
 
+    def _phase(self, index):
+        """0 or 1, in time with the pet's own frames."""
+        if not self.animate:
+            return 0
+        period = self._frames(0.5)
+        offset = max(1, period // 3)
+        return ((self._tick + index * offset) // period) % 2
+
     def _blink_on(self, index):
         """A badge shows half the time, in step with the pet's own frames."""
         if not self.animate:
@@ -943,14 +993,22 @@ class PetSelector(UIComponent):
             center = self.cell_positions[pet_index] if pet_index < len(self.cell_positions) else None
             if center is None:
                 continue
-            self._draw_cell(canvas, center, radius, self._cell_colors(pet_index, palette))
+            colors = self._cell_colors(pet_index, palette)
+            dark = pet_index in self.dark_cells
+            if dark:
+                colors = tuple(dim(c, 0.72, (10, 12, 18)) for c in colors)
+            self._draw_cell(canvas, center, radius, colors)
 
             if hasattr(pet, 'get_sprite'):
                 try:
-                    surface = self._frame_surface(pet, self._pet_frame(pet_index, pet))
+                    surface = self.pictures.get(pet_index)
+                    if surface is None:
+                        surface = self._frame_surface(pet, self._pet_frame(pet_index, pet))
                     if surface is not None:
                         level = self._lit.get(pet_index, self._target_level(pet_index))
                         brightness = int(round((_DARK + (_BRIGHT - _DARK) * level) / 5.0) * 5)
+                        if dark:
+                            brightness = int(round(brightness * 0.55 / 5.0) * 5)
                         sprite = self._sprite(surface, box, min(255, brightness))
                         dx, dy = self._motion(pet_index)
                         rect = sprite.get_rect(center=(center[0] + dx, center[1] - lift + dy))
@@ -959,7 +1017,9 @@ class PetSelector(UIComponent):
                     # Fallback if sprite loading fails
                     runtime_globals.game_console.log(f"[PetSelector] Failed to draw pet {pet_index}: {e}")
 
-            if self.show_hearts_row:
+            if self.decorate is not None:
+                self.decorate(canvas, pet_index, center[0], center[1] - lift, box, self._phase(pet_index))
+            elif self.show_hearts_row:
                 self._draw_meter(canvas, pet_index, center[0], center[1] - lift + box // 2, palette)
 
         for key, center in self._special.items():

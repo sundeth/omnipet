@@ -838,6 +838,22 @@ class FakeOmninet:
                 raise _HTTPError(404, "No arena season is running")
             out = {k: (iso(v) if isinstance(v, datetime) else v) for k, v in season.items()}
             return 200, out
+        if method == "GET" and len(rest) == 2 and rest[1] == "standings":
+            # The season's table (the server's StandingRow): teams that
+            # fought first, then score; the asking player's row flagged.
+            try:
+                me = self._user(headers)["id"]
+            except _HTTPError:
+                me = None
+            teams = [t for t in self.teams.values() if t["season_id"] == rest[0]]
+            teams.sort(key=lambda t: (-(t["wins"] + t["losses"] + t["draws"] > 0), -t["score"], t["created_at"]))
+            rows = []
+            for rank, t in enumerate(teams, 1):
+                owner = self.accounts.get(t["owner"]) or {}
+                rows.append({"rank": rank, "team_id": t["id"], "nickname": owner.get("nickname", "?"),
+                             "score": t["score"], "wins": t["wins"], "losses": t["losses"], "draws": t["draws"],
+                             "is_you": t["owner"] == me, "pets": [e["name"] for e in t["entries"]]})
+            return 200, rows
         raise _HTTPError(404, "Not Found")
 
     # /arena/modules
@@ -1067,19 +1083,15 @@ def isolate_client(env, fake_or_url, timeout=None):
         "timeout": svc._timeout,
         "sync": sprite_sync_service.__dict__.get("is_available"),
     }
-    # Downloaded modules (shop install, owned-module sync) land in a temp
-    # folder; load_modules() then reads that folder. Env.reset() puts the
-    # real module registry back.
-    import sys as _sys
+    # Downloaded modules (the Shop's install, scenes.shop_views.stock, and
+    # the owned-module sync) land in a temp folder: both read
+    # module_utils.get_modules_dir when they run; load_modules() then reads
+    # that folder. Env.reset() puts the real module registry back.
     from utils import module_utils
-    shop_view = _sys.modules.get("scenes.connect_views.shop_modules_view")
     from paths import temp_dir
     modules_tmp = temp_dir("modules_")
-    saved["modules_dir"] = (module_utils.get_modules_dir,
-                            getattr(shop_view, "get_modules_dir", None))
+    saved["modules_dir"] = module_utils.get_modules_dir
     module_utils.get_modules_dir = lambda: modules_tmp
-    if shop_view is not None:
-        shop_view.get_modules_dir = lambda: modules_tmp
     os.environ["OMNIPET_OMNINET_URL"] = url
     constants.OMNINET_LOCAL_URL = url + "/"
     constants.OMNINET_MAIN_URL = url
@@ -1094,9 +1106,7 @@ def isolate_client(env, fake_or_url, timeout=None):
         yield svc
     finally:
         reset_service(svc)
-        module_utils.get_modules_dir = saved["modules_dir"][0]
-        if shop_view is not None and saved["modules_dir"][1] is not None:
-            shop_view.get_modules_dir = saved["modules_dir"][1]
+        module_utils.get_modules_dir = saved["modules_dir"]
         svc._credentials_path = saved["cred"]
         svc._timeout = saved["timeout"]
         if saved["env"] is None:

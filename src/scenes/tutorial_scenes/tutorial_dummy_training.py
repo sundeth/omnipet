@@ -1,6 +1,8 @@
 """
 Tutorial Dummy Training
-A modified DummyTraining that waits for player to charge instead of using timer.
+A modified DummyTraining that waits for player to charge instead of using timer,
+and, when the tutorial asks (set_on_leave), tells it the training is over
+instead of leaving for the main screen.
 """
 
 import pygame
@@ -23,11 +25,29 @@ class TutorialDummyTraining(DummyTraining):
         self.target_strength = target_strength
         self._charge_started = False
         self.on_charge_complete_callback = None
+        self.on_leave_callback = None
         runtime_globals.game_console.log(f"[TutorialDummyTraining] Created with tutorial_mode={tutorial_mode}, target={target_strength}")
     
     def set_on_charge_complete(self, callback):
         """Set callback for when charging is complete."""
         self.on_charge_complete_callback = callback
+
+    def set_on_leave(self, callback):
+        """*callback* in place of the return to the main screen."""
+        self.on_leave_callback = callback
+
+    def leave_training(self):
+        """Over (the result shown, the pets trained): the tutorial goes on
+        from here, once; without a callback, back to the game as ever."""
+        if self.on_leave_callback is None:
+            return super().leave_training()
+        if getattr(self, "_left", False):
+            return None
+        self._left = True
+        from utils.pet_utils import distribute_pets_evenly
+        distribute_pets_evenly()
+        self.on_leave_callback()
+        return None
     
     def update_charge_phase(self):
         """Override charge phase to wait for player in tutorial mode."""

@@ -127,41 +127,29 @@ class TwinRuleTests(unittest.TestCase):
         for shot in range(4):
             self.assertEqual(TWIN.HIT_DAMAGE[tc.pattern_value(shot)], tc.SHOT_DAMAGE[shot])
 
-    def test_a_twin_digimon_has_its_own_hyper_threshold(self):
-        self.assertEqual(tc.hyper_presses(pet("YukimiBotamon", stage=1)), 9, "measured: one under its guide number")
-        self.assertEqual(tc.hyper_presses(pet("Gaomon")), 10)
-        self.assertEqual(tc.hyper_presses(pet("Agumon")), 10)
-        self.assertEqual(tc.hyper_presses(pet("GeoGreymon", stage=4)), 12)
-        self.assertEqual(tc.hyper_presses(pet("VictoryGreymon", stage=6)), 15)
+    def test_the_hyper_threshold_is_10_at_every_stage(self):
+        """Owner, 2026-11-24: the thresholds stay constant (the Children's 10;
+        the Baby I's 9 of 2026-11-01 is the conflict, settled towards 10)."""
+        for name, stage in (("YukimiBotamon", 1), ("Nyaromon", 2), ("Gaomon", 3), ("Agumon", 3),
+                            ("GeoGreymon", 4), ("Vegiemon", 4), ("Piximon", 5), ("VictoryGreymon", 6)):
+            with self.subTest(name):
+                self.assertEqual(tc.hyper_presses(pet(name, stage=stage)), 10)
+        for stage in range(9):
+            self.assertEqual(tc.hyper_presses(pet("Agumon", module="DMC", stage=stage)), 10)
+        self.assertEqual(tc.hyper_presses(), tc.DEFAULT_HYPER)
 
-    def test_another_devices_digimon_takes_its_stages_threshold(self):
-        expected = {1: 9, 2: 10, 3: 10, 4: 12, 5: 13, 6: 14, 7: 15, 8: 15, 0: 10}
-        for stage, presses in expected.items():
-            with self.subTest(stage=stage):
-                self.assertEqual(tc.hyper_presses(pet("Agumon", module="DMC", stage=stage)), presses)
-        # ... which is the lowest of the Twin's own Digimon of that stage
-        self.assertEqual(tc.STAGE_HYPER[4], min(tc.COMMAND[n] for n in ("Gaogamon", "GeoGreymon", "Flymon")))
-
-    @unittest.skipUnless(os.path.isfile(MODULE), "the TWIN module is not present")
-    def test_every_twin_digimon_that_fights_has_a_threshold(self):
-        import json
-        with open(MODULE, encoding="utf-8") as fh:
-            data = json.load(fh)
-        monsters = data["monster"] if isinstance(data, dict) else data
-        fighters = {m["name"] for m in monsters if (m.get("atk_main") or 0) > 0}
-        self.assertEqual(sorted(fighters - set(tc.COMMAND)), [])
-        for name in fighters:
-            self.assertTrue(9 <= tc.hyper_presses(pet(name)) <= 15, name)
-
-    @unittest.skipUnless(os.path.isfile(NHOKO), "nhoko's guide is not present")
-    def test_the_thresholds_are_the_guides(self):
-        sys.path.insert(0, os.path.join(REPO_ROOT, "utilities", "TWIN"))
-        try:
-            import parse_nhoko_guide
-        finally:
-            sys.path.pop(0)
-        guide = {r["name"]: r["command"] for r in parse_nhoko_guide.parse() if r["name"]}
-        self.assertEqual(tc.COMMAND, guide)
+    def test_the_vegiemon_battles_fit_the_constant_thresholds(self):
+        """527-533 (an Adult): 0 arrows Single, 2 arrows Double, 4 arrows Hyper,
+        and 3 arrows a Double three times (9 presses; at 10-11 it is a Hyper).
+        The one note that fits no threshold, 529's 1 arrow (3-5 presses) for a
+        Single, is in TWIN_RESEARCH."""
+        for arrows, shot in ((0, SINGLE), (2, DOUBLE), (3, DOUBLE), (4, HYPER)):
+            presses = range(arrows * tc.ARROW_PRESSES,
+                            arrows * tc.ARROW_PRESSES + (3 if arrows < tc.MAX_ARROWS else 10))
+            self.assertIn(shot, {tc.shot_for(n, tc.hyper_presses()) for n in presses}, arrows)
+        self.assertEqual(tc.shot_for(9, tc.hyper_presses()), DOUBLE)
+        self.assertEqual(tc.arrows_for(9), 3)
+        self.assertNotIn(SINGLE, {tc.shot_for(n, tc.hyper_presses()) for n in (3, 4, 5)})
 
 
 class TwinChargeTests(unittest.TestCase):
@@ -468,7 +456,7 @@ class CommandInBattle(unittest.TestCase):
 
     def test_it_is_a_battle_minigame(self):
         from ui.minigames.minigame_session import MINIGAMES
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         self.assertIn("Command", MINIGAMES)
         self.assertEqual(TRAINING_MODES["twin"]["minigames"], ("Command",))
 

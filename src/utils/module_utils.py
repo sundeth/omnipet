@@ -1,8 +1,11 @@
+import json
 import os
+import re
 from core.constants import MODULES_FOLDER
 from models.game_module import GameModule
 from core import runtime_globals, game_globals
 from utils.asset_utils import resolve_path
+from utils.module_names import RENAMED_MODULE_FOLDERS
 
 
 def get_modules_dir() -> str:
@@ -45,9 +48,10 @@ def load_modules():
             f"[load_modules] modules dir missing: {module_dir}")
         runtime_globals.game_modules = new_modules
         return runtime_globals.game_modules
+    superseded = _adopt_renamed_folders(module_dir)
     for folder in os.listdir(module_dir):
-        if folder.endswith(INSTALL_WORK_SUFFIXES):
-            continue            # an install's work folder, not a module
+        if folder.endswith(INSTALL_WORK_SUFFIXES) or folder in superseded:
+            continue            # an install's work folder, or an old copy
         folder_path = os.path.join(module_dir, folder)
         module_json_path = os.path.join(folder_path, "module.json")
         if os.path.isdir(folder_path) and os.path.exists(module_json_path):
@@ -62,6 +66,56 @@ def load_modules():
     runtime_globals.game_modules = new_modules
     runtime_globals.game_console.log(f"[SceneEggSelection] Loaded Modules: {len(new_modules)}")
     return runtime_globals.game_modules
+
+
+def _declared_name(folder: str):
+    """The name in *folder*'s module.json, or None when it cannot be read."""
+    try:
+        with open(os.path.join(folder, "module.json"), encoding="utf-8-sig") as f:
+            return json.load(f).get("name")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _rewrite_declared_name(folder: str, old: str, new: str) -> None:
+    """Change module.json's name from *old* to *new*, leaving the rest as is."""
+    if _declared_name(folder) != old:
+        return
+    path = os.path.join(folder, "module.json")
+    with open(path, "rb") as f:
+        raw = f.read()
+    pattern = rb'("name"\s*:\s*")' + re.escape(old.encode()) + rb'"'
+    temporary = path + ".renaming"
+    with open(temporary, "wb") as f:
+        f.write(re.sub(pattern, lambda m: m.group(1) + new.encode() + b'"', raw, count=1))
+    os.replace(temporary, path)
+
+
+def _adopt_renamed_folders(module_dir: str) -> set:
+    """Move an installed copy of a renamed module onto its new name.
+
+    Returns the old folders to leave unloaded because the new one is already
+    there. A different module that merely uses the old folder name is left
+    alone. If Windows holds the folder, the copy still loads under its new
+    name from where it is, and the move is tried again next time.
+    """
+    superseded = set()
+    for old, new in RENAMED_MODULE_FOLDERS.items():
+        old_dir, new_dir = os.path.join(module_dir, old), os.path.join(module_dir, new)
+        try:
+            # A listing not yet republished can install its old zip here.
+            _rewrite_declared_name(new_dir, old, new)
+            if _declared_name(old_dir) not in (old, new):
+                continue
+            if os.path.isfile(os.path.join(new_dir, "module.json")):
+                superseded.add(old)
+                continue
+            _rewrite_declared_name(old_dir, old, new)
+            _rename(old_dir, new_dir)
+        except OSError as exc:
+            runtime_globals.game_console.log(
+                f"[load_modules] Could not move module {old} to {new}: {exc}")
+    return superseded
 
 
 def _report_module_load_error(module_label: str, error: Exception):

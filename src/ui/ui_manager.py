@@ -10,6 +10,7 @@ import core.constants as constants
 from ui.components.background import Background
 from utils.asset_utils import image_load
 from utils.pygame_utils import blit_with_cache, rle_accelerate
+from ui import press
 
 # UI sprites loaded via load_sprite_integer_scaling, shared across UIManager
 # instances and keyed by (filepath, ui_scale) — without this every call hit
@@ -226,6 +227,8 @@ class UIManager:
             colors = {"bg": TEAL_DARK, "fg": TEAL, "highlight": TEAL_LIGHT, "black": BLACK, "grey": GREY}
         elif self.theme == "NAVY":
             colors = {"bg": NAVY_DARK, "fg": NAVY, "highlight": NAVY_LIGHT, "black": BLACK, "grey": GREY}
+        elif self.theme == "ORANGE":
+            colors = {"bg": ORANGE_DARK, "fg": ORANGE, "highlight": ORANGE_LIGHT, "black": BLACK, "grey": GREY}
         else:
             colors = {"bg": BLACK, "fg": GREY, "highlight": GREY, "black": BLACK, "grey": GREY}
         
@@ -593,7 +596,15 @@ class UIManager:
             runtime_globals.game_sound.play("menu")
         
     def handle_event(self, event):
-        """Handle input events (keyboard, joystick, mouse)"""
+        """Handle input events (keyboard, joystick, mouse). Whatever takes an
+        A, a click or a tap is shown pressed (ui.press: the one press of
+        every scene), or shaken when it answered with "cancel"."""
+        pressed = press.before(self, event)
+        handled = self._route_event(event)
+        press.after(self, pressed, handled)
+        return handled
+
+    def _route_event(self, event):
         # All events are now tuples: (event_type, event_data)
         event_type, event_data = event
 
@@ -1389,7 +1400,8 @@ class UIManager:
         # Track if any STATIC components need redraw (dynamic components don't affect master cache)
         static_needs_redraw = False
         dirty_components = None
-        for component in self.components:
+        press.update(self)
+        for component in list(self.components):
             component.update()
             # Only mark master surface dirty if a static component needs redraw
             # Dynamic components render separately and don't affect the cached master surface
@@ -1435,6 +1447,8 @@ class UIManager:
         for component in self.components:
             if component.visible and component.is_dynamic:
                 component.draw(surface, ui_local=False)
+        # What is being pressed, over the finished UI (ui.press)
+        press.draw(self, surface)
             
         # Draw external border ONLY if screen is bigger than UI (UI doesn't fill screen)
         # Example: 300x300 screen with 240x240 UI = show border

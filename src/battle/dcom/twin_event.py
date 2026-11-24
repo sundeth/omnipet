@@ -37,15 +37,12 @@ import random
 import re
 
 from battle.sim import protocol_constants
+from battle.sim.twin_wire import EVENT_BIT, L_BIT, digits as _digits, header_check
 from utils import event_communication as events
 
 #: P2's two outcome bits (first digit's 1 bit, second digit's 8 bit).
 OUTCOME_BITS = {"fill_hunger": 0b00, "fill_strength": 0b01, "egg": 0b10, "item": 0b11}
 BITS_OUTCOME = {bits: outcome for outcome, bits in OUTCOME_BITS.items()}
-EVENT_BIT = 0x4
-L_BIT = 0x2
-#: P1 to P4's digits add up to this, mod 16, P1's flag bits taken out.
-CHECK_REMAINDER = 4
 PACKETS = 20
 ZERO_TAIL = "-0000" * (PACKETS - 4)
 
@@ -61,16 +58,9 @@ def is_l(module, device_version) -> bool:
     return device_version == 1
 
 
-def _digits(packet):
-    return [int(c, 16) for c in packet]
-
-
-def check_digit(p1, p2, p3, p4_rest) -> str:
-    """P4's first digit for packets 1-3 and P4's last three digits."""
-    first = _digits(p1)
-    first[0] &= 0x3                    # P1's two flag bits are not counted
-    total = sum(first) + sum(_digits(p2)) + sum(_digits(p3)) + sum(_digits(p4_rest))
-    return "%X" % ((CHECK_REMAINDER - total) % 16)
+#: P4's first digit for packets 1-3 and P4's last three digits: the same
+#: header check as a battle's (battle.sim.twin_wire).
+check_digit = header_check
 
 
 def p2_for(outcome, claims_l) -> str:

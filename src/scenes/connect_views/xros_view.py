@@ -143,7 +143,7 @@ class XrosView:
         if event_type == "B":
             # Nothing has been applied yet, so backing out needs no revert.
             runtime_globals.game_sound.play("cancel")
-            mode = "is_wificom_mode" if self.next_view == "wificom" else "is_dcom_mode"
+            mode = "is_wificom_mode" if "wificom" in self.next_view else "is_dcom_mode"
             self.change_view("pet_selection", **{mode: True})
             return True
 

@@ -54,6 +54,11 @@ LIME_DARK = (69, 77, 46)
 LIME = (139, 195, 74)
 LIME_LIGHT = (230, 255, 217)
 
+# The Shop scene's (UI rework 3.0, 2026-11-20): a theme no other scene has
+ORANGE_DARK = (92, 52, 30)
+ORANGE = (232, 136, 62)
+ORANGE_LIGHT = (255, 236, 214)
+
 TEAL_DARK = (33, 77, 64)
 TEAL = (38, 166, 120)
 TEAL_LIGHT = (217, 248, 235)
@@ -92,6 +97,7 @@ BATTLE_COLORS = {
 # SceneInventory: BLUE (current - organized, structured)
 # SceneLibrary: YELLOW_BRIGHT (bright, knowledge-focused yellow)
 # SceneSettings: GRAY (neutral, functional)
+# SceneShop: ORANGE (a market's awning)
 # SceneSleep: BLUE/YELLOW (current - alternating themes)
 # SceneStatus: PURPLE (current - main character theme)
 # SceneTraining: GREEN (current - growth, development)
@@ -99,8 +105,8 @@ BATTLE_COLORS = {
 
 # Base sizes for 240x240 resolution (1x scale)
 BASE_RESOLUTION = 240
-TITLE_FONT = "assets/DigimonBasic.ttf"
-TEXT_FONT = "assets/ProggySmall.ttf"
+TITLE_FONT = "assets/fonts/digimon_basic.ttf"
+TEXT_FONT = "assets/fonts/proggy_small.ttf"
 
 # Font sizes per scale level (to avoid blurry text)
 TITLE_FONT_SIZES = {1: 24, 2: 48, 3: 72, 4: 96}

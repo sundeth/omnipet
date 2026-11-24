@@ -167,7 +167,7 @@ class Loader(unittest.TestCase):
     def load(self, **fields):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
-        with open(os.path.join(REPO_ROOT, "assets", "Tutorial", "module.json"), encoding="utf-8-sig") as f:
+        with open(os.path.join(REPO_ROOT, "assets", "tutorial", "module.json"), encoding="utf-8-sig") as f:
             data = json.load(f)
         for k in ("death_max_sicknesses", "death_injury_timer", "care_can_battle_while_injured",
                   "care_can_train_while_injured"):
@@ -247,33 +247,37 @@ class HealAndItems(unittest.TestCase):
         self.assertFalse(ailments.ailing(injured))
 
     def test_the_heal_menu(self):
-        """One kind in the party heals directly; both open SceneHealing,
-        whose Dots button treats the sick and Skull the injured."""
+        """The heal icon opens SceneHealing whenever a Digimon is ailing (one
+        kind or both; owner, 2026-11-20) and cancels with nobody ailing; a
+        dose there treats every Digimon of its kind by one."""
         from scenes.scene_maingame import SceneMainGame
-        from scenes.scene_healing import SceneHealing
+        from scenes.scene_healing import give_dose
         from core import game_globals
         scene = SceneMainGame.__new__(SceneMainGame)
         scene.start_scene = Mock()
         a, b = Mock(sick=1, injury=0), Mock(sick=0, injury=2)
-        with patch.object(game_globals, "pet_list", [a, b]), \
-                patch("scenes.scene_maingame.distribute_pets_evenly"), \
-                patch.object(runtime_globals, "game_sound", Mock()), \
-                patch.object(runtime_globals, "game_console", Mock()):
+        sound = Mock()
+        with patch.object(game_globals, "pet_list", [a, b]),                 patch("scenes.scene_healing.distribute_pets_evenly"),                 patch.object(runtime_globals, "game_sound", sound),                 patch.object(runtime_globals, "game_console", Mock()):
             scene.heal_sick_pets()
             scene.start_scene.assert_called_once_with("healing")
-            healing = SceneHealing.__new__(SceneHealing)
-            with patch("scenes.scene_healing.distribute_pets_evenly"), \
-                    patch("scenes.scene_healing.change_scene"):
-                healing.on_skull_button()
+            give_dose("injury")
             self.assertEqual((a.sick, b.injury), (1, 1))
             with patch.object(game_globals, "pet_list", [b]):
+                scene.start_scene.reset_mock()
                 scene.heal_sick_pets()
+                scene.start_scene.assert_called_once_with("healing")
+                give_dose("injury")
             self.assertEqual(b.injury, 0)
+            with patch.object(game_globals, "pet_list", [b]):
+                scene.start_scene.reset_mock()
+                scene.heal_sick_pets()
+                scene.start_scene.assert_not_called()
+                sound.play.assert_called_with("cancel")
 
 
 def _module_files():
     files = sorted(glob.glob(os.path.join(MODULES, "*", "module.json")))
-    return files + [os.path.join(REPO_ROOT, "assets", "Tutorial", "module.json")]
+    return files + [os.path.join(REPO_ROOT, "assets", "tutorial", "module.json")]
 
 
 @unittest.skipUnless(os.path.isdir(MODULES), "modules/ is gitignored")
@@ -284,7 +288,7 @@ class ModuleData(unittest.TestCase):
               "PENX": (30, 30), "PENPROG": (0, 0),
               # DMM's, the Mini it reshells (utilities/XWM/build_xwm.py).
               "XWM": (30, 30)}
-    SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMRV", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
+    SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMVR", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
                   "Tutorial"}
 
     def test_every_module_names_both(self):

@@ -34,8 +34,7 @@ blinks twice, slowly, and stands.
 Drawn at 1x and scaled whole (`UIManager.ui_scale`, centred by its offset);
 the still parts are made once per screen size (one full-screen blit a
 frame), the rest is small fills and cached pictures; the effects step on the
-clock (count_bar.PressFx). `assets/RPM.png`, the old green screen, is no
-longer drawn; its path stays as the screen's record (BACKGROUND_PATH).
+clock (count_bar.PressFx).
 """
 import pygame
 
@@ -63,7 +62,6 @@ BLINK_PERIOD_MS = 1000
 BAR_COUNT = 10
 
 #: The old green screen (no longer drawn), the record of this charge's screen
-BACKGROUND_PATH = "assets/RPM.png"
 #: **The device's own geometry**, in its 32 pixels, scaled onto the 240-wide
 #: layout: a 2-pixel border on the left, then ten 2-pixel bars a pixel apart,
 #: which fills 31 of the 32 and leaves the last pixel as the right border.

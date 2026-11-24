@@ -71,7 +71,7 @@ def _quiet():
 
 class FeedingMenuTests(unittest.TestCase):
     def test_the_food_menu_stays_open_after_a_feed(self):
-        encounter = SimpleNamespace(ui_manager=FakeUI(), feed_protein_to_team=Mock(),
+        encounter = SimpleNamespace(ui_manager=FakeUI(), feed_team=Mock(),
                                     end_feeding_and_proceed=Mock())
         view = _view(encounter)
         a, b, c = _quiet()
@@ -80,7 +80,7 @@ class FeedingMenuTests(unittest.TestCase):
             menu = view._menu
             menu.set_selected_index(1)              # Food
             menu.handle_event(("A", None))
-        encounter.feed_protein_to_team.assert_called_once()
+        encounter.feed_team.assert_called_once()
         self.assertIsNotNone(view._menu)
         self.assertTrue(view._menu.visible, "the menu is still there for another feed or Next")
         self.assertIs(encounter.ui_manager.active_menu, view._menu)

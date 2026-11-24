@@ -8,6 +8,7 @@ to the shared art when their module is not installed here.
 """
 from battle.arena import replay as arena_replay
 from core import runtime_globals
+from utils.module_names import current_module_name
 from utils.scene_utils import change_scene
 
 
@@ -15,11 +16,12 @@ def _local_pet(entry):
     """A disposable GamePet for one of the viewer's own team entries."""
     from models.game_pet import GamePet
     from utils.module_utils import get_module
-    module = get_module(entry["module"])
+    module_name = current_module_name(entry["module"])
+    module = get_module(module_name)
     data = module.get_monster(entry["name"], entry["version"])
     if data is None:
         raise LookupError(entry["name"])
-    data = dict(data, module=entry["module"])
+    data = dict(data, module=module_name)
     pet = GamePet(data, traited=bool(entry.get("traited")))
     pet.level = int(entry.get("level", 1))
     pet.shook = bool(entry.get("shook"))
@@ -41,14 +43,16 @@ def enemy_data(entry):
         "sick": False,
         "traited": bool(entry.get("traited")),
         "shook": bool(entry.get("shook")),
-        "module": entry["module"],
+        "module": current_module_name(entry["module"]),
         "mini_game": 0,
     }
 
 
 def start_replay(battle: dict, viewer_team_id, return_view="arena",
-                 return_kwargs=None):
-    """Open the battle scene on *battle* (a server battle record).
+                 return_kwargs=None, return_scene="battle"):
+    """Open the battle scene on *battle* (a server battle record); its end
+    goes to *return_view* of *return_scene* (the Battle scene: "arena" is its
+    ARENA tab).
 
     Returns None once the scene is switched, or a short message saying why
     the battle cannot be shown.
@@ -90,6 +94,7 @@ def start_replay(battle: dict, viewer_team_id, return_view="arena",
             "enemy_first": not viewer_is_attacker,
             "return_view": return_view,
             "return_kwargs": return_kwargs or {},
+            "return_scene": return_scene,
         },
     }
     change_scene("battle_pvp")

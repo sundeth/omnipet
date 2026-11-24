@@ -21,7 +21,7 @@ hours.
 $py = "C:\path\to\omninet-venv\Scripts\python.exe"
 # a runtime for the server (published modules; IC is bundled on purpose to
 # prove an unpublished module is refused)
-python utilities/claude/build_arena_runtime.py --modules DM20 DMC DMGZ DMH DMOG DMRV DMX DMXW PEN20 PENC PENOG PENZ VB VBE VH IC --to E:/Omninet/storage/arena_local/updates
+python utilities/claude/build_arena_runtime.py --modules DM20 DMC DMGZ DMH DMOG DMVR DMX DMXW PEN20 PENC PENOG PENZ VB VBE VH IC --to E:/Omninet/storage/arena_local/updates
 python -B tests/arena_sim/run_seasons.py --server-python $py                 # every scenario
 python -B tests/arena_sim/run_seasons.py --server-python $py --seasons 1 --quick --api-players 4 --game-players 1
 ```

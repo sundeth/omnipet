@@ -9,6 +9,7 @@ from utils import ailments
 from battle.battle_encounter import BattleEncounter
 from battle.battle_encounter_dcom import BattleEncounterDCom
 from battle.sim import models as sim_models
+from utils.module_names import current_module_name
 from utils.scene_utils import change_scene
 from models.animation import PetFrame
 from utils.sprite_utils import get_right_sprite
@@ -42,7 +43,7 @@ class SceneBattlePvP:
                 self.my_team_data = pvp_data.get('my_team_data', [])
                 self.enemy_team_data = pvp_data.get('enemy_team_data', [])
                 self.simulation_data = pvp_data.get('simulation_data', {})
-                self.module_name = pvp_data.get('module', 'DMC')
+                self.module_name = current_module_name(pvp_data.get('module', 'DMC'))
                 self.my_player_name = pvp_data.get('my_player_name', 'YOU')
                 self.enemy_player_name = pvp_data.get('enemy_player_name', 'ENEMY')
                 self.is_online_mode = pvp_data.get('is_online_mode', False)
@@ -112,7 +113,7 @@ class SceneBattlePvP:
             # Check if this is a DCom battle
             if self.is_dcom_mode:
                 runtime_globals.game_console.log("[SceneBattlePvP] Creating DCom battle encounter...")
-                # Create DCom battle encounter (no controller/protocol needed - already connected in scene_connect)
+                # Create DCom battle encounter (no controller/protocol needed - already connected by the D-Com link)
                 self.battle_encounter = BattleEncounterDCom(
                     self.module_name,
                     dcom_controller=None,  # Will use existing connection if needed
@@ -215,7 +216,8 @@ class SceneBattlePvP:
                 self.battle_encounter.presentation_format = playback.get('presentation_format')
             if replay:
                 self.battle_encounter.replay_return = (
-                    replay.get('return_view', 'arena'), replay.get('return_kwargs') or {})
+                    replay.get('return_view', 'arena'), replay.get('return_kwargs') or {},
+                    replay.get('return_scene', 'battle'))
             self.battle_encounter.setup_pvp_teams(team1_pets, team2_pet_data, is_host=self.is_host)
             if playback:
                 self.battle_encounter.apply_replay_hp(playback.get('team1_hp'), playback.get('team2_hp'))
@@ -261,6 +263,11 @@ class SceneBattlePvP:
                 # (device1 = team1 = the player).
                 self.battle_encounter.adopt_battle_result(
                     runtime_globals.pvp_battle_data.get('original_battle_log'))
+                # A battle fought a turn at a time (the Digimon Twin's): the
+                # log grows as it is fought, and the screen waits on it.
+                live = runtime_globals.pvp_battle_data.get('twin_live')
+                if live is not None:
+                    self.battle_encounter.attach_turn_source(live)
 
                 # And it fights with the HP the two devices agreed on, not
                 # the pet module's adventure-battle HP.
@@ -590,6 +597,9 @@ class SceneBattlePvP:
             device2_packets=device2_packets
         )
 
+    #: How long the OK plays between the teams and the battle
+    OK_SECONDS = 1.5
+
     def update(self) -> None:
         """
         Updates the PvP battle scene.
@@ -598,7 +608,14 @@ class SceneBattlePvP:
             # Handle alert phase
             if self.battle_encounter.phase == "alert":
                 self.alert_timer += 1
-                if self.alert_timer > game_globals.configuration.frame_rate * 3:  # 3 seconds
+                rate = game_globals.configuration.frame_rate
+                # The teams for 3 s, then the device's OK (ui.battle_banners;
+                # owner, 2026-11-18: "the OK would replace the Battle one for
+                # non local pvp battles"), then the battle
+                if self.alert_timer == rate * 3 + 1:
+                    self.battle_encounter._play_banner("OK", self.OK_SECONDS)
+                if self.alert_timer > rate * (3 + self.OK_SECONDS):
+                    self.battle_encounter.animated_sprite.stop()
                     self.battle_encounter.phase = "battle"
                     self.battle_encounter.frame_counter = 0
                     runtime_globals.game_console.log("[SceneBattlePvP] Transitioning from alert to battle phase")
@@ -619,8 +636,11 @@ class SceneBattlePvP:
         if self.battle_encounter:
             # Handle alert phase drawing
             if self.battle_encounter.phase == "alert":
-                surface.fill(ui_constants.COMBAT_BLUE)
-                self.battle_encounter.ui_manager.draw(surface)
+                if self.battle_encounter.animated_sprite.is_animation_playing():
+                    self.battle_encounter.animated_sprite.draw(surface)
+                else:
+                    surface.fill(ui_constants.COMBAT_BLUE)
+                    self.battle_encounter.ui_manager.draw(surface)
             else:
                 self.battle_encounter.draw(surface)
 

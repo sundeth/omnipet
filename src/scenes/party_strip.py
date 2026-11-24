@@ -35,6 +35,8 @@ built, ``update()`` every frame (the bar's line, and a refresh when a Digimon
 falls asleep, evolves...) and ``switch_mode()`` for SELECT. ``paused`` keeps
 the strip as the scene left it (the inventory's choosing of one Digimon).
 """
+import os
+
 from core import game_globals, runtime_globals
 from ui.components.pet_selector import PetSelector
 from utils.pet_utils import get_selected_pets, scene_strategy, set_scene_strategy
@@ -45,6 +47,31 @@ RECT = (4, 182, 232, 42)
 STAGGER = 3
 #: How often (frames) the strip checks whether the party changed on its own
 CHECK_EVERY = 6
+
+
+#: The food that buys back a cost a Digimon cannot pay (assets/items): the
+#: badge under it (training's cost, battle's)
+COST_ITEMS = {"Hunger": "protein.png", "DP": "vitamin.png"}
+_cost_icons = {}
+
+
+def cost_icon(cost):
+    """The food a cost ("Hunger", "DP") asks for, at its own pixels (the
+    default Food and Vitamin are 8 px art: as tall as the hearts), or None."""
+    if cost not in _cost_icons:
+        icon = None
+        if cost in COST_ITEMS:
+            try:
+                from ui import pixel_art
+                from utils.asset_utils import image_load
+                art = image_load(os.path.join("assets", "items", COST_ITEMS[cost])).convert_alpha()
+                small = pixel_art.native_pixels(art, tolerance=0.01)
+                bounds = small.get_bounding_rect(min_alpha=1)
+                icon = small.subsurface(bounds).copy() if bounds.width else None
+            except Exception:
+                icon = None
+        _cost_icons[cost] = icon
+    return _cost_icons[cost]
 
 
 def chosen_pets():
@@ -74,9 +101,11 @@ def _has(pets, pet):
 
 class PartyStrip:
     def __init__(self, takers, hearts=None, theme=None, note=None, mode_notes=None,
-                 verb="take part", rect=RECT, meter=None, pose=None, scene="training"):
+                 verb="take part", rect=RECT, meter=None, pose=None, scene="training", need=True):
         #: The scene whose ALL / NEED strategy the strip shows and sets
         self.scene = scene
+        #: Whether the scene has the NEED mode (ONLY); a battle has not
+        self.need = need
         self.takers = takers
         self.hearts = hearts
         self.meter = meter
@@ -200,12 +229,16 @@ class PartyStrip:
 
     def switch_mode(self):
         """The mode cell (or SELECT): ALL and ONLY switch; from SEL the hand
-        selection is dropped for ALL."""
+        selection is dropped for ALL. Without ONLY (``need`` False: a battle
+        has no "need"), the cell only brings SEL back to ALL."""
         if self.paused or len(living_pets()) <= 1:
             runtime_globals.game_sound.play("cancel")
             return
-        runtime_globals.game_sound.play("menu")
         mode = self.mode()
+        if not self.need and mode != "sel":
+            runtime_globals.game_sound.play("cancel")
+            return
+        runtime_globals.game_sound.play("menu")
         runtime_globals.selected_pets = []
         set_scene_strategy(self.scene, 1 if mode == "all" else 0)
         self.refresh(stagger=STAGGER, from_right=True)

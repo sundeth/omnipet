@@ -21,7 +21,7 @@ def game_root():
 
 # Every asset, module and save path is relative to the working folder: start
 # from the game's own, whatever launched it (a shortcut, a terminal in another
-# folder). Started elsewhere, the one-file exe found no assets/OmnipetLogo.png
+# folder). Started elsewhere, the one-file exe found no assets/brand/omnipet_logo.png
 # and quit, leaving modules/ and save/ there (2026-10-24 build review);
 # main_nuitka.py does the same.
 if __name__ == "__main__":

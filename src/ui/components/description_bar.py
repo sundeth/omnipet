@@ -16,6 +16,9 @@ class DescriptionBar(TooltipBar):
     HEIGHT = 13
     #: From the bar's top edge to the top of the text (1x).
     TEXT_TOP = 3
+    #: Opt-in: the text's colour instead of the title colour (the login
+    #: scene's errors and notes, UI rework 3.0); None: the title colour
+    text_color = None
 
     def __init__(self, text=""):
         super().__init__(text, height=self.HEIGHT)
@@ -26,7 +29,8 @@ class DescriptionBar(TooltipBar):
     def _ensure_caches(self):
         palette = self._palette()
         scale = self.manager.ui_scale
-        key = (self.text, palette["line"], palette["panel"], palette["title"],
+        ink = tuple(self.text_color) if self.text_color else palette["title"]
+        key = (self.text, palette["line"], palette["panel"], ink,
                scale, self.rect.width, self.rect.height)
         if key == self._cache_key and self._background is not None:
             return
@@ -35,7 +39,7 @@ class DescriptionBar(TooltipBar):
         self._background.fill(palette["panel"])
         self._background.fill(palette["line"], (0, 0, self.rect.width, scale))
         font = self.get_font("text")
-        self._text_surface = (font.render(self.text, False, palette["title"])
+        self._text_surface = (font.render(self.text, False, ink)
                               if (self.text and font) else None)
 
     def render(self):

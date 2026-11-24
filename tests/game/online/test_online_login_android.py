@@ -29,7 +29,7 @@ sys.path.insert(0, HERE)
 MODULES = os.path.join(REPO_ROOT, "modules")
 
 from fake_omninet import EMAIL_CODE, FakeOmninet, isolate_client, reset_service, wait_for  # noqa: E402
-from online_ui import progress_mode, scene_name, tap_button  # noqa: E402
+from online_ui import login_tab, progress_mode, scene_name, tap_button, until_routed  # noqa: E402
 
 SHIFTED = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"<>?~')
 UNSHIFTED = {'@': '2', '!': '1', '#': '3', '_': '-', '+': '='}
@@ -62,12 +62,14 @@ class AndroidLoginTests(unittest.TestCase):
         android_progress._checkpoint = None
         android_progress._background = False
         self.keyboard = False
+        self.closed = 0
 
         def start():
             self.keyboard = True
 
         def stop():
             self.keyboard = False
+            self.closed += 1
         gg = env.gg
 
         def can_access_save_dir():
@@ -113,18 +115,23 @@ class AndroidLoginTests(unittest.TestCase):
             self.env.frames(game, 1)
 
     def finish(self, game, frames=3):
+        """The request's answer, applied (also when the frames of the typing
+        already applied it)."""
         scene = game.scene
-        self.assertTrue(wait_for(lambda: getattr(scene, "_async_result", None) is not None),
+        self.assertTrue(wait_for(lambda: getattr(scene, "_async_result", None) is not None
+                                 or getattr(scene, "_async_callback", None) is None),
                         "the login worker never answered")
         self.env.frames(game, frames)
 
     def to_verify(self, acc):
-        """Menu > Login, the form typed on the phone's keyboard, Login."""
+        """SIGN IN, the form typed on the phone's keyboard; Done on the last
+        field sends it."""
         env = self.env
         game = env.game("login")
         env.frames(game, 2)
-        tap_button(env, game, "Login")
         scene = game.scene
+        self.assertEqual(scene.phase, "login", "SIGN IN is the first tab")
+        self.assertTrue(self.keyboard, "the form's first field opens the phone's keyboard")
         for field, text in ((scene.inp_email, acc["email"]), (scene.inp_password, acc["password"])):
             env.tap(game, field.rect.center)
             env.frames(game, 1)
@@ -132,7 +139,6 @@ class AndroidLoginTests(unittest.TestCase):
             self.ime_type(game, text, enter=True)
         self.assertEqual(scene.inp_email.get_text(), acc["email"])
         self.assertEqual(scene.inp_password.get_text(), acc["password"])
-        tap_button(env, game, "Login", frames=0)
         self.finish(game)
         self.assertEqual(game.scene.phase, "verify")
         return game
@@ -142,25 +148,32 @@ class AndroidLoginTests(unittest.TestCase):
         acc = self.fake.add_account("Typist", email="Typist.User@Example.com", password="Pass word1")
         game = self.to_verify(acc)
         self.assertTrue(self.keyboard, "the verify screen's code boxes open the phone's keyboard")
-        self.ime_type(game, EMAIL_CODE, enter=True)       # Done sends the code
+        sent = len(self.fake.calls("/api/v1/auth/verify-login"))
+        self.ime_type(game, EMAIL_CODE, enter=True)       # the sixth digit sends it; Done does not again
         self.finish(game)
         self.assertTrue(self.svc.is_logged_in(),
                         f"code sent as {self.fake.calls('/api/v1/auth/verify-login')}")
-        self.assertNotEqual(scene_name(game), "SceneLogin", "login did not route onward")
+        self.assertEqual(len(self.fake.calls("/api/v1/auth/verify-login")) - sent, 1, "the code was sent twice")
+        self.assertFalse(self.keyboard, "the keyboard stayed open over OK!")
+        self.assertTrue(until_routed(self.env, game), "login did not route onward")
         self.assertFalse(self.keyboard, "the keyboard stayed open over the next scene")
 
     def test_leaving_a_form_closes_the_keyboard(self):
         env = self.env
         game = env.game("login")
         env.frames(game, 2)
-        tap_button(env, game, "Login")
         env.tap(game, game.scene.inp_email.rect.center)
         env.frames(game, 1)
         self.assertTrue(self.keyboard)
-        env.press(game, "B")                               # back to the menu
-        env.frames(game, 1)
-        self.assertEqual(game.scene.phase, "menu")
-        self.assertFalse(self.keyboard, "the keyboard stayed open over the menu")
+        closed = self.closed
+        login_tab(env, game, "LINK")                       # another form
+        self.assertEqual(game.scene.phase, "link_device")
+        self.assertGreater(self.closed, closed, "the e-mail field left its keyboard open")
+        self.assertTrue(self.keyboard, "the pairing code's boxes open it again")
+        tap_button(env, game, "FREE MODE")                 # out of the scene
+        env.frames(game, 2)
+        self.assertNotEqual(scene_name(game), "SceneLogin")
+        self.assertFalse(self.keyboard, "the keyboard stayed open over the next scene")
 
     def test_back_from_the_mail_app_the_verify_screen_is_still_there(self):
         from services import android_progress
@@ -175,6 +188,7 @@ class AndroidLoginTests(unittest.TestCase):
         self.ime_type(game, EMAIL_CODE, enter=True)
         self.finish(game)
         self.assertTrue(self.svc.is_logged_in())
+        self.assertTrue(until_routed(self.env, game), "login did not route onward")
         self.assertEqual(self.env.gg.coins, 7)
 
 

@@ -28,7 +28,7 @@ for path in (SRC, REPO_ROOT):
 
 import pygame  # noqa: E402
 
-from scenes.scene_status import connect_points_slot, connect_points_tooltip  # noqa: E402
+from ui.status_fields import connect_points_slot, connect_points_tooltip  # noqa: E402
 from ui.components import status_carousel  # noqa: E402
 from ui.components.reliability_meter import ReliabilityMeter  # noqa: E402
 

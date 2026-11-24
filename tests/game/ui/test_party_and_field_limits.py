@@ -87,6 +87,28 @@ class PartyAndFieldLimits(unittest.TestCase):
                 env.frames(game, 5)
                 self.assertNoErrors(env)
 
+    def test_the_cheer_follows_the_digimons_size(self):
+        """Owner, 2026-11-11: with six Digimon the cheer "showd the sprite in
+        the incorrect size": Cheer was 24 px beside a 32 px Digimon. It is
+        half the Digimon's height, as beside a 48 px one."""
+        for count, size in ((1, 40), (2, 32), (4, 24), (6, 16)):
+            env = self.party(count)
+            with self.subTest(party=count):
+                game = env.game("game")
+                pet = env.gg.pet_list[0]
+                pet.set_state("happy2")
+                pet.animation_counter = 0
+                blits = []
+                from models import game_pet
+                real = game_pet.blit_with_cache
+                game_pet.blit_with_cache = lambda target, picture, pos: blits.append(picture.get_size())
+                try:
+                    pet.draw(env.rg.render_surface)
+                finally:
+                    game_pet.blit_with_cache = real
+                self.assertIn((size, size), blits)
+                self.assertNoErrors(env)
+
     # ------------------------------------------------------------ training
     def test_training_asks_the_player_to_choose_six(self):
         env = self.party(8)
@@ -181,22 +203,30 @@ class PartyAndFieldLimits(unittest.TestCase):
         game = env.game("game")
         env.frames(game, 3)
         scene = game.scene
-        self.assertEqual(type(scene).__name__, "SceneFreezerBox")
-        self.assertEqual(scene.title_scene.title_text, "STORE 2")
-        # It cannot be left while the party is over the limit
-        scene._on_exit()
+        self.assertEqual(type(scene).__name__, "SceneLibraryFreezer")     # the Library, on its FREEZER tab
+        self.assertEqual(scene.view.key, "box")
+        self.assertEqual(scene.title, "STORE 2")
+        # It cannot be left while the party is over the limit, from any tab
+        env.press(game, "R")
+        env.frames(game, 3)
+        self.assertEqual(scene.view.key, "set")
+        scene.on_exit()
         env.frames(game, 3)
         self.assertIs(game.scene, scene)
-        self.assertEqual(scene.mode, "party")
-        # Two stored, through the party grid's menu as the player does
+        self.assertEqual(scene.view.key, "box")
+        pane = scene.view.pane
+        self.assertEqual(pane.zone, "party")
+        # Two stored with A and the menu's STORE, as the player does
         for _ in range(2):
-            scene.party_grid.get_selected_item = lambda: type("Item", (), {"data": env.gg.pet_list[-1]})()
-            scene._on_menu_select(0)
+            pane.go_slot(len(env.gg.pet_list) - 1)
+            env.press(game, "A")
+            env.press(game, "A")
+            env.frames(game, 2)
         self.assertEqual(len(env.gg.pet_list), 8)
-        self.assertEqual(sum(len(box.pets) for box in scene.freezer_pets), 2)
+        self.assertEqual(sum(1 for box in pane.boxes for pet in box.pets if pet is not None), 2)
         env.frames(game, 2)
-        self.assertEqual(scene.title_scene.title_text, "FREEZER")
-        scene._on_exit()
+        self.assertEqual(scene.title, "LIBRARY")
+        scene.on_exit()
         env.frames(game, 3)
         self.assertEqual(type(game.scene).__name__, "SceneMainGame")
         self.assertNoErrors(env)

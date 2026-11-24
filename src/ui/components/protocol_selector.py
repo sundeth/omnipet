@@ -16,7 +16,7 @@ order -- left to right, top to bottom -- in the order they are given:
 The grid is the smallest odd one, never taller than wide, that holds every
 option, so CANCEL stays in its middle and the cells after the last line are
 left empty; 5x5 (24 lines) is the most that fits the screen at 32px a box.
-Icons are ``assets/devices/<line>.png``; a line without one shows its name
+Icons are ``assets/devices/<line, lower case>.png``; a line without one shows its name
 alone. A line can be shown disabled -- greyed out, focusable so its caption
 can be read, but not chosen.
 
@@ -185,7 +185,7 @@ class ProtocolSelector(UIComponent):
     @staticmethod
     def _load_icon(line):
         try:
-            return image_load(f"{ICON_DIR}/{line}.png")
+            return image_load(f"{ICON_DIR}/{line.lower()}.png")
         except (pygame.error, OSError):
             runtime_globals.game_console.log(f"[ProtocolSelector] No icon for {line}")
             return None

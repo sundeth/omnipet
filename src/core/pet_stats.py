@@ -67,6 +67,14 @@ POWER_RULE_ALIASES = {"Strength Hearts": "Strength Hearts +16"}
 #: 54, 58 and 65 (utilities/DMM/protocol.txt, battles 25-28).
 STRENGTH_BANDS_15 = ((12, 15), (8, 8), (4, 4))
 
+#: The Digimon Twin's: +4 for every full arrow of its status screen, an arrow
+#: being 4 points of the 0-15 meter, the third the last that pays (owner,
+#: 2026-11-24: "4 for 1 arrow in the stats screen and that should be
+#: considered the segments where bonus applies"; a Vegiemon fed up from empty
+#: sent 42, 46, 50, 54 and 54 again at the fourth arrow,
+#: utilities/TWIN/TWIN_RESEARCH.md). The same rule as battle.sim.twin_wire's.
+STRENGTH_BANDS_12 = ((12, 12), (8, 8), (4, 4))
+
 #: Power added at full Strength Hearts, per stage, per power_bonus_rule.
 #: Taken from the Power Bonus tables in each device's manual. The Traited
 #: Egg column is the same figure again, granted independently.
@@ -254,7 +262,7 @@ def strength_bonus_blocked(weight, hunger) -> bool:
     An overfed pet at the weight ceiling, or a starving one with no
     Hunger Hearts left, reverts to its base power however full its
     Strength meter is. From the Ver.20th manual, so it applies to the
-    `Strength Hearts` rule -- which DM20, DMRV and PEN20 all declare.
+    `Strength Hearts` rule -- which DM20, DMVR and PEN20 all declare.
     """
     return weight >= STRENGTH_BONUS_WEIGHT_CEILING or hunger <= 0
 
@@ -341,6 +349,8 @@ def power_with_bonus_rule(rule, power, *, stage, strength, stomach, hunger,
                              old "Strength Hearts" is this rule
       Strength Hearts +15    the Digimon Mini's bands: +0 / +4 / +8 / +15
                              at Strength 0-3 / 4-7 / 8-11 / 12+
+      Strength Hearts +12    the Digimon Twin's arrows: +0 / +4 / +8 / +12
+                             at Strength 0-3 / 4-7 / 8-11 / 12+
       Effort                 the hidden effort stat
       Effort Tiers           the module's *effort_tiers* table
                              (``effort_power_tiers``, `effort_tier_bonus`):
@@ -384,6 +394,16 @@ def power_with_bonus_rule(rule, power, *, stage, strength, stomach, hunger,
         # the Mini withholds the bonus at 99 g or on an empty stomach the way
         # the Ver.20th does, so it does not here.
         for lowest, bonus in STRENGTH_BANDS_15:
+            if strength >= lowest:
+                return power + bonus
+        return power
+
+    if rule == "Strength Hearts +12":
+        # The Twin's: a full arrow of 4 points pays 4, three at most, on the
+        # raw 0-15 meter (care_strength_max 15). Nothing is withheld: the
+        # Twin's wire sends 0 on an empty Hunger meter (an inference,
+        # twin_wire.battle_power), which is the protocol's, not this rule's.
+        for lowest, bonus in STRENGTH_BANDS_12:
             if strength >= lowest:
                 return power + bonus
         return power

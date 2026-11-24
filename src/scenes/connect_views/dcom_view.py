@@ -74,7 +74,7 @@ class DComView:
 
     def __init__(self, ui_manager: UIManager, change_view_callback,
                  selected_pets=None, is_dcom_mode=True, discord_module=None,
-                 event_module=None):
+                 event_module=None, battle_format=None, port=None):
         """Initialize the DCom view.
 
         Args:
@@ -89,6 +89,11 @@ class DComView:
         #: An Event Communication with a real Twin, for this module's pet,
         #: instead of a battle (see the module docstring).
         self.event_module = event_module
+        #: Chosen before this view (the Battle scene's D-COM screen, UI
+        #: rework 3.0): the line, and the adapter's port; the device menu
+        #: and the protocol grid are then skipped.
+        self._preset_format = battle_format
+        self._preset_port = port
 
         # device_list, protocol_select, minigame, communicating
         self.phase = "device_list"
@@ -253,7 +258,11 @@ class DComView:
             runtime_globals.game_console.log(f"[DComView] Found {len(self.discovered_devices)} DCom device(s)")
             self.status_label.set_text(f"Found {len(self.discovered_devices)} device(s)")
 
-            # Auto-select if only one device
+            # The port chosen before this view, else the only one
+            ports = [port for port, _desc in self.discovered_devices]
+            if self._preset_port in ports:
+                self._on_device_select(ports.index(self._preset_port))
+                return
             if len(self.discovered_devices) == 1:
                 self._on_device_select(0)
                 return
@@ -292,6 +301,8 @@ class DComView:
             runtime_globals.game_console.log("[DComView] Connected!")
             if self.event_module:
                 self._start_event_link()
+            elif self._preset_format:
+                self._on_protocol_select(self._preset_format)
             else:
                 self._show_protocol_selection()
 
@@ -371,6 +382,12 @@ class DComView:
         """Device line chosen from the grid."""
         self._close_menu('protocol_menu')
 
+        if protocol_constants.turn_based(battle_format):
+            # The Twin's battle is a header, then a ROM a turn, each turn
+            # charged on the battle screen (battle/twin_live.py): no charge
+            # here and no battle items.
+            self._start_turn_link(battle_format)
+            return
         if battle_format in protocol_constants.BATTLE_FORMATS:
             self.simulator = DComBattleSimulator(self.dcom_controller,
                                                  battle_format=battle_format)
@@ -391,6 +408,47 @@ class DComView:
             f"{self.battle_format}")
         self._transport_warning = self._transport_mismatch()
         self._offer_battle_items()
+
+    def _start_turn_link(self, battle_format):
+        """A battle with a real Twin: the header exchange here, the turns on
+        the battle screen with the adapter kept open."""
+        from battle.dcom.twin_battle import TwinBattleLink
+        module = runtime_globals.game_modules.get(getattr(self.pet, 'module', ''))
+        self.simulator = TwinBattleLink(module, self.pet)
+        self.battle_format = battle_format
+        self._transport_warning = self._transport_mismatch()
+        runtime_globals.game_console.log(
+            f"[DComView] Battle with a Twin, as {self.pet.name}: power "
+            f"{self.simulator.side.power}, species {self.simulator.side.species}")
+        self.minigame_result = 0
+        self._start_communication()
+
+    @property
+    def _turn_link(self):
+        """True while opening a battle fought a turn at a time (the Twin)."""
+        return getattr(self.simulator, 'turn_link', False)
+
+    def _start_twin_battle(self):
+        """The Twin's header is in: arm the first turn and hand the battle,
+        and the adapter, to the battle screen."""
+        from battle import twin_live
+        link = self.simulator
+        transport = twin_live.TwinDComTransport(self.dcom_controller, link,
+                                                log=runtime_globals.game_console.log)
+        transport.send()
+        live = twin_live.TwinLiveBattle(link.side, getattr(self.pet, 'name', ''),
+                                        (link.opponent or {}).get('name') or 'Twin',
+                                        transport=transport)
+        twin_live.build_payload(self.pet, live, enemy_first=not link.opening)
+        runtime_globals.game_console.log(
+            f"[DComView] Twin battle: {(link.opponent or {}).get('name')} "
+            f"(power {(link.opponent or {}).get('power')}), "
+            f"{'we' if link.opening else 'it'} opened")
+        # The battle screen keeps the adapter: this view must not close it.
+        self.dcom_controller = None
+        self.communicating = False
+        from utils.scene_utils import change_scene
+        change_scene("battle_pvp")
 
     def _start_event_link(self):
         """An Event with a real Twin: no line to pick, no charge."""
@@ -542,7 +600,7 @@ class DComView:
         self.status_counts = {}
         self.empty_reads = 0
         # The Twin starts an Event unless START starts it from here.
-        self.turn = 2 if self._event_link else (
+        self.turn = 2 if (self._event_link or self._turn_link) else (
             1 if PacketExchange.cable_opens(self.battle_format) else 2)
         self.simulator.opening = self.turn == 1
         self.enemy_first = self.turn != 1
@@ -581,9 +639,10 @@ class DComView:
         The packets depend on the turn: whoever opens the exchange carries
         Order 1, so swapping turns means regenerating, not just resending.
         """
-        if self._capturing or self._event_link:
+        if self._capturing or self._event_link or self._turn_link:
             # A fixed code with nothing of the pet's in it (a capture), or
-            # the Twin's Event code (TwinEventLink): its own exchange.
+            # the Twin's Event or battle code (TwinEventLink,
+            # TwinBattleLink): its own exchange.
             self.exchange = self.simulator
             self._send_packets()
             return True
@@ -650,6 +709,14 @@ class DComView:
 
     def _open_exchange(self):
         """Open only when the adapter can send this protocol role without guessing a result."""
+        if self._turn_link:
+            # We open the battle (flags 11); the Twin answers.
+            self.simulator.opening = True
+            self._turn_swapped = True
+            self._opened_at = time.time()
+            self._say_while_waiting("Opening the battle - hold the Twin to the adapter")
+            self._build_and_send()
+            return
         if self._event_link:
             # We start the Event: the outcome is rolled now and sent.
             self.simulator.opening = True
@@ -957,6 +1024,13 @@ class DComView:
             self._record_capture(line)
             return False
 
+        if self._turn_link:
+            read = self.simulator.take(line)
+            if isinstance(read, dict):
+                self._device_answered = True
+                return True
+            return False
+
         if self._event_link:
             if self.simulator.take(line):
                 self._device_answered = True
@@ -1205,6 +1279,9 @@ class DComView:
         if self._event_link:
             self._finish_event()
             return
+        if self._turn_link:
+            self._start_twin_battle()
+            return
         runtime_globals.game_console.log("[DComView] ===== PROCESSING DCOM BATTLE RESULT =====")
 
         try:
@@ -1298,7 +1375,7 @@ class DComView:
     def _leave(self):
         """Back where the connection was opened from."""
         if self.event_module:
-            self.change_view("specials", module_name=self.event_module)
+            self.change_view("event", module_name=self.event_module)
         else:
             self.change_view("main_menu", initial_submenu="local_battle")
 

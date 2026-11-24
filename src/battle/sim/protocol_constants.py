@@ -64,7 +64,7 @@ DCOM_TURN_LISTEN = 2
 DCOM_PACKET_HEX = 4
 
 
-def shot_to_wire(sprite_id: int, field_max: int, sprite_count: int = 0) -> int:
+def shot_to_wire(sprite_id: int, field_max: int, sprite_count: int = 0, bank=None) -> int:
     """An Omnipet attack sprite id as the devices number them.
 
     Omnipet reserves 0 for "no sprite" and starts the real ones at 1; the
@@ -81,11 +81,20 @@ def shot_to_wire(sprite_id: int, field_max: int, sprite_count: int = 0) -> int:
     really has, and it caps the value where it is declared; the sentinel
     stays the field's own all-ones, because that is what "none" is on the
     wire whatever the bank holds.
+
+    **A bank that is a subset of the shared pictures** (`SHOT_BANK`, the
+    DM20's) numbers them its own way: Omnipet's id names picture id - 1, and
+    the wire carries that picture's place in the bank. A picture the device
+    does not have falls back to the plain clamp below, as before.
     """
     if field_max <= 0:
         return 0
     if not sprite_id:
         return field_max
+    if bank:
+        picture = int(sprite_id) - 1
+        if picture in bank and bank.index(picture) < field_max:
+            return bank.index(picture)
     # Kept below the sentinel so a real sprite can never read as "none".
     top = field_max - 1
     if sprite_count:
@@ -112,12 +121,15 @@ def stage_from_wire(battle_format: str, stage) -> int:
     return int(stage) + (getattr(limits, "STAGE_OFFSET", 0) if limits else 0)
 
 
-def shot_from_wire(value: int, field_max: int) -> int:
-    """The inverse: a device's sprite id as Omnipet numbers them."""
+def shot_from_wire(value: int, field_max: int, bank=None) -> int:
+    """The inverse: a device's sprite id as Omnipet numbers them (through
+    the device's `SHOT_BANK` where it has one)."""
     if field_max <= 0 or value is None:
         return 0
     if int(value) >= field_max:
         return 0
+    if bank and int(value) < len(bank):
+        return bank[int(value)] + 1
     return int(value) + 1
 
 
@@ -1171,7 +1183,10 @@ class IC:
     #: ShineGreymon 20 and MirageGaogamon 22, 2026-09-30) -- except the Baby
     #: I (0; it never battles) and 10X Koromon (5, ASSUMED: every Baby II
     #: read sends 5; owner, 2026-11-06: "use 10X and 20X data to assume the
-    #: missing ones"). 10X 14 holds no Digimon.
+    #: missing ones"). 10X 14 holds no Digimon. The Burst (2) has one
+    #: reading so far: Candlemon at 6 sends 21 (the Database's IC capture
+    #: 2672, 2026-11-20), a Child below the 10X/20X failure forms' 22-23;
+    #: its other slots take their stage's value.
     #:
     #: The two lines share one shape: the main lines' Children send 25,
     #: Adults 56, Perfects 114, Ultimates 179-180; each stage's Reliability
@@ -1192,8 +1207,9 @@ class IC:
             14: 114, 15: 112, 16: 114, 17: 114, 18: 104,
             19: 179, 20: 179, 21: 178, 22: 179, 23: 180,
             24: 240, 25: 224, 26: 208, 27: 168, 28: 224},
+        2: {6: 21, 15: 50},
     }
-    #: What a slot nobody has read sends (the Burst, a compatibility pet):
+    #: What a slot nobody has read sends (most of the Burst, a compatibility pet):
     #: the main lines' value for the stage, which most forms send.
     MINI_POWER_BY_STAGE = {1: 0, 2: 5, 3: 25, 4: 56, 5: 114, 6: 179}
     #: Flag clear: the receiver drew a sender whose byte was 25 or less with
@@ -1339,8 +1355,16 @@ class DM20:
     MENU_LABEL = "DM20 (20th Anniversary)"
     PACKET_COUNT = 10
     EOL = 0b1110          # 0xE end-of-line marker on packets 3..A
-    DEFAULT_VERSION = 1
-    VERSION_RANGE = (1, 5)
+    DEFAULT_VERSION = 0
+    #: **Versions A-E go out as 0-4** (owner, 2026-11-23): humulos's Copy Get
+    #: table names each code's Version, and those codes send A-E as 0-4.
+    #: `devices.json` says so too, and a saved pet is moved by
+    #: `utils.device_numbering`.
+    VERSION_RANGE = (0, 4)
+    #: No index on this roster names two species, so the index alone finds the
+    #: Digimon and the version is never spent as a roster filter: an outsider
+    #: announces 0 as well, and that must not narrow the search to Version A.
+    INDEX_NAMES_THE_DIGIMON = True
     #: **Ten, measured on the device** -- and ten for every Digimon on the
     #: line, whatever its stage. This was 5, on a DCom note rather than a
     #: reading; before that the removed DM20.json said 4. Neither was ever
@@ -1418,18 +1442,29 @@ class DM20:
     MAX_INDEX = 0xFF      # 8 bits
     MAX_POWER = 0xFF      # 8 bits
     MAX_SHOT = 0x3F       # 6 bits each
-    #: How many attack sprites the Ver.20th actually has -- ids 0-43 on the
-    #: wire, 1-44 in the module. The field is six bits wide and would carry
-    #: up to 62, but a value past the bank names nothing the device can draw.
-    #: The two limits are separate and `shot_to_wire` applies both.
+    #: **The Ver.20th numbers its own 46 sprites, 0-45, and they are 46 of the
+    #: Pendulum Ver.20th's 117 pictures, in the same order.** Entry w is the
+    #: picture (the PEN20's number, 0-116) the DM20 draws for wire value w;
+    #: Omnipet's id for it is that + 1, in the shared 117-sprite `atk/` that
+    #: both 20th modules and the global `assets/atk` hold. `shot_to_wire` and
+    #: `shot_from_wire` translate through it.
     #:
-    #: The count is the module's own `atk/` folder, which holds the device's
-    #: sprites and nothing else. It was renumbered into a contiguous run by
-    #: `utilities/claude/renumber_atk_sprites.py`; before that the folder
-    #: carried the **Digital Monster Color's** ids, gaps and all, because
-    #: that is what the global `assets/atk` is numbered by and what the
-    #: module was written against.
-    SHOT_COUNT = 44
+    #: From BladeSabre's DM20 captures against the PEN20_ATTACK_INDEX sheet's
+    #: DigiROMs for the 63 Digimon on both rosters (2026-11-12): the two agree
+    #: for 0-27 and then fit one increasing run -- 28->29, 30->31, 31->32,
+    #: 32->33, 34->36, 36->39, 37->40, 38->41, 39->42, 40->47, 41->48,
+    #: 43->51, 45->54. The places that run leaves open are the official
+    #: guide's 44 drawings (29, 30 -> 30; 35 -> 37; 42 -> 49; 44 -> 53), and 19
+    #: lies inside the stretch the two agree on. **33 -> 34 is inferred**:
+    #: it can only be 34 or 35, the guide does not draw it and only
+    #: SkullMammon sends it, whose strong shot Omnipet once had as picture 34.
+    #: No Ver.20th Digimon sends 19 or 44.
+    #:
+    #: This was a 44-sprite bank (the guide's), numbered 0-43 by closing up
+    #: its gaps, so from wire 19 on the module sent one or two too low.
+    SHOT_BANK = (tuple(range(0, 28))
+                 + (29, 30, 31, 32, 33, 34, 36, 37, 39, 40, 41, 42, 47, 48, 49, 51, 53, 54))
+    SHOT_COUNT = 46
     #: Neither 20th line carries a stage either, and its parser puts a Child
     #: on the opponent the way PENX's does. It changes nothing today -- not
     #: one index on this roster names two Digimon, so the stage filter never
@@ -1482,9 +1517,10 @@ class PEN20:
     DAMAGE_LIMIT = 4
     ATTACK_ANIMATION = "paired"
     #: Unlike DM20's module, PEN20's keeps the weak shot in `atk_main` and the
-    #: strong one in `atk_alt`, as the DMX does. The module's sprites were
-    #: re-read from Digimon Researcher's video of every Ver.20th Digimon
-    #: training (2026-10-15, utilities/PEN20/video), and put this way round.
+    #: strong one in `atk_alt`, as the DMX does: Shot_W (packet 3) and Shot_S
+    #: (packet 4). The module's ids are the PEN20_ATTACK_INDEX sheet's + 1
+    #: (2026-11-12), which agreed with every training Digimon Researcher's
+    #: video showed clearly (2026-10-15, utilities/PEN20/video).
     WEAK_SHOT_FIELD = "atk_main"
     #: The tag battles' critical, as DM20's (owner, 2026-11-10: "this also
     #: applies for PEN20"): the module's own crit bank, named by `atk_alt_2`.
@@ -1512,12 +1548,17 @@ class PEN20:
     ATTRIBUTE_ADVANTAGE_ON_POWER = True
     MAX_SHOT = 0xFF       # 8 bits each
     #: How many attack sprites the Pendulum Ver.20th actually has -- ids
-    #: 0-107 on the wire, 1-108 in the module. Its field is eight bits and
+    #: 0-116 on the wire, 1-117 in the module. Its field is eight bits and
     #: would carry up to 254, so the bank is much the tighter limit here.
-    #: Same story as DM20's: the folder held the Digital Monster Color's
-    #: numbering until `utilities/claude/renumber_atk_sprites.py` closed the
-    #: gaps.
-    SHOT_COUNT = 108
+    #:
+    #: 117, from the PEN20_ATTACK_INDEX sheet and the DigiROMs it records
+    #: (utilities/PEN20/attack_sheet, 2026-11-12): every Digimon that battles
+    #: sends the sheet's weak and strong ids. The module's folder had 108 of
+    #: them closed up into a run by `renumber_atk_sprites.py`, so from file 20
+    #: on `shot_to_wire` sent one or more too low; it now holds all 117 at
+    #: sprite + 1 (the global `assets/atk` pictures) and saved pets are moved
+    #: across by `utils.atk_numbering`.
+    SHOT_COUNT = 117
     #: Neither 20th line carries a stage either, and its parser puts a Child
     #: on the opponent the way PENX's does. It changes nothing today -- not
     #: one index on this roster names two Digimon, so the stage filter never
@@ -2120,22 +2161,57 @@ class TWIN:
     The Event's header has since been read (the outcome, the device, the
     check: TWIN_RESEARCH "Both sides"), and an Event Communication with a
     real Twin runs on it (`battle/dcom/twin_event.py`, from the Specials
-    hub); the battle's turns are still unread.
+    hub).
 
-    What the device does in a battle is documented, and waits here for a
-    wire to carry it (nhoko's guide; `utilities/TWIN/TWIN_RESEARCH.md`):
-    6 HP each; Single/Super/Double/Hyper cost 1/2/3/4; the outcome weighs
-    the B-mash count, the species' 強さ, the Va>Vi>Da>Va triangle and a
-    Strength bonus in four bands (0-3 / 4-7 / 8-11 / 12-15, sizes
-    unpublished); a hit can leave the defender in Panic, 5 points likelier
-    against an unfavourable attribute. A Twin battles only another Twin.
+    **The battle is read too (2026-11-20): `battle/sim/twin_wire.py`**, one
+    engine for every path -- the four-packet header (P4's middle byte is
+    the side's battle power), then one packet a side a turn (the shot in
+    the low two bits, the opener's rolled hit in bit 2), 6 HP, damage
+    1/2/3/4, every battle on record replayed in `tests/unit/battle/
+    test_twin_wire.py`. Its adapter link is `battle/dcom/twin_battle.py`,
+    its WiFi-Com side `wificom/twin_toy.py`. The battle power and the
+    roll's attribute and ceiling were derived from every capture on
+    2026-11-24 (`twin_wire.battle_power`, `twin_wire.hit_chance`).
+
+    **A battle format since 2026-11-24, and the one fought a turn at a
+    time** (`TURN_BASED`): no PacketExchange and no wire layout in
+    WIRE_FORMATS -- every path that assumes one finished exchange checks
+    `turn_based()` and hands the battle to `battle/twin_live.py`, whose
+    `TwinLiveBattle` the battle screen waits on turn by turn, a charge
+    before each (DCom, WiFi-Com); Versus builds the whole battle up front.
     """
     NAME = "TWIN"
     DISPLAY_NAME = "TWIN (Digimon Twin L / R)"
     MENU_LABEL = "TWIN (Digimon Twin)"
+    #: The opener's roll, `hit_rate` over the two P4 bytes: +10 with the
+    #: attribute advantage, -10 against. INFERENCE (2026-11-24): the Digimon
+    #: Mini's measured rule (DMM.ATTRIBUTE_ADVANTAGE); the four Twin-against-
+    #: Twin battles on record are too few to tell 0 from 20 (TWIN_RESEARCH).
+    ATTRIBUTE_ADVANTAGE = 10
+    #: **99, not 100.** INFERENCE (2026-11-24): the Twin missed an adapter
+    #: sending power 0 once in 48 turns (Database capture 865), which a
+    #: ceiling of 100 forbids; 99 is the least change that allows it, and the
+    #: ceiling PENC's manual states.
+    MAX_HIT_RATE = 99
     #: Six hit points each side (nhoko's guide). The TWIN module's
     #: `battle_global_hit_points` is this number.
     FIXED_HP = 6
+    #: Fought a turn at a time: a header, then one packet a side a turn,
+    #: each turn charged first. See `turn_based`.
+    TURN_BASED = True
+    #: The charge before every turn (ui/minigames/twin_charge.py): presses
+    #: in one two-second window, the counter stopping at 99.
+    MINIGAME = "Command"
+    CHARGE_SCALE = "taps"
+    MAX_CHARGE = 99
+    #: L and R (devices.json). The header claims one by its L bit.
+    VERSION_RANGE = (1, 2)
+    #: The four shots are the ladder's four: 1 weak, 2 strong, 3 two weak, 4
+    #: two strong (weak `atk_main`, strong `atk_alt`, as the module has them).
+    ATTACK_ANIMATION = "ladder"
+    #: No more turns than HP allows: each turn hits one side for 1-4, so 11
+    #: at most (5 + 5 + the last).
+    MAX_ROUNDS = 11
     #: Single, Super, Double and Hyper cost 1, 2, 3 and 4 (nhoko's guide):
     #: each value is its own damage, which is what an adventure battle on a
     #: line with no constants already charges.
@@ -2183,6 +2259,7 @@ VERSION_RANGES = {
     'DMC': DMC.VERSION_RANGE,
     'PENC': PENC.VERSION_RANGE,
     'DMXW': DMXW.VERSION_RANGE,
+    'TWIN': TWIN.VERSION_RANGE,
 }
 
 
@@ -2198,7 +2275,7 @@ VERSION_RANGES = {
 #: layout read across (`IC` and `utilities/IC/protocol.txt`), so selecting
 #: it is how the first iC-to-iC exchange gets recorded, not a claim that
 #: the layout is settled. It also needs infrared: see `IC.DCOM_OP`.
-BATTLE_FORMATS = ('DMOG', 'PENOG', 'DMM', 'IC', 'DM20', 'PEN20', 'DMX',
+BATTLE_FORMATS = ('DMOG', 'PENOG', 'DMM', 'IC', 'TWIN', 'DM20', 'PEN20', 'DMX',
                   'PENZ', 'DMC', 'PENC', 'DMXW')
 
 #: Device lines the protocol menu shows before they have a battle format, by
@@ -2211,7 +2288,6 @@ UPCOMING_LINES = {
     'PENPROG': 'PENPROG (Progress)',
     'PENX': 'PENX (Pendulum X)',
     'ACCEL': 'ACCEL (Digimon Accel)',
-    'TWIN': 'TWIN (Digimon Twin)',
     'XWM': 'XWM (Mini Xros Wars)',
 }
 
@@ -2219,7 +2295,7 @@ UPCOMING_LINES = {
 #: until it has a battle format DCom records what a Twin sends (see
 #: CAPTURE_FORMATS), and anywhere else choosing it says it is not ready
 #: rather than falling back to another line's battle.
-OFFERED_UPCOMING = ('TWIN',)
+OFFERED_UPCOMING = ()
 
 #: Lines DCom can record but not battle: a code is known to make the device
 #: start an exchange, and nothing is known of what it sends back. Kept out
@@ -2290,6 +2366,7 @@ def versus_protocol(battle_format: str):
         'PENZ': BattleProtocol.DMX_BS,
         'DMC': BattleProtocol.DMC_BS,
         'DMXW': BattleProtocol.DMC_BS,
+        'TWIN': BattleProtocol.TWIN_BS,
     }.get(canonical_format(battle_format), BattleProtocol.DM20_BS)
 
 
@@ -2324,7 +2401,22 @@ def get_constants(protocol_name: str):
         'DMOG': DMOG, 'PENOG': PENOG, 'DMM': DMM, 'IC': IC,
         'DM20': DM20, 'PEN20': PEN20,
         'DMX': DMX, 'PENZ': PENZ, 'DMC': DMC, 'PENC': PENC, 'DMXW': DMXW,
+        'TWIN': TWIN,
     }.get(canonical_format(protocol_name))
+
+
+def turn_based(battle_format) -> bool:
+    """Whether *battle_format* is fought a turn at a time over the link
+    (TWIN): no single exchange settles it, so PacketExchange, get_wire and
+    the replayed-log paths do not apply (battle/twin_live.py does)."""
+    limits = get_constants(battle_format or "") if battle_format else None
+    return bool(getattr(limits, "TURN_BASED", False))
+
+
+#: The battle formats one exchange settles: every one but those fought a
+#: turn at a time (`turn_based`). PacketExchange, get_wire, the versus
+#: simulator and the replayed DCom/WiFiCom paths serve these.
+EXCHANGE_FORMATS = tuple(name for name in BATTLE_FORMATS if not turn_based(name))
 
 
 def fixed_hp(protocol_name: str) -> int:
@@ -2534,6 +2626,8 @@ def module_versions_for_wire(battle_format: str, wire_version):
     if wire_version is None:
         return None
     limits = get_constants(battle_format)
+    if limits is not None and getattr(limits, 'INDEX_NAMES_THE_DIGIMON', False):
+        return None
     mapping = getattr(limits, 'VERSION_MAP', None) if limits else None
     if mapping:
         found = [module for module, wire in mapping.items()

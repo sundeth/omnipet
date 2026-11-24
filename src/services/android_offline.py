@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core import constants, pet_stats
 from models.event_clock import EventClock
 from services.android_pet_rules import AndroidPetRules
-from utils import ailments, sleep_rules
+from utils import ailments, care_rules, sleep_rules
 
 
 class OfflinePet(AndroidPetRules):
@@ -111,6 +111,8 @@ class OfflinePet(AndroidPetRules):
             if self.state == 'nap' and not self.should_sleep():
                 self.state = 'idle'
                 self.sleep_start_time = None
+                # The DM20's lights nap: the lights come on (GamePet).
+                self.lights_off = False
             return
         if self.state != 'nap' or not getattr(self, 'sleep_start_time', None):
             return
@@ -134,6 +136,52 @@ class OfflinePet(AndroidPetRules):
                 self.dp = self.energy
             self.state = 'idle'
             self.sleep_start_time = None
+            # Every device: the lights come on at the wake time.
+            self.lights_off = False
+
+    def update_bedtime(self):
+        """GamePet.sleep_at_bedtime (no tired look here): the bedtime of a
+        pet whose light is off (or that has none) puts it to sleep with no
+        call; the call of the others runs in update_care_mistakes. When the
+        bedtime ends, the light of a pet awake in the dark comes on."""
+        if self.stage <= 0 or self.state in ('dead', 'dying'):
+            return
+        window = self.should_sleep()
+        was = getattr(self, '_rt_in_window', None)
+        self._rt_in_window = window
+        if window and self.state in ('moving', 'idle', 'tired'):
+            if sleep_rules.bedtime_state(self, self.world.get_module(self.module)) == 'nap':
+                self.answer_call('sleep')
+                self.answer_bedtime()
+                self.set_state('nap')
+        elif not window and self.state == 'tired':
+            self.state = 'idle'
+        if was and not window and self.state != 'nap':
+            self.lights_off = False
+
+    def answer_call(self, call_type):
+        """GamePet.answer_call's bedtime branch: the lights off before the
+        call ran out pay the module's answered-call Reliability."""
+        module = self.world.get_module(self.module)
+        if call_type != 'sleep' or not (getattr(module, 'reliability_answering_call', 0) or
+                                        getattr(module, 'reliability_ignoring_call', 0)):
+            return False
+        pending = (self.should_sleep()
+                   and self.care_sleep_mistake_timer < module.sleep_care_mistake_timer
+                   and not getattr(self, '_reliability_sleep_call_resolved', False))
+        if pending:
+            self._reliability_sleep_call_resolved = True
+            self.care_sleep_mistake_timer = 0
+            self._apply_reliability_event('reliability_answering_call')
+        return pending
+
+    def answer_bedtime(self):
+        """GamePet.answer_bedtime: a late wake time walks back an hour."""
+        module = self.world.get_module(self.module)
+        if (self.should_sleep() and not getattr(self, '_wake_delay_answered', False)
+                and self.care_sleep_mistake_timer < module.sleep_care_mistake_timer):
+            sleep_rules.earlier(self)
+            self._wake_delay_answered = True
 
     def die(self, late=0.0):
         # A death route may take the pet instead (GamePet._die).
@@ -159,7 +207,13 @@ class OfflinePet(AndroidPetRules):
         One call is one update() tick of *minutes*: a single minute, or the
         batch the foreground had not applied when the checkpoint was taken.
         """
+        if getattr(self, 'frozen', False):
+            # Cold Mode (GamePet.update): the minutes pass it by.
+            self._rt_last_minute += minutes
+            self._last_age_date = self.world.now.date()
+            return
         self.check_wake_up()
+        self.update_bedtime()
         # GamePet.update: a death save runs on the clock, ahead of the minute.
         if getattr(self, 'dying', False):
             self.update_death_save(minutes * 60)
@@ -174,6 +228,7 @@ class OfflinePet(AndroidPetRules):
             # Time in this form, and the pet's life, run asleep and awake alike.
             self.form_minutes = (getattr(self, 'form_minutes', 0) or 0) + minutes
             self.life_minutes = (getattr(self, 'life_minutes', 0) or 0) + minutes
+            care_rules.update_baby_hour(self, self.world.get_module(self.module), minutes, self.world.now)
         # GamePet.update: the hour's Vital Values before the evolution check.
         if minute_number // 60 > (minute_number - minutes) // 60 and self.state not in ('nap', 'dead'):
             self.update_vital_values_gain()
@@ -188,6 +243,9 @@ class OfflinePet(AndroidPetRules):
         elif self.state == 'nap' and getattr(self.world.get_module(self.module), 'count_evolution_while_sleeping', True):
             self._evol_minutes += minutes
             self.update_evolution()
+        # GamePet.update: the Twin's Strength drains through the night.
+        if self.state == 'nap' and getattr(self.world.get_module(self.module), 'care_needs_decay_while_sleeping', False):
+            self.update_needs(minutes)
         # GamePet.update: the Mini's untreated ailment counts on asleep.
         if self.state == 'nap' and getattr(self.world.get_module(self.module), 'care_ailment_timer_while_sleeping', False):
             ailments.tick_timers(self, False)
@@ -224,9 +282,9 @@ class OfflineWorld:
         self.generation = snapshot['generation']
         self.pet_list = [OfflinePet(p, self) for p in snapshot['pets']]
         for key in ('poop_list', 'unlocks', 'traited', 'generations', 'gcell_fragments', 'quests',
-                    'friends', 'digidex', 'friend_event_pending'):
+                    'friends', 'digidex', 'friend_event_pending', 'event_progress'):
             setattr(self, key, copy.deepcopy(snapshot.get(
-                key, [] if key not in ('unlocks', 'friends', 'generations') else {})))
+                key, [] if key not in ('unlocks', 'friends', 'generations', 'event_progress') else {})))
         self.sleep_time = snapshot.get('sleep_time')
         self.wake_time = snapshot.get('wake_time')
         self.xai = snapshot['xai']
@@ -397,10 +455,10 @@ class OfflineWorld:
                 before = self.event
                 from utils.event_utils import scheduled_event
                 EventClock.tick(self, lambda: EventClock.choose(self.pet_list, self.modules, self.xai, self.rng,
-                                                                self.friends),
+                                                                self.friends, self.event_progress),
                                 self.choose_friend, self.rng,
                                 lambda: scheduled_event(self.pet_list, self.modules, self.now, self.rng,
-                                                        self.friends))
+                                                        self.friends, self.event_progress))
                 if self.event is not None and self.event is not before:
                     self.event_until = boundary + 60
                     self.notice(None, 'event', 'An event is waiting', self.event.name,

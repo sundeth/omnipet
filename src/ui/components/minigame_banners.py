@@ -518,12 +518,12 @@ class ImpactBanner:
         key = ("impact", self.names, s)
         parts = player.cache.get(key)
         if parts is None:
-            from utils.asset_utils import image_load
+            from utils.asset_utils import image_load, ui_sprite_path
             parts = []
             n, d = self.SKULL_DOTS, self.DOT
             box = pygame.Rect(self.SKULL_X, self.SKULL_Y, n * d, n * d)
             for name in self.names:
-                art = image_load(f"assets/ui/Combat_{name}_1.png").convert()
+                art = image_load(ui_sprite_path(f"Combat_{name}")).convert()
                 ground = tuple(art.get_at((box.x - 3, box.centery)))[:3]
                 dots = [[None] * n for _ in range(n)]
                 for j in range(n):

@@ -14,7 +14,7 @@ Writes <OutDir>/<MODULE>.txt (the report) and <OutDir>/editor_report.json
 any module has a load error or an [Error] line.
 #>
 param(
-    [string[]]$Modules = @("D-3","DM20","DMC","DMGZ","DMH","DMM","DMOG","DMRV","DMX","DMXW",
+    [string[]]$Modules = @("D-3","DM20","DMC","DMGZ","DMH","DMM","DMOG","DMVR","DMX","DMXW",
                            "DW1","IC","PEN20","PENC","PENGZ","PENOG","PENZ","VB","VBE","VH"),
     [string]$OutDir = "",
     [string]$Exe = "E:\Omnipet Module Editor\OmnipetModuleEditor\bin\Release\OmnipetModuleEditor.exe",

@@ -56,10 +56,6 @@ class SceneTutorial:
     STEP_SET_CALL_SIGN = "set_call_sign"
     STEP_ADD_COINS = "add_coins"  # Add coins to player
 
-    #: The shop branch's way through SceneConnect: the one button of each of
-    #: these views it goes on by (the rest are disabled while it runs).
-    CONNECT_PATH_BUTTONS = {"main_menu": "shop_button", "shop": "modules_button"}
-
     def __init__(self) -> None:
         """Initialize the tutorial scene."""
         self.background = WindowBackground(True)
@@ -96,10 +92,6 @@ class SceneTutorial:
         self.waiting_for_action = None  # Action name we're waiting for
         self.wait_frames = 0
         self.tutorial_complete = False
-        # When True, the player is locked on the module download: back/cancel
-        # is swallowed so they can't leave the shop mid-download.  Cleared when
-        # the download finishes.
-        self._download_lock = False
         
         # Focus timing - wait for focus fade-in before showing dialog
         self.focus_delay_frames = int(game_globals.configuration.frame_rate * 0.4)  # 0.4 second delay
@@ -156,7 +148,7 @@ class SceneTutorial:
         # Animate professor moving left, swap sprite
         self.steps.append((self.STEP_CALLBACK, self._move_professor_left))
         self.steps.append((self.STEP_WAIT_FRAMES, int(game_globals.configuration.frame_rate * 1.5)))
-        self.steps.append((self.STEP_SPRITE_REPLACE, ("professor", "assets/Professor2.png")))
+        self.steps.append((self.STEP_SPRITE_REPLACE, ("professor", "assets/ui/tutorial/professor2.png")))
         
         # Show Agumon sprite
         self.steps.append((self.STEP_CALLBACK, self._show_agumon))
@@ -211,13 +203,13 @@ class SceneTutorial:
         
         self.steps.append((self.STEP_DIALOG, ["This is the Status Menu!"]))
         
-        # Focus on pet list and wait for focus to complete - dialog at BOTTOM
+        # Focus on pet list (the strip along the foot) - dialog at TOP
         self.steps.append((self.STEP_FOCUS_WAIT, self._focus_pet_list))
-        self.steps.append((self.STEP_DIALOG, ["At the top you can change between pets once you have more than 1"]))
+        self.steps.append((self.STEP_DIALOG_TOP, ["At the bottom you can change between pets once you have more than 1"]))
         
-        # Switch focus to basic info (Region 2) - dialog at TOP
+        # Switch focus to basic info (the plate under the title) - dialog at BOTTOM
         self.steps.append((self.STEP_FOCUS_WAIT, self._focus_basic_info))
-        self.steps.append((self.STEP_DIALOG_TOP, ["Here you can find basic information like name and age"]))
+        self.steps.append((self.STEP_DIALOG, ["Here you can find basic information like name and age"]))
         
         # Switch focus to care info (left column of Region 3) - dialog at TOP
         self.steps.append((self.STEP_FOCUS_WAIT, self._focus_care_info))
@@ -382,7 +374,8 @@ class SceneTutorial:
         self.steps.append((self.STEP_FOCUS_OFF, None))
         self.steps.append((self.STEP_WAIT_FRAMES, self.focus_delay_frames // 2))
         
-        self.steps.append((self.STEP_DIALOG, ["Enter the Dummy Charge Training"]))
+        self.steps.append((self.STEP_DIALOG, ["This is the Training Menu! Each tile is a minigame.",
+                                               "Let's start with the Dummy."]))
         
         # Setup training mode BEFORE user clicks - this enables TutorialDummyTraining
         self.steps.append((self.STEP_CALLBACK, self._setup_training_phase))
@@ -457,59 +450,48 @@ class SceneTutorial:
                                                "Some forms even require specific times of day!"]))
         
         # ===== PART 9: Battling =====
-        self.steps.append((self.STEP_DIALOG, ["Agumon is now strong enough to battle, let's try the Adventure Mode!"]))
-        
+        self.steps.append((self.STEP_DIALOG, ["Agumon is now strong enough to battle, let's go on an adventure!"]))
+
         # Focus on battle menu
         self.steps.append((self.STEP_FOCUS_WAIT, self._focus_battle_menu))
         self.steps.append((self.STEP_CALLBACK, self._enable_battle_menu_selection))
         self.steps.append((self.STEP_UNBLOCK_INPUT, None))
         self.steps.append((self.STEP_WAIT_ACTION, "enter_battle"))
-        
-        # ===== Battle Scene =====
+
+        # ===== Battle Scene: the tabs =====
         self.steps.append((self.STEP_SCENE_SWITCH, "battle"))
         self.steps.append((self.STEP_BLOCK_INPUT, None))
-        
+
         # Turn off focus from previous scene
         self.steps.append((self.STEP_FOCUS_OFF, None))
         self.steps.append((self.STEP_WAIT_FRAMES, self.focus_delay_frames // 2))
-        
-        self.steps.append((self.STEP_DIALOG, ["This is the Battle Menu!",
-                                               "Here you can battle, jogress and do armor evolutions!",
-                                               "Let's enter the tutorial's Adventure Mode."]))
-        
-        # Focus on adventure mode button
+
+        self.steps.append((self.STEP_DIALOG, ["This is the Battle Menu! Its tabs hold every kind of battle.",
+                                               "ADVENTURE has your modules' journeys; ARENA, the online seasons.",
+                                               "LINK battles friends and real devices.",
+                                               "Let's open the tutorial's adventure."]))
+
+        # Focus on the Tutorial's card on the ADVENTURE tab
         self.steps.append((self.STEP_FOCUS_WAIT, self._focus_adventure_mode))
         self.steps.append((self.STEP_CALLBACK, self._enable_adventure_selection))
         self.steps.append((self.STEP_UNBLOCK_INPUT, None))
         self.steps.append((self.STEP_WAIT_ACTION, "select_adventure"))
-        
-        # Turn off focus after selection
+
+        # ===== The adventure's screen: FIGHT =====
         self.steps.append((self.STEP_FOCUS_OFF, None))
         self.steps.append((self.STEP_BLOCK_INPUT, None))
-        
-        # Focus on Go button
-        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_go_button))
-        self.steps.append((self.STEP_DIALOG, ["Select GO"]))
-        self.steps.append((self.STEP_CALLBACK, self._enable_go_selection))
-        self.steps.append((self.STEP_UNBLOCK_INPUT, None))
-        self.steps.append((self.STEP_WAIT_ACTION, "select_go"))
-        
-        # Turn off focus after selection
-        self.steps.append((self.STEP_FOCUS_OFF, None))
-        self.steps.append((self.STEP_BLOCK_INPUT, None))
-        
-        # Focus on Fight button
+
         self.steps.append((self.STEP_FOCUS_WAIT, self._focus_fight_button))
-        self.steps.append((self.STEP_DIALOG, ["Select Fight"]))
+        self.steps.append((self.STEP_DIALOG, ["Each area of the trail holds its battles. Select FIGHT!"]))
         self.steps.append((self.STEP_CALLBACK, self._enable_fight_selection))
         self.steps.append((self.STEP_UNBLOCK_INPUT, None))
         self.steps.append((self.STEP_WAIT_ACTION, "select_fight"))
-        
+
         # Turn off focus and let battle play out with input unblocked for charge phase
         self.steps.append((self.STEP_FOCUS_OFF, None))
         # Note: Keep input unblocked so player can participate in charge minigame
         self.steps.append((self.STEP_WAIT_ACTION, "battle_complete"))
-        
+
         # ===== Back to Main Game after Battle =====
         self.steps.append((self.STEP_SCENE_SWITCH, "maingame"))
         self.steps.append((self.STEP_BLOCK_INPUT, None))
@@ -526,67 +508,53 @@ class SceneTutorial:
                                                "Modules are the core of *Omnipet*.",
                                                "They contain everything needed to play!",
                                                "Let's get your first module from the Shop."]))
-        
-        # Focus on connect button - focus appears here after the message
-        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_connect_menu))
-        self.steps.append((self.STEP_DIALOG, ["Enter the Connect Menu."]))
-        self.steps.append((self.STEP_CALLBACK, self._enable_connect_menu_selection))
+
+        # Focus on the Shop icon - focus appears here after the message
+        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_shop_menu))
+        self.steps.append((self.STEP_DIALOG, ["Enter the Shop."]))
+        self.steps.append((self.STEP_CALLBACK, self._enable_shop_menu_selection))
         self.steps.append((self.STEP_UNBLOCK_INPUT, None))
-        self.steps.append((self.STEP_WAIT_ACTION, "enter_connect"))
-        
-        # ===== Connect Scene =====
-        self.steps.append((self.STEP_SCENE_SWITCH, "connect"))
-        self.steps.append((self.STEP_CALLBACK, self._check_shop_available))
+        self.steps.append((self.STEP_WAIT_ACTION, "enter_shop"))
+
+        # ===== Shop Scene: the front =====
+        self.steps.append((self.STEP_SCENE_SWITCH, "shop"))
         self.steps.append((self.STEP_BLOCK_INPUT, None))
-        
+
         # Turn off focus from previous scene
         self.steps.append((self.STEP_FOCUS_OFF, None))
         self.steps.append((self.STEP_WAIT_FRAMES, self.focus_delay_frames // 2))
-        
-        self.steps.append((self.STEP_DIALOG, ["This is the Connect Menu!",
-                                               "Here you can battle friends, join arenas, and shop!"]))
-        
-        self.steps.append((self.STEP_DIALOG, ["Your first module is free!",
-                                               "After that, you earn Coins by battling, evolving pets, and finding secrets!"]))
-        
-        # Focus on shop button
-        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_shop_button))
-        self.steps.append((self.STEP_CALLBACK, self._enable_shop_selection))
+
+        self.steps.append((self.STEP_DIALOG, ["This is the Shop!",
+                                               "Omninet sells modules, items, minigames and backgrounds."]))
+        if game_globals.is_free_mode():
+            self.steps.append((self.STEP_DIALOG, ["In Free Mode every module is free!"]))
+        else:
+            self.steps.append((self.STEP_DIALOG, ["Your first module is free!",
+                                                   "After that, you earn Coins by battling, evolving pets, and finding secrets!"]))
+
+        # Focus on Omninet's door
+        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_omninet_door))
+        self.steps.append((self.STEP_DIALOG, ["Enter Omninet's shop."]))
+        self.steps.append((self.STEP_CALLBACK, self._enable_omninet_door))
         self.steps.append((self.STEP_UNBLOCK_INPUT, None))
-        self.steps.append((self.STEP_WAIT_ACTION, "enter_shop"))
-        
-        # Turn off focus after selection
+        self.steps.append((self.STEP_WAIT_ACTION, "enter_omninet"))
+
+        # ===== Omninet's MODULES shelf =====
         self.steps.append((self.STEP_FOCUS_OFF, None))
         self.steps.append((self.STEP_BLOCK_INPUT, None))
-        
-        # Focus on modules button
-        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_modules_button))
-        self.steps.append((self.STEP_CALLBACK, self._enable_modules_selection))
+
+        # The module bought downloads at once: the player stays in the shop
+        # (the way out is refused) until it is installed.
+        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_module_shelf))
+        self.steps.append((self.STEP_DIALOG, ["Choose your first module, pick wisely!",
+                                               "Then press GET on its card. It installs right away."]))
+        self.steps.append((self.STEP_CALLBACK, self._enable_module_choice))
         self.steps.append((self.STEP_UNBLOCK_INPUT, None))
-        self.steps.append((self.STEP_WAIT_ACTION, "view_modules"))
-        
-        # Turn off focus after selection
+        self.steps.append((self.STEP_WAIT_ACTION, "install_module"))
+
+        # Turn off focus after the install
         self.steps.append((self.STEP_FOCUS_OFF, None))
-        
-        self.steps.append((self.STEP_DIALOG, ["Choose your first module, pick wisely!"]))
-        
-        # Wait for purchase
-        self.steps.append((self.STEP_UNBLOCK_INPUT, None))
-        self.steps.append((self.STEP_WAIT_ACTION, "purchase_module"))
-        
-        # Focus on download button and lock the player in: they bought the
-        # module, now they must download it.  Back/cancel is swallowed so they
-        # can't leave the shop until the download finishes (cleared when the
-        # download_module action fires).
-        self.steps.append((self.STEP_FOCUS_WAIT, self._focus_download_button))
-        self.steps.append((self.STEP_CALLBACK, self._enable_download_selection))
-        self.steps.append((self.STEP_CALLBACK, self._lock_input_for_download))
-        self.steps.append((self.STEP_UNBLOCK_INPUT, None))
-        self.steps.append((self.STEP_WAIT_ACTION, "download_module"))
-        
-        # Turn off focus after download
-        self.steps.append((self.STEP_FOCUS_OFF, None))
-        
+
         self.steps.append((self.STEP_BLOCK_INPUT, None))
         self._build_tutorial_ending_steps()
 
@@ -613,7 +581,7 @@ class SceneTutorial:
         """Show professor sprite at center bottom."""
         # Professor appears at center, bottom aligned with pet area (around y=160 in base)
         self.professor_sprite.show_at_bottom_aligned(
-            "assets/Professor1.png",
+            "assets/ui/tutorial/professor1.png",
             center_x=120,
             bottom_y=180,
             scale=1.0
@@ -636,7 +604,7 @@ class SceneTutorial:
         
         # Load Agumon temporarily to get its height
         from utils.asset_utils import image_load
-        agumon_img = image_load("assets/Agumon.png")
+        agumon_img = image_load("assets/ui/tutorial/agumon.png")
         if agumon_img:
             agumon_height = agumon_img.get_height()
             agumon_y = prof_bottom_y - agumon_height
@@ -644,7 +612,7 @@ class SceneTutorial:
             agumon_y = 120
         
         self.extra_sprite.show(
-            "assets/Agumon.png",
+            "assets/ui/tutorial/agumon.png",
             x=140,
             y=agumon_y,
             scale=1.0,
@@ -652,9 +620,9 @@ class SceneTutorial:
         )
     
     def _load_tutorial_module(self):
-        """Load the tutorial module from assets/Tutorial."""
+        """Load the tutorial module from assets/tutorial."""
         try:
-            module_folder = "assets/Tutorial"
+            module_folder = "assets/tutorial"
             if os.path.exists(os.path.join(module_folder, "module.json")):
                 self.tutorial_module = GameModule(module_folder)
                 # Register the module in the global registry
@@ -791,41 +759,35 @@ class SceneTutorial:
         self.expected_menu_index = 4
     
     def _focus_pet_list(self):
-        """Focus on the pet list component in Status scene."""
-        # Pet list spans full width, height=44, starts at y=7
-        self.focus.focus_on(0, 7, 240, 44)
+        """Focus on the party strip in Status scene."""
+        self.focus.focus_on(*self._scene_rect("get_pet_list_rect", fallback=(4, 182, 232, 42)))
     
     def _focus_basic_info(self):
-        """Focus on basic info area (Region 2) in Status scene."""
-        # Region 2: from pet_list_height+10 (54) to region1_end+71 (125)
-        # This covers name, stage, age labels
-        # Full width of content area
-        self.focus.focus_on(0, 54, 240, 71)
+        """Focus on the plate with the name, stage and age in Status scene."""
+        self.focus.focus_on(*self._scene_rect("get_basic_info_rect", fallback=(4, 26, 232, 54)))
     
     def _focus_care_info(self):
-        """Focus on care info area (left column of Region 3) in Status scene."""
-        # Region 3: 125 to 197
-        # Left half of region 3 (margin=12, column_width~=103)
-        self.focus.focus_on(12, 125, 103, 72)
+        """Focus on the care column in Status scene."""
+        self.focus.focus_on(*self._scene_rect("get_care_info_rect", fallback=(4, 84, 116, 96)))
     
     def _focus_battle_info(self):
-        """Focus on battle info area (right column of Region 3) in Status scene."""
-        # Region 3: 125 to 197
-        # Right half of region 3 (x = margin + column_width + gap = 12 + 103 + 10 = 125)
-        self.focus.focus_on(125, 125, 103, 72)
+        """Focus on the battle column in Status scene."""
+        self.focus.focus_on(*self._scene_rect("get_battle_info_rect", fallback=(120, 84, 116, 96)))
     
     def _focus_exit_button(self):
-        """Focus on the EXIT button in Status scene's pet list."""
-        # Pet list is at y=7, height=44
-        # EXIT button: x = 240 - margin(24) - width(40) - 2 = 174, y=7
-        # Height should match the button, not full pet list
-        self.focus.focus_on(174, 7, 42, 44)
+        """Focus on the frame's EXIT button in Status scene."""
+        self.focus.focus_on(*self._scene_rect("get_exit_button_rect", fallback=(188, 0, 48, 20)))
     
-    def _inventory_rect(self, getter, *args, fallback=None):
-        """A part of the inventory where it is drawn (TutorialInventory's
-        get_*_rect: the reworked inventory, UI rework 3.0), else *fallback*."""
+    def _scene_rect(self, getter, *args, fallback=None):
+        """A part of the embedded scene where it is drawn, in base 240
+        coordinates (the tutorial subclasses' get_*_rect: the reworked
+        scenes, UI rework 3.0), else *fallback*."""
         method = getattr(self.embedded_scene, getter, None)
-        return tuple(method(*args)) if method else fallback
+        rect = method(*args) if method else None
+        return tuple(rect) if rect else fallback
+
+    # The inventory's (TutorialInventory)
+    _inventory_rect = _scene_rect
 
     def _focus_item_list(self):
         """Focus on the item list in Inventory scene."""
@@ -848,61 +810,55 @@ class SceneTutorial:
             self._inventory_rect("get_second_item_rect", fallback=(0, 81, 156, 31)),
             self._inventory_rect("get_use_button_rect", 1, fallback=(158, 134, 80, 23)),
         ])
-    
+
     def _focus_dummy_training(self):
-        """Focus on the dummy training button in Training scene."""
-        # Buttons at start_x=36, start_y=25, size=54x54
-        # Dummy is always the first button
-        self.focus.focus_on(36, 25, 54, 54)
-    
+        """Focus on the Dummy's tile in the Training scene (TutorialTraining)."""
+        self.focus.focus_on(*self._scene_rect("get_dummy_training_rect", fallback=(8, 28, 53, 74)))
+
     def _focus_battle_menu(self):
         """Focus on the Battle menu icon (menu item 3, top row fourth)."""
         self._focus_menu_icon(3)
         self.expected_menu_index = 3
-    
+
     def _focus_adventure_mode(self):
-        """Focus on the Adventure Mode button in battle scene."""
-        # Adventure button: x=21, y=120, width=199, height=34 (from adventure_view.py)
-        # Use smaller height (24) to prevent clicking exit button below at y=157
-        # Note: positioning mode is already set in _switch_to_scene
-        self.focus.focus_on(21, 120, 199, 24)
-    
-    def _focus_go_button(self):
-        """Focus on the GO button in battle scene."""
-        # GO button position from adventure_module_selection_view.py: (179, 43, 52, 55)
-        # Note: positioning mode is already set in _switch_to_scene
-        runtime_globals.game_console.log(f"[SceneTutorial] _focus_go_button called, current focus state={self.focus.state}")
-        self.focus.focus_on(179, 43, 52, 55)
-        runtime_globals.game_console.log(f"[SceneTutorial] After focus_on, focus state={self.focus.state}")
-    
+        """Focus on the Tutorial's card on the Battle scene's ADVENTURE tab."""
+        self.focus.focus_on(*self._scene_rect("get_adventure_button_rect", fallback=(4, 97, 115, 62)))
+
     def _focus_fight_button(self):
-        """Focus on the Fight button in battle scene."""
-        # Fight button in adventure_area_selection_view.py: x=9, y=198, width=145, height=25
-        # Note: positioning mode is already set in _switch_to_scene
-        self.focus.focus_on(9, 198, 145, 25)
-    
-    def _focus_connect_menu(self):
-        """Focus on the Connect menu icon (menu item 8, bottom row fourth)."""
+        """Focus on FIGHT on the Tutorial's adventure screen."""
+        self.focus.focus_on(*self._scene_rect("get_fight_button_rect", fallback=(4, 142, 232, 36)))
+
+    def _focus_shop_menu(self):
+        """Focus on the Shop icon (menu item 8, bottom row fourth)."""
         self._focus_menu_icon(8)
         self.expected_menu_index = 8
-    
-    def _focus_shop_button(self):
-        """Focus on the Shop button in connect scene main menu."""
-        # Main menu: Shop button at left side, bottom row
-        # Position: left_button_x=17, bottom_row_y=145, size 95x74
-        self.focus.focus_on(17, 145, 95, 74)
-    
-    def _focus_modules_button(self):
-        """Focus on the Modules button in shop."""
-        # Shop view: Modules button at col1_x=17, row1_y=35, size 90x62
-        self.focus.focus_on(17, 35, 90, 62)
-    
-    def _focus_download_button(self):
-        """Focus on the Download button in module detail."""
-        # Module detail view: Download/Buy button at right side, bottom
-        # Position: x=150, y=202, size 80x28
-        self.focus.focus_on(150, 202, 80, 28)
-    
+
+    def _skip_pill_base(self):
+        """The touch SKIP pill in the embedded scene's base 240 coordinates
+        (x, y, right, bottom), or None when it is not shown: a highlight
+        stops short of it, or a tap meant for it would skip the tutorial."""
+        manager = getattr(self.embedded_scene, "ui_manager", None)
+        if manager is None or not self._skip_overlay._is_touch():
+            return None
+        pill = self._skip_overlay._rect()
+        scale = manager.ui_scale or 1
+        x, y = (pill.x - manager.ui_offset_x) / scale, (pill.y - manager.ui_offset_y) / scale
+        return (x, y, x + pill.w / scale, y + pill.h / scale)
+
+    def _focus_omninet_door(self):
+        """Focus on Omninet's door on the Shop's front, short of the touch
+        SKIP pill over its right end."""
+        pill = self._skip_pill_base()
+        room = pill[0] - 6 if pill else None
+        self.focus.focus_on(*self._scene_rect("get_omninet_door_rect", room, fallback=(8, 26, 228, 42)))
+
+    def _focus_module_shelf(self):
+        """Focus on the MODULES shelf inside: the chosen module's card (its
+        GET) and the list under it, below the touch SKIP pill."""
+        pill = self._skip_pill_base()
+        below = pill[3] + 6 if pill else None
+        self.focus.focus_on(*self._scene_rect("get_goods_rect", below, fallback=(4, 49, 232, 173)))
+
     def _setup_training_phase(self):
         """Setup training phase callbacks."""
         if self.embedded_scene:
@@ -1042,88 +998,59 @@ class SceneTutorial:
         self.notify_action("enter_battle")
     
     def _enable_adventure_selection(self):
-        """Enable selecting adventure mode in battle scene."""
-        runtime_globals.game_console.log("[SceneTutorial] Enabling adventure selection")
+        """Let the Tutorial's card open its adventure (Battle scene's tabs)."""
         if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_adventure_selection'):
             self.embedded_scene.set_allow_adventure_selection(True, callback=self._on_adventure_selected)
         else:
             runtime_globals.game_console.log("[SceneTutorial] WARNING: Could not enable adventure selection - embedded_scene missing or no method")
-    
+
     def _on_adventure_selected(self):
-        """Called when adventure mode is selected."""
-        runtime_globals.game_console.log("[SceneTutorial] Adventure selected, notifying action")
+        """Called when the Tutorial's adventure screen opened."""
         self.notify_action("select_adventure")
-    
-    def _enable_go_selection(self):
-        """Enable selecting GO button in battle scene."""
-        runtime_globals.game_console.log("[SceneTutorial] Enabling GO selection")
-        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_go_selection'):
-            self.embedded_scene.set_allow_go_selection(True, callback=self._on_go_selected)
-        else:
-            runtime_globals.game_console.log("[SceneTutorial] WARNING: Could not enable GO selection - embedded_scene missing or no method")
-    
-    def _on_go_selected(self):
-        """Called when GO is selected."""
-        self.notify_action("select_go")
-    
+
     def _enable_fight_selection(self):
-        """Enable selecting Fight button in battle scene."""
+        """Let FIGHT start the battle on the Tutorial's adventure screen."""
         if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_fight_selection'):
             self.embedded_scene.set_allow_fight_selection(True, callback=self._on_fight_selected)
-    
+
     def _on_fight_selected(self):
-        """Called when Fight is selected."""
-        self.notify_action("select_fight")
-        # Setup battle complete callback after fight starts
+        """Called when the battle started."""
+        # The battle's end is hooked before the step can wait on it
         if self.embedded_scene and hasattr(self.embedded_scene, 'set_on_battle_complete'):
             self.embedded_scene.set_on_battle_complete(self._on_battle_complete)
-    
+        self.notify_action("select_fight")
+
     def _on_battle_complete(self):
         """Called when the battle is complete."""
         self.notify_action("battle_complete")
-    
-    def _enable_connect_menu_selection(self):
-        """Enable selecting the connect menu from main game."""
-        # Connect is menu index 8 (bottom row, 4th icon) — see
-        # SceneMainGame: `elif index == 8: self.start_connect()`.
-        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_menu_selection'):
-            self.embedded_scene.set_allow_menu_selection(True, allowed_index=8, callback=self._on_connect_menu_selected)
-    
-    def _on_connect_menu_selected(self, index):
-        """Called when connect menu is selected."""
-        self.notify_action("enter_connect")
-    
-    def _enable_shop_selection(self):
-        """Enable selecting shop button in connect scene."""
-        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_shop_selection'):
-            self.embedded_scene.set_allow_shop_selection(True, callback=self._on_shop_selected)
-    
-    def _on_shop_selected(self):
-        """Called when shop is selected."""
-        self.notify_action("enter_shop")
-    
-    def _enable_modules_selection(self):
-        """Enable selecting modules button in shop."""
-        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_modules_selection'):
-            self.embedded_scene.set_allow_modules_selection(True, callback=self._on_modules_selected)
-    
-    def _on_modules_selected(self):
-        """Called when modules tab is selected."""
-        self.notify_action("view_modules")
-    
-    def _enable_download_selection(self):
-        """Enable selecting download button for a module."""
-        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_download_selection'):
-            self.embedded_scene.set_allow_download_selection(True, callback=self._on_download_selected)
 
-    def _lock_input_for_download(self):
-        """Lock the player on the shop until the module download completes."""
-        self._download_lock = True
-    
-    def _on_download_selected(self):
-        """Called when download is selected."""
-        self.notify_action("download_module")
-    
+    def _enable_shop_menu_selection(self):
+        """Enable selecting the Shop from main game."""
+        # The Shop is menu index 8 (bottom row, 4th icon): SceneMainGame's
+        # start_connect opens "shop".
+        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_menu_selection'):
+            self.embedded_scene.set_allow_menu_selection(True, allowed_index=8, callback=self._on_shop_menu_selected)
+
+    def _on_shop_menu_selected(self, index):
+        """Called when the Shop icon is selected."""
+        self.notify_action("enter_shop")
+
+    def _enable_omninet_door(self):
+        """Let Omninet's door open (TutorialShop)."""
+        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_enter'):
+            self.embedded_scene.set_allow_enter(True, callback=self._on_omninet_entered)
+
+    def _on_omninet_entered(self):
+        self.notify_action("enter_omninet")
+
+    def _enable_module_choice(self):
+        """Let a module be got; the tutorial goes on once it is installed."""
+        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_goods'):
+            self.embedded_scene.set_allow_goods(True, callback=self._on_module_installed)
+
+    def _on_module_installed(self):
+        self.notify_action("install_module")
+
     def _check_modules_for_shop(self):
         """Check if player has modules and build appropriate tutorial steps."""
         has_modules = len(runtime_globals.game_modules) > 1  # More than just Tutorial module
@@ -1136,16 +1063,6 @@ class SceneTutorial:
             # No modules, add shop tutorial steps
             self._build_shop_tutorial_steps()
             self._advance_step()
-    
-    def _check_shop_available(self):
-        """No-op placeholder.
-
-        Previously bounced the player to SceneError when no internet was
-        detected.  The shop view itself surfaces an offline message, so
-        the tutorial now always continues into the shop instead of
-        derailing into an error scene when modules aren't installed.
-        """
-        return
     
     def _complete_tutorial(self):
         """Mark tutorial as complete and transition to next scene."""
@@ -1169,17 +1086,18 @@ class SceneTutorial:
         from scenes.tutorial_scenes.tutorial_inventory import TutorialInventory
         from scenes.tutorial_scenes.tutorial_training import TutorialTraining
         from scenes.tutorial_scenes.tutorial_battle import TutorialBattle
-        from scenes.scene_connect import SceneConnect
-        
+        from scenes.tutorial_scenes.tutorial_shop import TutorialShop
+
+        # The scenes the game opens (UI rework 3.0), each under the tutorial
         scene_classes = {
             "maingame": TutorialMainGame,
             "status": TutorialStatus,
             "inventory": TutorialInventory,
             "training": TutorialTraining,
             "battle": TutorialBattle,
-            "connect": SceneConnect
+            "shop": TutorialShop,
         }
-        
+
         # Theme mapping for each scene
         scene_themes = {
             "maingame": "GRAY",
@@ -1187,9 +1105,9 @@ class SceneTutorial:
             "inventory": "BLUE",
             "training": "GREEN",
             "battle": "RED",
-            "connect": "RED_DARK_VARIANT"
+            "shop": "ORANGE",
         }
-        
+
         scene_class = scene_classes.get(scene_name)
         if scene_class:
             self.embedded_scene = scene_class()
@@ -1352,10 +1270,6 @@ class SceneTutorial:
         self.professor_sprite.update()
         self.extra_sprite.update()
         
-        # Detect connect/shop progress (embedded SceneConnect has no tutorial
-        # notification hooks, so we poll its state instead).
-        self._update_connect_phase_progress()
-
         # Handle waiting states
         if self.wait_frames > 0:
             self.wait_frames -= 1
@@ -1461,11 +1375,11 @@ class SceneTutorial:
             self.skip_tutorial()
             return True
 
-        # The shop branch follows SceneConnect forward only (main menu, shop,
-        # its modules, the download): back/cancel would move it back or out
-        # of the tutorial with the tutorial's Digimon as the party. START
-        # (skip) still works.
-        if (self._download_lock or self.embedded_scene_name == "connect") and event_type in ("B", "CANCEL"):
+        # The shop branch goes forward only (in through Omninet's door, a
+        # module got and installed): back/cancel would move it back or out of
+        # the tutorial with the tutorial's Digimon as the party. START (skip)
+        # still works.
+        if self.embedded_scene_name == "shop" and event_type in ("B", "CANCEL"):
             if hasattr(runtime_globals, 'game_sound') and runtime_globals.game_sound:
                 runtime_globals.game_sound.play("cancel")
             return True
@@ -1507,10 +1421,6 @@ class SceneTutorial:
         if self.waiting_for_action:
             if self.embedded_scene and hasattr(self.embedded_scene, 'handle_event'):
                 self.embedded_scene.handle_event(event)
-            # SceneConnect has no hooks, so its progress is polled; poll it now
-            # too, or a second press before the next frame (A twice on SHOP)
-            # reaches the next view before the tutorial knows it got there.
-            self._update_connect_phase_progress()
             return True
         
         # Pass to embedded scene if input not blocked
@@ -1520,65 +1430,6 @@ class SceneTutorial:
         
         return True  # Always consume events in tutorial
     
-    def _update_connect_phase_progress(self):
-        """Advance the shop tutorial by polling the embedded SceneConnect.
-
-        The connect step embeds the real SceneConnect (not a tutorial
-        subclass), so the set_allow_* notification hooks no-op.  Instead we
-        watch its current view and the player's module state and fire the
-        matching action when each milestone is reached:
-
-            enter_shop      → SceneConnect shows the "shop" view
-            view_modules    → SceneConnect shows the "shop_modules" view
-            purchase_module → the player has acquired a module (purchases set)
-            download_module → an owned module is now installed on disk
-        """
-        if self.embedded_scene_name != "connect" or not self.embedded_scene:
-            return
-        # The branch goes main menu -> SHOP -> MODULES -> a module: any other
-        # button of those two menus (WiFi, Arena, Items ...) and each view's
-        # own way back or out would leave the step the tutorial waits on.
-        # They are disabled every frame, as the views rebuild them on every
-        # change. In the module list everything but its Back stays: browsing
-        # it (and a detail's back-to-list) is the step.
-        current = getattr(self.embedded_scene, 'current_view', None)
-        keep = self.CONNECT_PATH_BUTTONS.get(getattr(self.embedded_scene, 'current_view_name', None))
-        for name, button in (vars(current).items() if current is not None else ()):
-            if not name.endswith('_button') or not hasattr(button, 'set_enabled'):
-                continue
-            if name in ('back_button', 'exit_button') or (keep and name != keep):
-                if button.enabled:
-                    button.set_enabled(False)
-        # Once the module is bought the step is its Download, highlighted on
-        # the detail page: the detail's back-to-list would take it away.
-        if self.waiting_for_action == "download_module" and current is not None:
-            to_list = getattr(current, '_on_detail_back', None)
-            for component in getattr(current, 'detail_components', None) or []:
-                if (to_list is not None and getattr(component, 'on_click_callback', None) == to_list
-                        and getattr(component, 'enabled', False)):
-                    component.set_enabled(False)
-
-        action = self.waiting_for_action
-        if not action:
-            return
-
-        view = getattr(self.embedded_scene, 'current_view_name', None)
-
-        if action == "enter_shop":
-            if view == "shop":
-                self.notify_action("enter_shop")
-        elif action == "view_modules":
-            if view == "shop_modules":
-                self.notify_action("view_modules")
-        elif action == "purchase_module":
-            purchases = getattr(game_globals, 'purchases', None)
-            if purchases and len(purchases.modules) > 0:
-                self.notify_action("purchase_module")
-        elif action == "download_module":
-            if navigation_utils.has_installed_owned_modules():
-                self._download_lock = False
-                self.notify_action("download_module")
-
     def notify_action(self, action_name: str):
         """Called by embedded scenes or callbacks to notify tutorial of completed actions."""
         runtime_globals.game_console.log(f"[SceneTutorial] notify_action: {action_name}, waiting_for: {self.waiting_for_action}")

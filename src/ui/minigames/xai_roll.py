@@ -5,7 +5,7 @@ AUTO_STOP_MS; a shutter closes over it and opens on the face it landed on.
 
 The look (minigame rework, 2026-11-07; the owner's review 2026-11-08: keep
 the Xai object's own background and shape, all seven faces are in Xai.png):
-the die is the original's, at its true 1x (assets/Xai.png is drawn in 2x2
+the die is the original's, at its true 1x (assets/minigames/excite/xai.png is drawn in 2x2
 blocks; assets/minigames/excite/xai_faces.png is its 28x24 faces in gentle
 tones, inside the shape only, built by utilities/claude/ui_rework/
 excite_punch/build_xai.py), drawn at a whole scale in the middle of the box

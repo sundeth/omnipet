@@ -3,8 +3,8 @@ iC: the Digivice iC's banners (the six iC games and RPM).
 
 READY, START and CLEAR! are the device's own screens, dot for dot (owner,
 2026-11-11: READY's animation "doesnt have the feel of the original"), read
-from the game's coloured copies of them (assets/ui/Combat_IC20Ready, Start,
-Clear: 32 x 32 dots, 6 pixels a dot, the owner's colours and his to
+from the game's coloured copies of them (assets/ui/combat/ic20_ready, start,
+clear: 32 x 32 dots, 6 pixels a dot, the owner's colours and his to
 recolour) and played as the device plays them (his recordings read frame by
 frame: utilities/IC/10.mp4 and 11.mp4, the 20X's games; IC 2 and IC 5, the
 charge of a 20X and a 10X; the 10X and the 20X show the same two pictures):
@@ -65,7 +65,7 @@ import pygame
 from core import runtime_globals
 from ui.components.minigame_banners import GLYPHS, WHITE, ease_back, ease_out, mix, trim
 from ui.fx_settings import flashy
-from utils.asset_utils import image_load, resolve_path
+from utils.asset_utils import image_load, resolve_path, ui_sprite_path
 
 KEY = (255, 0, 255)
 #: The iC's screens: its paper, the LCD's dot grid on it
@@ -327,10 +327,9 @@ def lamp(surface, s, x, y, colour, rim):
 
 
 # ---------------------------------------------------------------- the device's cards
-#: The iC's own full screens as the game keeps them (assets/ui, 240 square:
-#: the 32 x 32 LCD at 6 pixels a dot, 24 in from the edges, paper round it;
-#: the owner's colouring, and his to recolour: a card is read from its file)
-CARD = "assets/ui/Combat_{}_1.png"
+#: The iC's own full screens as the game keeps them (assets/ui/combat, 240
+#: square: the 32 x 32 LCD at 6 pixels a dot, 24 in from the edges, paper round
+#: it; the owner's colouring, and his to recolour: a card is read from its file)
 CARD_ORIGIN, CARD_DOT, CARD_DOTS = 24, 6, 32
 #: A card's word rows (first, last) and whether its letters are ink on the
 #: paper ("ink") or the paper showing through a band ("clear"): what a word
@@ -367,7 +366,7 @@ def card_dots(name):
     if name not in _dots:
         found = None
         try:
-            pic = image_load(CARD.format(name))
+            pic = image_load(ui_sprite_path(f"Combat_{name}"))
             half = CARD_DOT // 2
             ground = tuple(pic.get_at((0, 0)))[:3]
             rows = [[tuple(pic.get_at((CARD_ORIGIN + i * CARD_DOT + half, CARD_ORIGIN + j * CARD_DOT + half)))[:3]

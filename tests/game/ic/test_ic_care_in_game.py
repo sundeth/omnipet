@@ -173,7 +173,7 @@ class ICCareInGame(unittest.TestCase):
         """"Stomach" in the iC's visible_stats (owner, 2026-10-17): four fixed
         hearts hide a stomach of up to 15, so the hunger tooltip gives the
         fill as current/max. A module without it keeps the plain text."""
-        from scenes.scene_status import HUNGER_TOOLTIP
+        from ui.status_fields import HUNGER_TOOLTIP
         env = self.env
         dmc = next(p for p in self.gg.pet_list if p.module == "DMC")
         self.ic.stomach, self.ic.hunger = 15, 9
@@ -202,11 +202,15 @@ class ICCareInGame(unittest.TestCase):
         before = pet.reliability
         game = env.game("sleepmenu")
         env.frames(game, 3)
-        env.tap(game, game.scene.sleep_button.rect.center)
-        env.frames(game, 90)                  # the lights-off animation, then back to the game
+        # The strip's switch acts on the hand selection (the iC Digimon)
+        rocker = game.scene.rockers[-1]
+        self.assertEqual(game.scene.targets(rocker.index), [pet])
+        env.tap(game, rocker.rect.center)
+        env.frames(game, 3)                   # the scene stays open on the switch
         self.assertEqual(pet.state, "nap")
+        self.assertTrue(pet.lights_off)
         self.assertEqual(pet.reliability, before + 1)
-        self.assertEqual(self.rg.game_state, "game")
+        self.assertEqual(self.rg.game_state, "sleepmenu")
 
 
 if __name__ == "__main__":

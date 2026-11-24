@@ -15,10 +15,14 @@ answer) fed a Digimon of the format's native module, so its packets have the
 line's real layout, checksums and EOLs. ``serial.Serial`` is patched to
 refuse, and the view's ``time`` reads the harness's fake clock.
 
-Each format is played the way a player does it: the DCom view opens on the
-pet, the format's box is tapped in the protocol grid, the charge minigame is
-mashed while it runs, the exchange completes, the PvP battle scene plays the
-result and the game returns to the main scene. Each run must:
+Each format is played the way a player does it from the Battle scene's
+LINK tab (UI rework 3.0): the D-COM screen hands the chosen Digimon and line
+to the link screen (link_device_views.DComLinkView, its core DComView's own
+logic), which opens here directly on them; the charge minigame is mashed
+while it runs, the exchange completes, the PvP battle scene plays the result
+and the game returns to the main scene. (The D-COM screen itself, the line
+picked along its device row and the DigiXros chooser on the way, is
+test_battle_dcom.py's.) Each run must:
 
 * send one command, as the turn and signal letter the format's cable role uses;
 * hand the battle scene the exchange on the chosen format (skip_charge, the
@@ -32,7 +36,8 @@ result and the game returns to the main scene. Each run must:
 Every format is fought by a native pet (OEM) and by a VB pet (a module with
 no protocol: compatibility). Known defects are expectedFailure
 (tests/findings/battle.md): BAT-F2 (a press after the charge cancels the
-battle) and BAT-F8 (TWIN is still offered).
+battle) and BAT-F8 (TWIN is still offered). Ported 2026-11-21 from the old
+Connect scene (removed) to the Battle scene's D-COM screens.
 """
 import os
 import sys
@@ -62,15 +67,18 @@ class DComFakeDevice(unittest.TestCase):
         bf.FakeAdapter.device = None
 
     # ------------------------------------------------------------ the flow
-    def open_dcom(self, battle_format, player_module, device_module, seed=5):
-        """The DCom view open on a pet of *player_module*, a device of
-        *device_module* on the far side. Returns (game, pet, device)."""
+    def open_dcom(self, battle_format, player_module, device_module, seed=5, debug=False):
+        """The Battle scene's D-COM link screen open on a pet of
+        *player_module* and *battle_format* (as the D-COM screen hands them
+        over), a device of *device_module* on the far side. Returns (game,
+        pet, device)."""
         from battle.sim.dcom_battle_simulator import pet_to_digimon
         for name in {player_module, device_module} - {None}:
             if bf.installed(name) is None:
                 self.skipTest(f"{name} not installed")
         env = self.env
         bf.fresh(env, seed=seed, input_mode=env.rg.TOUCH_MODE)
+        env.gg.configuration.debug_mode = debug
         pet = bf.ensure_battle_record(bf.battle_pet(player_module))      # BAT-F1
         device = None
         if device_module:
@@ -79,13 +87,35 @@ class DComFakeDevice(unittest.TestCase):
         bf.set_party(env, [pet])
         bf.FakeAdapter.device = device
         bf.FakeAdapter.made = []
-        env.rg.scene_connect_initial_view = ("dcom", {"selected_pets": [pet]})
-        game = env.game("connect")
-        env.frames(game, 2)
-        view = game.scene.current_view
-        self.assertEqual(type(view).__name__, "DComView")
-        self.assertEqual(view.phase, "protocol_select", "no adapter found or connected")
+        env.rg.scene_battle_initial_view = ("dcom_link", {"selected_pets": [pet], "battle_format": battle_format,
+                                                          "port": "FAKE0"})
+        game = env.game("battle")
+        # (No frames yet: a line with no charge reaches the battle in a few.)
+        self.assertEqual(game.scene.current_view_name, "dcom_link")
+        core = game.scene.current_view.core
+        self.assertEqual(type(core).__name__, "DComView")
+        self.assertIsNotNone(core.dcom_selected_device, "no adapter found or connected")
         return game, pet, device
+
+    def open_front(self, debug=False):
+        """The D-COM screen (the line's choice) with a DMC pet, the adapter
+        found."""
+        if bf.installed("DMC") is None:
+            self.skipTest("DMC not installed")
+        env = self.env
+        bf.fresh(env, seed=5, input_mode=env.rg.TOUCH_MODE)
+        env.gg.configuration.debug_mode = debug
+        bf.set_party(env, [bf.ensure_battle_record(bf.battle_pet("DMC"))])
+        bf.FakeAdapter.made = []
+        env.rg.scene_battle_initial_view = ("dcom", {})
+        game = env.game("battle")
+        front = game.scene.current_view
+        for _ in range(300):
+            if front.state == "ready":
+                break
+            env.frames(game, 1)
+        self.assertEqual(front.state, "ready", "no adapter found")
+        return game, front
 
     def patched(self):
         import scenes.connect_views.dcom_view as dcom_view
@@ -93,19 +123,19 @@ class DComFakeDevice(unittest.TestCase):
                 patch.object(dcom_view, "time", bf.FakeClock(self.env))] + bf.no_real_serial()
 
     def charge_and_connect(self, game, battle_format, press_after_charge=False):
-        """Tap the format, mash its charge, wait for the exchange. Returns
-        the phases the DCom view went through."""
-        from scenes.scene_connect import SceneConnect
+        """Mash the format's charge, wait for the exchange. Returns the
+        phases the DCom view (the link screen's core) went through."""
+        from scenes.scene_battle import SceneBattle
         from harness import quiet
         env = self.env
-        view = game.scene.current_view
-        env.tap(game, bf.selector_cell_center(view.protocol_menu, battle_format))
-        env.frames(game, 1)
+        screen = game.scene.current_view
+        view = screen.core
+        self.assertEqual(view.battle_format, battle_format)
         phases = [view.phase]
         press = bf.CHARGE_PRESS.get(getattr(view.simulator, "minigame", "None"))
         charged = False
         for frame in range(CONNECT_FRAMES):
-            if not isinstance(game.scene, SceneConnect) or game.scene.current_view is not view:
+            if not isinstance(game.scene, SceneBattle) or game.scene.current_view is not screen:
                 break
             charging = view.minigame is not None and view.minigame.phase == "charge"
             charged = charged or charging
@@ -193,42 +223,80 @@ class DComFakeDevice(unittest.TestCase):
                 p.stop()
 
     # ------------------------------------------------------------ TWIN (BAT-06)
-    def test_choosing_twin_records_and_never_battles(self):
-        """TWIN is a capture line: choosing it in DCom never builds a battle,
-        however long the adapter is listened to."""
-        from battle.sim import protocol_constants
+    def test_a_twin_battle_is_fought_turn_by_turn(self):
+        """TWIN (2026-11-24): the header in the D-Com view, then the battle
+        screen keeps the adapter, plays the Command charge before every turn
+        and waits for the Twin's turn (battle/twin_live.py). The fake Twin
+        opens, and answers a turn ROM only once our charge has re-armed it
+        (the ROM sent straight after a turn is the Single kept ready)."""
+        from battle.sim import twin_wire
         from scenes.scene_battle_pvp import SceneBattlePvP
-        if "TWIN" in protocol_constants.BATTLE_FORMATS:
-            self.skipTest("TWIN has a battle format now")
-        patches = self.patched()
+        from scenes.scene_maingame import SceneMainGame
+        from harness import quiet
+        import battle.twin_live as twin_live
+        # The live battle's clock is the harness's too: real turns come 8 s
+        # or more apart, and a packet repeated sooner is a resend.
+        patches = self.patched() + [patch.object(twin_live, "time", bf.FakeClock(self.env))]
         for p in patches:
             p.start()
         try:
-            game, pet, _ = self.open_dcom("TWIN", "DMC", None)
-            menu = game.scene.current_view.protocol_menu
-            if "TWIN" not in [key for key, _, _ in menu.entries]:
-                return      # not offered at all: held back, as BAT-06 wants
-            self.charge_and_connect(game, "TWIN")
-            for _ in range(2500):           # past the 60 s window on the fake clock
-                self.assertNotIsInstance(game.scene, SceneBattlePvP)
+            game, pet, _ = self.open_dcom("TWIN", "TWIN", None)
+            twin = FakeTwin()
+            bf.FakeAdapter.device = twin
+            before = pet.pvp_battles
+            core = game.scene.current_view.core
+            # The header went out before the Twin was held to the adapter;
+            # the adapter repeats its ROM, so it is heard on the next cycle.
+            core._send_packets()
+            phases = self.charge_and_connect(game, "TWIN")
+            self.assertIsInstance(game.scene, SceneBattlePvP, (
+                phases, [a.commands for a in bf.FakeAdapter.made],
+                core.status_label.text, bf.battle_errors(self.env)))
+            encounter = game.scene.battle_encounter
+            live = encounter.turn_source
+            self.assertIsNotNone(live)
+            charges = 0
+            for frame in range(BATTLE_FRAMES):
+                if not isinstance(game.scene, SceneBattlePvP):
+                    break
+                if encounter.turn_charge is not None:
+                    charges += frame % bf.PRESS_EVERY == 0
+                    if frame % bf.PRESS_EVERY == 0:
+                        with quiet():
+                            game.scene.handle_event(("A", None))
                 self.env.frames(game, 1)
-            self.assertEqual(pet.pvp_battles, 0)
+            player = encounter.battle_player
+            self.assertIsInstance(game.scene, SceneMainGame, (
+                f"still fighting: {len(live.battle_log)} turn(s)", encounter.phase, player.phase,
+                player.turns, live.wants_shot, encounter.turn_charge, bf.FakeAdapter.made[-1].commands))
+            self.assertEqual(bf.battle_errors(self.env), [])
+            self.assertTrue(live.finished and live.failed is None)
+            self.assertEqual(len(live.battle_log), len(twin.side.turns), (
+                [(t.our_packet, t.their_packet, t.hit, t.our_hp, t.their_hp) for t in live.side.turns],
+                [(t.our_packet, t.their_packet, t.hit, t.our_hp, t.their_hp) for t in twin.side.turns],
+                bf.FakeAdapter.made[-1].commands))
+            self.assertEqual(live.winner, "us" if twin.side.winner == "them" else "them")
+            self.assertGreater(charges, 0, "no turn was charged")
+            self.assertEqual(pet.pvp_battles, before + 1)
+            adapter = bf.FakeAdapter.made[-1]
+            self.assertFalse(adapter.connected, "the adapter was left open")
+            self.assertTrue(all(twin_wire.parse_turn(c.split("-")[1])
+                                for c in adapter.commands[2:]), adapter.commands)    # two headers
         finally:
             for p in patches:
                 p.stop()
 
-    # Fixed 2026-10-13; kept as a regression test.
-    def test_twin_is_not_offered_in_the_dcom_grid(self):
-        """For 1.0 an unfinished line is not selectable in DCom either."""
+    def test_twin_is_offered_on_the_dcom_screen(self):
+        """TWIN is a battle format (2026-11-24; it was locked for 1.0)."""
+        from battle.sim import protocol_constants
         patches = self.patched()
         for p in patches:
             p.start()
         try:
-            game, _, _ = self.open_dcom("TWIN", "DMC", None)
-            menu = game.scene.current_view.protocol_menu
-            keys = [key for key, _, _ in menu.entries]
-            if "TWIN" in keys:
-                self.assertFalse(menu.enabled[keys.index("TWIN")], "TWIN can be chosen")
+            _game, front = self.open_front()
+            if "TWIN" in front.pick.lines:
+                self.assertIn("TWIN", front.pick.open, "TWIN cannot be chosen")
+            self.assertEqual(front.pick.open, set(protocol_constants.BATTLE_FORMATS) & set(front.pick.lines))
         finally:
             for p in patches:
                 p.stop()
@@ -255,6 +323,37 @@ class DComFakeDevice(unittest.TestCase):
         finally:
             for p in patches:
                 p.stop()
+
+
+class FakeTwin:
+    """A Digimon Twin held to the fake adapter: it opens (the adapter's
+    IC2 listens), sends its header, then a turn packet a turn with its own
+    roll (twin_wire.TwinSide). A turn ROM is answered every second time: the
+    first after each turn is the Single our link keeps ready while the turn
+    is charged, and the Twin is still charging too."""
+
+    def __init__(self, seed=11):
+        import random
+        from battle.sim import twin_wire
+        self.rng = random.Random(seed)
+        # Capture 513's Puppetmon, at 0 arrows: strong enough to finish soon.
+        self.side = twin_wire.TwinSide(28, True, 0xB2, "Vi", opens=True, rng=self.rng)
+        self.turn_roms = 0
+
+    def answer(self, command):
+        op, *packets = command.split("-")
+        if op != "IC2":
+            return "t"
+        if len(packets) == 4:
+            theirs = self.side.header()
+            self.side.take_header(packets)
+            return " ".join(f"r:{t} s:{o}" for t, o in zip(theirs, packets)) + " t"
+        self.turn_roms += 1
+        if self.side.finished or self.turn_roms % 2:
+            return "t"
+        mine = self.side.turn(self.rng.randrange(4))
+        self.side.take_turn(packets[0], our_packet=mine)
+        return f"r:{mine} s:{packets[0]} t"
 
 
 def _dcom_test(battle_format, compatibility):

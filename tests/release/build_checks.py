@@ -100,8 +100,8 @@ class Checks:
             v = grab("src/core/constants.py", name + r'\s*=\s*"([^"]+)"')
             if v and re.search(r"localhost|127\.0\.0\.1", v) and re.search(r"DISCORD_ENABLED\s*=\s*True", const):
                 self.add("BLD-04", "error", name, f"{v} while DISCORD_ENABLED is True")
-        if "DISCORD_BOT_URL" not in const and "DISCORD_BOT_URL" in (read(os.path.join(ROOT, "src", "scenes", "scene_connect.py")) or ""):
-            self.add("BLD-04", "error", "scene_connect.py DISCORD_BOT_URL", "constant does not exist; falls back to http://localhost:5000")
+        if "DISCORD_BOT_URL" not in const and "DISCORD_BOT_URL" in (read(os.path.join(ROOT, "src", "services", "discord_service.py")) or ""):
+            self.add("BLD-04", "error", "discord_service.py DISCORD_BOT_URL", "constant does not exist; falls back to http://localhost:5000")
         for flag in ("DISCORD_DEBUG", "DEBUG_SCALE"):
             for path in glob.glob(os.path.join(ROOT, "src", "**", "*.py"), recursive=True):
                 m = re.search(rf"^{flag}\s*=\s*True", read(path) or "", re.M)
@@ -123,13 +123,15 @@ class Checks:
         if offered:
             self.add("BAT-06", "error", "protocol menu",
                      f"{', '.join(offered)} selectable without a battle format; 1.0 holds unfinished lines back")
-        menu = read(os.path.join(ROOT, "src", "scenes", "connect_views", "main_menu_view.py")) or ""
+        # The WiFiCom battle's way in: the Battle scene's LINK tab (its
+        # WIFICOM tile; the Connect menu's button until 2026-11-21)
+        menu = read(os.path.join(ROOT, "src", "scenes", "battle_views", "battle_tabs_view.py")) or ""
         consts = read(os.path.join(ROOT, "src", "core", "constants.py")) or ""
         released = re.search(r"^WIFICOM_BATTLES_RELEASED\s*=\s*(\w+)", consts, re.M)
-        if "_on_wificom_selected" in menu:
+        if '"link:wificom"' in menu:
             if "WIFICOM_BATTLES_RELEASED" not in menu or not released:
-                self.add("BAT-07", "error", "main_menu_view WiFiCom button",
-                         "no release gate: it appears whenever wificom.dev credentials exist")
+                self.add("BAT-07", "error", "battle_tabs_view WIFICOM tile",
+                         "no release gate: WiFiCom battles are offered")
             elif released.group(1) != "False":
                 self.add("BAT-07", "error", "constants.WIFICOM_BATTLES_RELEASED",
                          f"is {released.group(1)}: 1.0 holds WiFi-Com battles back")

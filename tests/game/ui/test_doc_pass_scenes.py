@@ -3,15 +3,17 @@
 (utilities/claude/docs/archive/doc-pass-findings-2026-10-22.md), in the running game.
 
 (1, the first evolution cutscene, went with the scene on 2026-10-27.)
-7   A on a Library quest panel that can be claimed claims it
+7   A on a Library quest that can be claimed claims it
 8   a new day while the main screen or the Library stays open deals the
     day's quests
-22  BACK from the Discord pet selection returns to the main menu
-28  a full freezer box refuses another Digimon; the box label counts the boxes
-30  the Settings hints say LEFT/RIGHT for LEFT/RIGHT
-31  Secrets scrolls by the wheel and by its arrow buttons
-32  SELECT opens the Digidex FILTER (keys never reached the button)
+22  BACK from the Discord pet selection returns to the main menu (since
+    2026-11-21 the Battle scene's DISCORD screen: B returns to its LINK tab)
+30  the Library's hints say LEFT/RIGHT for LEFT/RIGHT
+31  Secrets scrolls by the wheel
 33  a stage-8 Digimon (DMX's Jesmon GX) shows on Status and in the Digidex
+(28, the full freezer box, is test_library_scene's freezer test since the
+Library of 2026-11-20; 32, the Digidex FILTER, went with the old Digidex: the
+new one jumps to a stage instead.)
 36  the Status Evolution Timer reads the evolution clock
 38  Data is "Data"; Next Evolution has a tooltip; a 4-digit trophy count
     shows 999; the Reliability tooltip gives the value; the wheel moves the
@@ -60,16 +62,15 @@ class DocPassScenes(unittest.TestCase):
         return pet
 
     # ------------------------------------------------------------ 7
-    def test_a_on_a_claimable_quest_panel_claims_it(self):
+    def test_a_on_a_claimable_quest_claims_it(self):
         from models.game_quest import GameQuest, QuestStatus, QuestType, RewardType
         quest = GameQuest("q-doc", "Win", "DMC", QuestType.BATTLE, 1, RewardType.TROPHY, 1, 1)
         quest.current_amount, quest.status = 1, QuestStatus.SUCCESS
         self.gg.quests = [quest]
         game = self.env.game("library")
         self.env.frames(game, 2)
-        panel = game.scene.quest_panels[0]
-        self.assertTrue(panel.focusable)
-        game.scene.ui_manager.set_focused_component(panel)
+        self.assertEqual(game.scene.view.key, "quests", "a reward waits: the Library opens on QUESTS")
+        self.assertEqual(game.scene.view.pane.focus, 0)
         self.env.press(game, "A")
         self.assertEqual(quest.status, QuestStatus.FINISHED)
 
@@ -98,81 +99,48 @@ class DocPassScenes(unittest.TestCase):
         self.assertEqual(self.gg.xai_date, datetime.date.today())
 
     # ------------------------------------------------------------ 22
-    def test_back_from_the_discord_pet_selection_opens_the_main_menu(self):
-        self.rg.scene_connect_initial_view = ("pet_selection", {"is_online_mode": True})
-        game = self.env.game("connect")
-        self.env.frames(game, 2)
-        self.assertEqual(type(game.scene.current_view).__name__, "PetSelectionView")
+    def test_back_from_the_discord_screen_opens_the_link_tab(self):
+        self.rg.scene_battle_initial_view = ("discord", {})
+        game = self.env.game("battle")
+        self.env.frames(game, 3)
+        self.assertEqual(game.scene.current_view_name, "discord")
         self.env.press(game, "B")
-        self.env.frames(game, 2)
-        view = game.scene.current_view
-        self.assertEqual(type(view).__name__, "MainMenuView")
-        self.assertIsNone(view.current_submenu, "the old arena submenu")
-
-    # ------------------------------------------------------------ 28
-    def test_a_full_freezer_box_refuses_another_digimon(self):
-        from models.game_freezer import BOX_CAPACITY
-        game = self.env.game("freezer")
-        self.env.frames(game, 2)
-        scene = game.scene
-        box = scene.freezer_pets[scene.current_freezer_page]
-        box.pets[:] = [self.make_pet("DMC", 3) for _ in range(BOX_CAPACITY)]
-        pet = self.gg.pet_list[0]
-        scene.mode = "party"
-        with patch.object(scene.party_grid, "get_selected_item", return_value=types.SimpleNamespace(data=pet)):
-            scene._on_menu_select(0)
-        self.assertIn(pet, self.gg.pet_list, "stays in the party")
-        self.assertEqual(len(box.pets), BOX_CAPACITY)
-        box.pets.pop()
-        with patch.object(scene.party_grid, "get_selected_item", return_value=types.SimpleNamespace(data=pet)):
-            scene._on_menu_select(0)
-        self.assertNotIn(pet, self.gg.pet_list)
-        self.assertIn(pet, box.pets, "a box with room takes it")
-        self.assertEqual(scene._box_label_text(), f"Box {scene.current_freezer_page + 1}/{len(scene.freezer_pets)}")
+        for _ in range(30):                 # B acts when its press ends (ui.press)
+            if game.scene.current_view_name != "discord":
+                break
+            self.env.frames(game, 1)
+        self.assertEqual(game.scene.current_view_name, "main_menu")
+        self.assertEqual(game.scene.current_view.tab, "link", "not back on LINK")
 
     # ------------------------------------------------------------ 30, 31
-    def secrets(self, input_mode):
-        self.env.reset(input_mode=input_mode)
-        game = self.env.game("settings")
-        self.env.frames(game, 2)
-        scene = game.scene
-        scene.unlockables_data = [{"name": "DMC", "icon": None, "all": [{}] * 9,
-                                   "unlocked": [{"name": f"secret{i}", "label": f"Secret {i}"} for i in range(9)]}]
-        scene.current_unlock_module_index = 0
-        scene.current_unlock_item_index = 0
-        with patch.object(scene, "_current_section_key", return_value="unlockables"), \
-                patch.object(scene, "_load_unlockables", lambda: None):
-            scene._clear_dynamic()
-            scene._build_unlockables_view()
-        return game, scene
-
-    def labels(self, scene):
-        return [getattr(c, "text", "") for c in scene._dynamic_components]
-
-    def test_the_settings_hints_name_left_and_right(self):
-        _, scene = self.secrets(self.rg.KEYBOARD_MODE if hasattr(self.rg, "KEYBOARD_MODE") else None)
-        texts = self.labels(scene)
-        self.assertIn("LEFT/RIGHT: Module", texts)
-        self.assertFalse([t for t in texts if t.startswith("L/R")])
+    def test_the_library_hints_say_left_right(self):
         import inspect
-        from scenes import scene_settingsmenu
-        self.assertNotIn('"L/R:', inspect.getsource(scene_settingsmenu))
+        from scenes import scene_library
+        from scenes.library_views import digidex, freezer, secrets, settings
+        for module in (scene_library, digidex, freezer, secrets, settings):
+            with self.subTest(module=module.__name__):
+                self.assertNotIn('"L/R:', inspect.getsource(module))
 
-    def test_secrets_scroll_by_the_wheel_and_the_arrows(self):
-        game, scene = self.secrets(self.rg.MOUSE_MODE)
-        with patch.object(scene, "_current_section_key", return_value="unlockables"):
-            scene.handle_event(("SCROLL", {"direction": "DOWN", "amount": 1}))
-            self.assertEqual(scene.current_unlock_item_index, 1)
-            scene.handle_event(("SCROLL", {"direction": "UP", "amount": 1}))
-            self.assertEqual(scene.current_unlock_item_index, 0)
-        self.assertTrue(scene._unlock_down_button.visible)
-        scene._unlock_down_button.on_click_callback()
-        scene._unlock_down_button.on_click_callback()
-        self.assertEqual(scene.current_unlock_item_index, 2)
-        scene._unlock_up_button.on_click_callback()
-        self.assertEqual(scene.current_unlock_item_index, 1)
-        shown = [lbl.text for lbl in scene._unlock_item_labels]
-        self.assertIn("Secret 1", shown)
+    def test_secrets_scroll_by_the_wheel(self):
+        from ui.components.library_view import TAB_KEYS
+        self.env.reset(input_mode=self.rg.MOUSE_MODE)
+        game = self.env.game("library")
+        self.env.frames(game, 2)
+        view = game.scene.view
+        view.open_tab(TAB_KEYS.index("secrets"))
+        self.env.frames(game, 12)
+        pane = view.pane
+        pane.m = next(i for i, m in enumerate(pane.mods) if len(m.unlocks) > pane.vis)
+        pane.top = 0
+        m = game.scene.ui_manager
+        inside = (m.ui_offset_x + int(120 * m.ui_scale), m.ui_offset_y + int(120 * m.ui_scale))
+        self.rg.game_input.mouse_position = inside
+        game.dispatch_input(("MOUSE_MOTION", {"pos": inside}))
+        game.dispatch_input(("SCROLL", {"direction": "DOWN", "amount": 1}))
+        self.assertGreater(pane.top, 0)
+        game.dispatch_input(("SCROLL", {"direction": "UP", "amount": 1}))
+        self.assertEqual(pane.top, 0)
+        self.assertEqual(self.env.error_logs(), [])
 
     # ------------------------------------------------------------ 33
     def test_a_stage_8_digimon_shows_on_status_and_in_the_digidex(self):
@@ -189,21 +157,6 @@ class DocPassScenes(unittest.TestCase):
         self.env.frames(game, 2)
         StatsPanel(pet)
         self.assertEqual(self.env.error_logs(), [])
-
-    # ------------------------------------------------------------ 32
-    def test_select_opens_the_digidex_filter_from_keys(self):
-        game = self.env.game("digidex")
-        for _ in range(400):
-            self.env.frames(game, 1)
-            if not game.scene._loading:
-                break
-        scene = game.scene
-        self.env.press(game, "A")                  # "All": the list
-        self.env.frames(game, 2)
-        self.assertEqual(scene.state, "list")
-        self.assertIsNone(scene.ui_manager.active_menu)
-        self.env.press(game, "SELECT")
-        self.assertIsNotNone(scene.ui_manager.active_menu, "FILTER was out of reach of the keys")
 
     # ------------------------------------------------------------ 36
     def test_the_evolution_timer_reads_the_evolution_clock(self):

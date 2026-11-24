@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""An online (Discord) battle through the real connect screens.
+"""An online (Discord) battle through the Battle scene's DISCORD screens.
 
 The owner (2026-10-21) linked two games, made a relay room on one and joined
 it from the other; both stopped at "Battle not available" with an empty
 "Your team" (the room screen never received the chosen pets). Here the game
-is driven from pet selection through the room screen, against an in-memory
+is driven from the DISCORD screen (link_net_views.DiscordScreen, its core
+the DiscordView; the team picked in its strip) through the VS screen
+(VersusScreen, its core the BattleConfirmView), against an in-memory
 copy of Omninet's relay (the same answers as omninet/routes/discord.py and
 GameRooms), with a second player scripted on the same relay link and
 handshake (battle/relay_link.py, battle/lan_battle.py), as host and as guest:
@@ -16,7 +18,9 @@ handshake (battle/relay_link.py, battle/lan_battle.py), as host and as guest:
   its seat with the players' names, and counts it like any connection
   battle; the game returns to the main scene.
 
-Checklist: BAT-04 (every battle mode works).
+Checklist: BAT-04 (every battle mode works). Ported 2026-11-21 from the old
+Connect scene (removed); test_battle_discord.py taps the same flow from the
+LINK tab.
 """
 import os
 import random
@@ -31,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "online"))
 import battle_flow as bf  # noqa: E402
-from online_ui import tap_button, tap_pet, view, wait_for  # noqa: E402
+from online_ui import wait_for  # noqa: E402
 
 BATTLE_FRAMES = 12000
 PLAYER_MODULE, PEER_MODULE = "DMC", "PENC"
@@ -120,7 +124,7 @@ class OnlineBattle(unittest.TestCase):
         cls.env = Env("240x240")
 
     def setUp(self):
-        from scenes.scene_connect import DiscordModule
+        from services.discord_service import DiscordModule
         self.relay = FakeRelay()
         relay = self.relay
 
@@ -146,8 +150,18 @@ class OnlineBattle(unittest.TestCase):
             delattr(self.env.rg, "pvp_battle_data")
 
     # ------------------------------------------------------------ the flow
+    def view(self, game):
+        """The Battle scene's view name (None on another scene)."""
+        return getattr(game.scene, "current_view_name", None)
+
+    def tap(self, game, view, key, frames=30):
+        rect = view.card_rect(key)
+        self.assertIsNotNone(rect, key)
+        self.env.tap(game, rect.center)
+        self.env.frames(game, frames)
+
     def open_rooms(self):
-        """The game on the room screen with two pets chosen."""
+        """The game on the DISCORD screen with two pets chosen."""
         env = self.env
         for name in (PLAYER_MODULE, PEER_MODULE):
             if bf.installed(name) is None:
@@ -156,16 +170,13 @@ class OnlineBattle(unittest.TestCase):
         pets = [bf.ensure_battle_record(bf.battle_pet(PLAYER_MODULE)),
                 bf.ensure_battle_record(bf.battle_pet(PLAYER_MODULE, stage=4))]
         bf.set_party(env, pets)
-        env.rg.scene_connect_initial_view = ("pet_selection", {"is_online_mode": True})
-        game = env.game("connect")
-        env.frames(game, 2)
-        selector = game.scene.current_view.pet_selector
-        for i in range(len(pets)):
-            tap_pet(env, game, selector, i)
-        tap_button(env, game, "CONFIRM")
-        self.assertEqual(view(game), "discord")
-        self.assertEqual(game.scene.current_view.selected_pets, pets,
-                         "the room screen did not get the chosen pets")
+        env.rg.scene_battle_initial_view = ("discord", {})
+        game = env.game("battle")
+        env.frames(game, 3)
+        self.assertEqual(self.view(game), "discord")
+        rooms = game.scene.current_view
+        self.assertEqual(rooms.strip.chosen, pets, "the party did not open chosen")
+        self.assertEqual(rooms.core.selected_pets, pets, "the room screen did not get the chosen pets")
         return game, pets
 
     def peer_pets(self):
@@ -186,8 +197,9 @@ class OnlineBattle(unittest.TestCase):
         from scenes.scene_battle_pvp import SceneBattlePvP
         from scenes.scene_maingame import SceneMainGame
         env, peer = self.env, self.peer
-        self.assertTrue(self.frames_until(game, lambda: view(game) == "battle_confirm", peer))
-        confirm = game.scene.current_view
+        self.assertTrue(self.frames_until(game, lambda: self.view(game) == "battle_confirm", peer))
+        vs = game.scene.current_view
+        confirm = vs.core
         self.assertIsNotNone(confirm.session, "no battle behind the confirmation")
         self.assertTrue(self.frames_until(
             game, lambda: confirm.session.state == "confirm" and peer.state == "confirm", peer),
@@ -197,7 +209,8 @@ class OnlineBattle(unittest.TestCase):
         self.assertEqual(confirm.session.opponent["name"], "Peer")
 
         record = [(p.battles, p.win, p.pvp_battles, p.pvp_wins) for p in pets]
-        tap_button(env, game, "START")
+        self.assertTrue(self.frames_until(game, lambda: vs.grid.cards and vs.grid.cards[0].key == "start", peer, 60))
+        self.tap(game, vs, "start")
         self.assertTrue(peer.press_start())
         self.assertTrue(self.frames_until(game, lambda: isinstance(game.scene, SceneBattlePvP), peer),
                         f"the battle never opened: {confirm.session.state} {confirm.session.error}")
@@ -231,13 +244,13 @@ class OnlineBattle(unittest.TestCase):
         env = self.env
         game, pets = self.open_rooms()
         rooms_view = game.scene.current_view
-        env.press(game, "A")                                    # Host Room
+        self.tap(game, rooms_view, "host")                      # HOST A ROOM
         self.assertTrue(wait_for(lambda: self.relay.rooms, 5), "no room was made")
         room_id = next(iter(self.relay.rooms))
         with self.relay.lock:
             self.assertEqual(self.relay.join(room_id, "Peer")[0], 200)
-        self.assertTrue(self.frames_until(game, lambda: view(game) == "battle_confirm", frames=300)
-                        or wait_for(lambda: rooms_view._discord_opponent_found, 3))
+        self.assertTrue(self.frames_until(game, lambda: self.view(game) == "battle_confirm", frames=300)
+                        or wait_for(lambda: rooms_view.core._discord_opponent_found, 3))
         self.peer = lan_battle.Session(self.relay.peer_link(room_id, "guest"), False,
                                        self.peer_pets(), name="Peer", game="test")
         self.fight(game, pets, is_host=True)
@@ -251,12 +264,11 @@ class OnlineBattle(unittest.TestCase):
         self.peer = lan_battle.Session(self.relay.peer_link(room_id, "host"), True,
                                        self.peer_pets(), name="Peer", game="test")
         rooms_view = game.scene.current_view
-        env.press(game, "DOWN")
-        env.press(game, "A")                                    # Browse Rooms
-        self.assertTrue(self.frames_until(game, lambda: rooms_view.available_rooms, frames=300),
+        self.tap(game, rooms_view, "again")                     # LOOK AGAIN: the room is new
+        self.assertTrue(self.frames_until(game, lambda: rooms_view.core.available_rooms
+                                          and "room:0" in [c.key for c in rooms_view.grid.cards], frames=300),
                         "the room list never came")
-        env.frames(game, 1)
-        rooms_view._on_room_select(0)                           # the listed room
+        self.tap(game, rooms_view, "room:0")                    # the listed room
         self.fight(game, pets, is_host=False)
 
     def test_cancel_goes_back_to_the_rooms(self):
@@ -267,14 +279,19 @@ class OnlineBattle(unittest.TestCase):
             room_id = self.relay.create("Peer")
         self.peer = lan_battle.Session(self.relay.peer_link(room_id, "host"), True,
                                        self.peer_pets(), name="Peer", game="test")
-        game.scene.current_view._join_room({"room_id": room_id, "host": "Peer"})
-        env.frames(game, 1)
-        self.assertEqual(view(game), "battle_confirm")
-        tap_button(env, game, "CANCEL")
-        self.assertEqual(view(game), "discord")
-        self.assertEqual(game.scene.current_view.selected_pets, pets)
-        self.assertEqual(game.scene.current_view.host_join_menu.options,
-                         ["Host Room", "Browse Rooms", "Back"])
+        game.scene.current_view.core._join_room({"room_id": room_id, "host": "Peer"})
+        env.frames(game, 2)
+        self.assertEqual(self.view(game), "battle_confirm")
+        vs = game.scene.current_view
+        self.assertTrue(self.frames_until(game, lambda: vs.grid.cards and vs.grid.cards[0].key == "cancel",
+                                          self.peer, 60))
+        self.tap(game, vs, "cancel")
+        env.frames(game, 2)
+        self.assertEqual(self.view(game), "discord")
+        rooms = game.scene.current_view
+        self.assertEqual(rooms.core.selected_pets, pets)
+        self.assertEqual(rooms.strip.chosen, pets, "the team is still chosen")
+        self.assertIn("host", [c.key for c in rooms.grid.cards], "back on the rooms")
         self.assertTrue(self.frames_until(game, lambda: self.peer.state == "closed", self.peer),
                         "the other player never heard the cancel")
 

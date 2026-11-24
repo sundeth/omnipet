@@ -2,7 +2,7 @@
 # ICMinigame (base for the Digivice iC's own minigames)
 #=====================================================================
 """The Digivice iC's own minigames, played from the training scene's Bonus
-list (scenes.scene_training.BONUS_MODES).
+list (training.training_modes.BONUS_MODES).
 
 They run the phases every minigame runs (training.Training): READY, then
 the charge -- here the minigame itself, in steps of its own -- then the
@@ -108,8 +108,8 @@ FLASH_GAP_MS = 334
 
 def get_panel(amount, factor):
     """The "P GET!" panel for *amount*, each art pixel *factor* pixels."""
-    get = image_load("assets/ic_get.png").convert_alpha()
-    digits = image_load("assets/ic_digits.png").convert_alpha()
+    get = image_load("assets/minigames/ic/get.png").convert_alpha()
+    digits = image_load("assets/minigames/ic/digits.png").convert_alpha()
     top, bottom = PANEL_ROWS
     panel = pygame.Surface((LCD * ART_DOT, (bottom - top) * ART_DOT))
     panel.fill(LCD_COLOUR)
@@ -275,7 +275,6 @@ class ICMinigame(ICReady, Training):
         self.step = None
         self.step_started = 0
         self._ready_started = None
-        self._art = {}
         self._pet_frames = {}
         self._sprites = {}
         self._variants = {}
@@ -485,34 +484,14 @@ class ICMinigame(ICReady, Training):
         x, y = self.at(0, 0)
         return pygame.Rect(x, y, LCD * self.dot(), LCD * self.dot())
 
-    def art(self, name):
-        """``assets/<name>.png`` at the LCD's scale, in its own colours."""
-        if name not in self._art:
-            image = image_load(f"assets/{name}.png").convert_alpha()
-            factor = self.dot() // ART_DOT
-            self._art[name] = pygame.transform.scale(
-                image, (image.get_width() * factor, image.get_height() * factor))
-        return self._art[name]
-
-    def blit_art(self, surface, name, col=0, row=0, x=0):
-        """Draw art with its top-left at dot (col, row), *x* art pixels further."""
-        px, py = self.at(col, row)
-        surface.blit(self.art(name), (px + x * self.dot() // ART_DOT, py))
-
     def sprite(self, name):
         """The game's 1x art ``assets/minigames/<GAME>/<name>.png`` at the
-        screen's scale, on a colour key (its canvas the old art's, so it
-        stands where that stood); the old art where there is none."""
+        screen's scale, on a colour key."""
         found = self._sprites.get(name)
         if found is None:
             s = self.scale()
-            try:
-                image = image_load(f"assets/minigames/{self.GAME}/{name}.png").convert_alpha()
-                factor = s
-            except (pygame.error, FileNotFoundError, OSError):
-                image = image_load(f"assets/{name}.png").convert_alpha()
-                factor = 2 * s
-            image = pygame.transform.scale(image, (image.get_width() * factor, image.get_height() * factor))
+            image = image_load(f"assets/minigames/{self.GAME}/{name}.png").convert_alpha()
+            image = pygame.transform.scale(image, (image.get_width() * s, image.get_height() * s))
             found = self._sprites[name] = keyed(image)
         return found
 
@@ -742,7 +721,7 @@ class ICMinigame(ICReady, Training):
 #: The 20X's own READY and START (the owner's videos, utilities/IC/10.mp4 at
 #: 55.5 s): READY's three notes a second apart, then START for half a
 #: second, the screens the Master Book prints (the animated sprite's
-#: assets/ui/Combat_IC20Ready_1.png, Combat_IC20Start_1.png). A stage
+#: assets/ui/combat/ic20_ready.png, Combat_IC20Start_1.png). A stage
 #: cleared shows CLEAR! (Combat_IC20Clear_1.png) with the success jingle
 #: first (10.mp4 at 66.7 s).
 READY_20X_MS = 3020

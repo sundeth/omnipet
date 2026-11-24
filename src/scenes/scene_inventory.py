@@ -208,6 +208,8 @@ class SceneInventory(BaseScene):
         from services.shop_image_cache import shop_image_cache
         sprite_name = meta.get('sprite_name') or ''
         candidates = [shop_item_icon_path(meta)]
+        if sprite_name:
+            candidates.append(os.path.join("assets", "items", os.path.splitext(sprite_name)[0].lower() + ".png"))
         for folder in (os.path.join("assets", "items"), meta.get('module_items_dir')):
             if sprite_name and folder:
                 candidates.append(os.path.join(folder, sprite_name))
@@ -775,7 +777,7 @@ class SceneInventory(BaseScene):
             self._consume(item)
             self._return_to_game()
             return
-        if gi.effect in ("evolve", "random_evolve"):
+        if gi.effect in ("evolve", "random_evolve", "timer_evolve"):
             targets = targets[:1]
         affected = [pet for pet in targets if item_effects.apply_pet_effect(gi, pet)]
         if not affected:
@@ -783,7 +785,7 @@ class SceneInventory(BaseScene):
             runtime_globals.game_console.log(f"[SceneInventory] {gi.name}: no selected pet took it")
             return
         self._show_notes(item_effects.finish_use(gi, affected))
-        if gi.effect not in ("evolve", "random_evolve"):
+        if gi.effect not in ("evolve", "random_evolve", "timer_evolve"):
             # An evolution plays its cutscene (_return_to_game).
             runtime_globals.game_sound.play("happy2")
             self._setup_use_animation(item, affected, "effect")

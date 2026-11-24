@@ -129,7 +129,7 @@ class ICEntryTests(unittest.TestCase):
         self.assertEqual(fees, [0, 100, 500, 1000])
 
     def test_no_money_refuses_and_charges_nothing(self):
-        from scenes.battle_views import adventure_area_selection_view as view
+        from scenes.battle_views import adventure_trail_view as view
         pets = [SimpleNamespace(version=1)]
         with mock.patch.object(view, "get_battle_targets", return_value=pets):
             currency_utils.add_currency("IC", "Fight Money", 150)
@@ -142,21 +142,19 @@ class ICEntryTests(unittest.TestCase):
                             "only entering the area, at round 1, pays")
             self.assertTrue(view.pay_entry_or_refuse(self.module, 1, 1), "area 1 is free")
 
-    def test_the_picker_shows_the_fees(self):
-        from scenes.battle_views.adventure_area_selection_view import AdventureAreaSelectionView
-        from ui.ui_manager import UIManager
-        pets = [SimpleNamespace(version=1)]
-        with mock.patch("scenes.battle_views.adventure_area_selection_view.get_battle_targets",
-                        return_value=pets), \
-                mock.patch("ui.components.pet_selector.PetSelector.set_pets"), \
-                mock.patch.object(game_globals, "battle_area", {"IC": 1}), \
-                mock.patch.object(game_globals, "battle_round", {"IC": 1}):
-            manager = UIManager("RED")
-            view = AdventureAreaSelectionView(manager, lambda *a, **k: None, self.module, 1, 1,
-                                              {1: 5, 2: 5, 3: 5, 4: 5})
-            manager.update()
-            manager.draw(pygame.Surface((240, 240)))
-        self.assertEqual(view.area_selection.entry_prices, {2: "100P", 3: "500P", 4: "1000P"})
+    def test_fight_shows_the_fees(self):
+        """The adventure screen's FIGHT carries the fee of entering an area
+        (was: the old area picker's prices)."""
+        from scenes.battle_views.adventure_trail_view import AdventureTrailView
+        view = AdventureTrailView.__new__(AdventureTrailView)
+        view.module, view.journeys, view.j = self.module, [self.module.default_journey()], 0
+        prices = {}
+        for area in (1, 2, 3, 4):
+            with mock.patch.object(AdventureTrailView, "_fight_spot", return_value=(area, 1)):
+                prices[area] = view._entry()
+        self.assertEqual(prices, {1: ("", False), 2: ("100P", True), 3: ("500P", True), 4: ("1000P", True)})
+        with mock.patch.object(AdventureTrailView, "_fight_spot", return_value=(2, 3)):
+            self.assertEqual(view._entry(), ("", False), "only entering the area, at round 1, pays")
 
 
 class EvolutionPreviewTests(unittest.TestCase):

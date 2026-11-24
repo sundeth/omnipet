@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Connect > CONFIG: the Omninet and Discord sections in both game modes.
+"""The account settings the Connect scene's CONFIG held, where they live now
+(UI rework 3.0; ported 2026-11-21 when the Connect scene was removed): the
+Shop's account panel (its USER button) for Omninet and the game mode, the
+Battle scene's LINK > DISCORD for the Discord link.
 
-The owner (2026-10-21) saw both sections "blanked out" in Free Mode: every
-shadowed label was drawn as a solid box (utils/pygame_utils.get_shadow on
-the pixel font's 8-bit text; tests/unit/ui/test_pixel_text.py). Free Mode
-has no Omninet account, so its row says "Free Mode" and the button switches
-the game mode; Discord does not need Progress Mode.
+The owner (2026-10-21) saw both CONFIG sections "blanked out" in Free Mode.
+Free Mode has no Omninet account, so the panel says FREE MODE and its one
+button opens the game-mode choice; Discord does not need Progress Mode.
+(The blanked-out text itself was utils/pygame_utils.get_shadow on the pixel
+font: tests/unit/ui/test_pixel_text.py.)
 """
 import os
 import sys
@@ -13,58 +16,59 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "online"))
-from online_ui import button, labels, tap_button  # noqa: E402
+import online_ui  # noqa: E402,F401  (puts tests/support on the path)
 
 
-class ConnectSettings(unittest.TestCase):
+class AccountSettings(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from harness import Env
         cls.env = Env("240x240")
 
-    def open_config(self, free):
+    def open_account(self, free):
         env = self.env
         env.reset(input_mode=env.rg.TOUCH_MODE)
         env.gg.game_mode = env.gg.GAME_MODE_FREE if free else env.gg.GAME_MODE_PROGRESS
-        game = env.game("connect")
+        game = env.game("shop")
         env.frames(game, 2)
-        menu = game.scene.current_view
-        menu._on_config_selected()
-        env.frames(game, 3)
-        return game, menu
+        env.tap(game, game.scene.user_button.rect.center)
+        env.frames(game, 20)
+        panel = game.scene.board.panel
+        self.assertEqual(type(panel).__name__, "Account", "USER did not open the account panel")
+        return game, panel
 
     def test_free_mode_names_itself_and_offers_the_switch(self):
         env = self.env
-        game, menu = self.open_config(free=True)
-        self.assertIn("Free Mode", labels(game))
-        switch = button(game, "SWITCH MODE")
-        self.assertIsNotNone(switch, "no SWITCH MODE button")
-        self.assertTrue(switch.enabled)
-        self.assertTrue(button(game, "LINK").enabled, "Discord works in any mode")
-        tap_button(env, game, "SWITCH MODE", frames=0)
+        game, panel = self.open_account(free=True)
+        self.assertEqual(panel.buttons(), [("mode", "GAME MODE")], "no sign-in in Free Mode")
+        panel.choose("mode")
         self.assertTrue(env.gg.setup_game_mode, "the game-mode choice was not opened")
         self.assertEqual(env.rg.game_state, "setup")
         env.frames(game, 1)
         self.assertEqual(type(game.scene).__name__, "SceneSetup")
 
-    def test_progress_mode_shows_the_account(self):
-        game, _menu = self.open_config(free=False)
-        self.assertIn("Account: None", labels(game))
-        self.assertIsNotNone(button(game, "CONNECT"))
-        self.assertIsNone(button(game, "SWITCH MODE"))
-        self.assertTrue(button(game, "LINK").enabled)
+    def test_progress_mode_offers_the_sign_in(self):
+        _game, panel = self.open_account(free=False)
+        self.assertEqual(panel.buttons(), [("sign", "SIGN IN"), ("mode", "GAME MODE")])
+        self.assertEqual(panel.describe(), "Opens the Omninet sign-in")
 
-    def test_the_section_titles_are_text_not_blocks(self):
+    def test_discord_works_in_any_mode(self):
+        env = self.env
         for free in (True, False):
             with self.subTest(free=free):
-                game, menu = self.open_config(free)
-                for label in (menu.config_omninet_title_label, menu.config_discord_title_label,
-                              menu.config_discord_status_label):
-                    surface = label.cached_surface or label.render()
-                    width, height = surface.get_size()
-                    inked = sum(1 for x in range(width) for y in range(height)
-                                if surface.get_at((x, y)).a)
-                    self.assertLess(inked, width * height * 0.6, f"{label.text!r} is a filled box")
+                env.reset(input_mode=env.rg.TOUCH_MODE)
+                env.gg.game_mode = env.gg.GAME_MODE_FREE if free else env.gg.GAME_MODE_PROGRESS
+                game = env.game("battle")
+                env.frames(game, 3)
+                tabs = game.scene.current_view
+                tabs.turn_to("link")
+                env.frames(game, 3)
+                card = next(c for c in tabs.grid.cards if c.key == "link:discord")
+                self.assertIsNone(card.disabled, "DISCORD is dimmed")
+                env.tap(game, tabs.card_rect("link:discord").center)
+                env.frames(game, 30)
+                self.assertEqual(game.scene.current_view_name, "discord")
+                self.assertEqual(env.error_logs(), [])
 
 
 if __name__ == "__main__":

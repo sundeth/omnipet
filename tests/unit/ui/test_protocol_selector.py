@@ -120,14 +120,15 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(selector.enabled[1:], [enabled for _, _, enabled in entries])
         self.assertEqual(len(set(selector.cells)), len(selector.entries))
 
-    def test_upcoming_lines_are_disabled_but_twin_in_debug(self):
-        """1.0 holds TWIN back (BAT-06); debug mode offers it for its research capture."""
+    def test_upcoming_lines_are_disabled_and_twin_is_a_battle_format(self):
+        """TWIN has a battle format since 2026-11-24 (fought a turn at a
+        time): enabled for everyone; the upcoming lines stay greyed out."""
         for debug in (False, True):
             selector, _ = open_selector(include_upcoming=debug)
             enabled = dict(zip([key for key, _, _ in selector.entries], selector.enabled))
             for line in ("PENPROG", "PENX", "ACCEL", "XWM"):
                 self.assertFalse(enabled[line], line)
-            self.assertEqual(enabled["TWIN"], debug)
+            self.assertTrue(enabled["TWIN"])
             for line in protocol_constants.BATTLE_FORMATS:
                 self.assertTrue(enabled[line], line)
 
@@ -217,11 +218,10 @@ class InputTests(unittest.TestCase):
         self.press("A")
         self.assertEqual(self.calls, [("select", "TWIN")])
 
-    def test_twin_is_greyed_out_for_players(self):
+    def test_twin_is_offered_to_players(self):
+        """A battle format since 2026-11-24 (was greyed out, BAT-06)."""
         self.press("UP", "A")
-        self.assertEqual(self.selector.focused_format, "TWIN")
-        self.assertEqual(self.calls, [])
-        self.assertEqual(self.selector.note, protocol_selector.DISABLED_NOTE)
+        self.assertEqual(self.calls, [("select", "TWIN")])
 
     def test_a_on_a_disabled_line_only_says_so(self):
         self.press("DOWN", "A")
@@ -294,41 +294,9 @@ class RenderTests(unittest.TestCase):
 
 
 class ViewTests(unittest.TestCase):
-    def versus_view(self):
-        from scenes.battle_views.protocol_view import ProtocolView
-        manager = make_manager()
-        changes = []
-        view = ProtocolView(manager, lambda name, **kw: changes.append((name, kw)),
-                            "pet1", "pet2")
-        self.addCleanup(view.cleanup)
-        return manager, view, changes
-
-    def test_versus_grid_opens_on_cancel_and_b_returns(self):
-        manager, view, changes = self.versus_view()
-        self.assertIs(manager.active_menu, view.protocol_menu)
-        self.assertIsNone(view.protocol_menu.focused_format)
-        manager.handle_event(("B", None))
-        self.assertEqual([name for name, _ in changes], ["versus"])
-
-    def test_versus_grid_starts_the_chosen_format(self):
-        manager, view, changes = self.versus_view()
-        manager.handle_event(("LEFT", None))
-        manager.handle_event(("A", None))
-        self.assertEqual(len(changes), 1)
-        name, kwargs = changes[0]
-        self.assertEqual(name, "versus_battle")
-        self.assertEqual(kwargs["battle_format"], "DMX")
-        self.assertEqual(kwargs["protocol"], protocol_constants.versus_protocol("DMX"))
-
-    def test_versus_twin_is_not_fought_as_another_line(self):
-        manager, view, changes = self.versus_view()
-        for key in ("UP", "A"):
-            manager.handle_event((key, None))
-        self.assertEqual(changes, [])
-        self.assertIs(manager.active_menu, view.protocol_menu)
-        self.assertEqual(view.protocol_menu.focused_format, "TWIN")
-        # 1.0 greys it out ("Coming soon"); debug mode offers it and says "not ready".
-        self.assertIn(view.protocol_menu.note, ("TWIN is not ready yet", protocol_selector.DISABLED_NOTE))
+    # (The versus grid's tests went with the old ProtocolView, 2026-11-21:
+    # the Battle scene's LOCAL screen chooses the line, and
+    # tests/game/battle/test_versus_formats.py plays it.)
 
     def dcom_view(self, module_name, modules):
         from scenes.connect_views.dcom_view import DComView
@@ -369,7 +337,7 @@ class ViewTests(unittest.TestCase):
                     "OLD": "DMM",
                     # A declared line the menu offers wins over the name.
                     "ACCEL": "DMM",
-                    # A line offered ahead of its battle format.
+                    # Its own battle format (2026-11-24).
                     "TWIN": "TWIN",
                     # Declaring none, a module named after a line gets it.
                     "PENPROG": "PENPROG",
@@ -404,8 +372,8 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(cancelled, [True])
 
     def test_dcom_line_with_no_format_or_capture_is_not_fought(self):
-        """TWIN is recorded instead (test_twin_capture); a line with neither
-        a battle format nor a capture code is refused, never fought as DM20."""
+        """A line with neither a battle format nor a capture code is
+        refused, never fought as DM20."""
         view = self.dcom_view("DM20", {})
         view._on_protocol_select("ACCEL")
         self.assertIsNone(view.battle_format)

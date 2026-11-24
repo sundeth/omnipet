@@ -18,6 +18,9 @@ class WindowBackground:
         self.last_module = None
         self.last_image_path = None
         self.center = None
+        #: (module name, background name) a battle shows instead of the
+        #: player's own (a journey's, set_override), or None
+        self.override = None
         self.update()
         self.load_sprite(boot)
 
@@ -25,6 +28,15 @@ class WindowBackground:
         if self.image:
             #surface.blit(self.image, self.center)
             blit_with_cache(surface, self.image, self.center)
+
+    def set_override(self, override):
+        """Show the background *override* (module name, background name)
+        instead of the player's own; None goes back to the player's. One
+        whose picture is missing leaves the player's."""
+        override = tuple(override) if override and override[1] else None
+        if override != self.override:
+            self.override = override
+            self.load_sprite(False)
 
     def update(self):
         now = time.time()
@@ -56,7 +68,7 @@ class WindowBackground:
             self.load_sprite(False)
 
     #: Always available, and what the login scene shows.
-    DEFAULT_BACKGROUND = "assets/Splash.png"
+    DEFAULT_BACKGROUND = "assets/brand/splash.png"
 
     @staticmethod
     def _safe_module(name):
@@ -137,6 +149,9 @@ class WindowBackground:
         if boot:
             yield self.DEFAULT_BACKGROUND
             return
+
+        if self.override:
+            yield from self._paths_for(self._safe_module(self.override[0]), self.override[1])
 
         name = game_globals.game_background
         module_name = game_globals.background_module_name

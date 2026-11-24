@@ -175,7 +175,7 @@
           <thead><tr><th>Field</th><th>What it does</th><th>Values</th></tr></thead>
           <tbody>
             <tr><td>Traited Egg Rule<br><code>traited_egg_rule</code></td><td>When a dying pet leaves a Traited Egg (table below).</td><td>None, Stage V, Stage V Chance, Stage V and Battles, Win Ratio (Stage 4), Win Ratio (Stage 5), Win Ratio (Failed or Aged), Win Ratio (Failed or Aged, Lifetime), Generation, Evolution Timer, Evolution Timer (Area 45), Outlive Lifespan</td></tr>
-            <tr><td>Power Bonus Rule<br><code>power_bonus_rule</code></td><td>Where battle power above the species' Power comes from (table below).</td><td>None, Stage Table, Stage Table + Shaken, Stage Table Xros, Stage Table + G-Cells, Strength and Level, Strength Hearts +16, Strength Hearts +15, Effort, Effort Tiers, Star</td></tr>
+            <tr><td>Power Bonus Rule<br><code>power_bonus_rule</code></td><td>Where battle power above the species' Power comes from (table below).</td><td>None, Stage Table, Stage Table + Shaken, Stage Table Xros, Stage Table + G-Cells, Strength and Level, Strength Hearts +16, Strength Hearts +15, Strength Hearts +12, Effort, Effort Tiers, Star</td></tr>
             <tr><td>Effort Power Tiers<br><code>effort_power_tiers</code></td><td>For the Effort Tiers rule: rows of stage, effort and power. Of the rows for the pet's stage (0: every stage), the one with the most effort at or below the pet's adds its power. Effort is one per training and resets on evolving.</td><td>Button opening a grid: Stage (0 any), Effort from, Power +</td></tr>
             <tr><td>Jogress Cost<br><code>jogress_cost</code></td><td>The stat both pets must have full to jogress; it is set to 0 on the evolved pets. Across modules each pet pays its own module's cost.</td><td>Nothing, DP, Effort, Strength, Hunger</td></tr>
             <tr><td>Traited Egg Starting Level<br><code>traited_egg_starting_level</code></td><td>Level of a pet hatched from a Traited Egg.</td><td>0-100</td></tr>
@@ -222,6 +222,7 @@
             <tr><td>Strength and Level</td><td>+16 (gameplay versions 1-2) or +15; +10 at levels 3, 6 and 9.</td></tr>
             <tr><td>Strength Hearts +16</td><td>+4 per Strength heart, +16 full; nothing at 99 weight or empty Hunger.</td></tr>
             <tr><td>Strength Hearts +15</td><td>The Digimon Mini's bands: +0/+4/+8/+15 at Strength 0-3/4-7/8-11/12+.</td></tr>
+            <tr><td>Strength Hearts +12</td><td>The Digimon Twin's arrows: +0/+4/+8/+12 at Strength 0-3/4-7/8-11/12+.</td></tr>
             <tr><td>Effort</td><td>The original Pendulum's hidden effort (0-40).</td></tr>
             <tr><td>Effort Tiers</td><td>The Effort Power Tiers table.</td></tr>
             <tr><td>Star</td><td>+16 per star (Vital Bracelet).</td></tr>
@@ -383,6 +384,7 @@
             <tr><td>Stage<br><code>stage</code></td><td>evolution: earned by reaching any Digimon at or above this stage.</td><td>0-8</td></tr>
             <tr><td>Amount<br><code>amount</code></td><td>The count to reach (digidex, battle, pvp; versus: battles; encounter: Friends).</td><td>Number</td></tr>
             <tr><td>Distinct<br><code>distinct</code></td><td>versus: counts different opponent devices instead of battles.</td><td>Checkbox</td></tr>
+            <tr><td>Every Friend<br><code>every_friend</code></td><td>encounter: granted once every Friend the module's battles can make has joined.</td><td>Checkbox</td></tr>
             <tr><td>Outcome<br><code>outcome</code></td><td>versus: win counts won battles only; empty counts any.</td><td>empty, win</td></tr>
             <tr><td>To<br><code>to</code></td><td>evolution: reaching any of these Digimon earns it. Click the cell to pick them.</td><td>Pet list</td></tr>
             <tr><td>List<br><code>list</code></td><td>group: every unlock listed must be held. Click the cell to pick them.</td><td>Unlock list</td></tr>
@@ -648,7 +650,7 @@
             <tr><td>Strength<br><code>strength</code></td><td>The pet's Strength range for the form to be offered.</td><td>Range</td></tr>
             <tr><td>Megahit<br><code>megahit</code></td><td>A condition met during the battle, not a gate before it.</td><td>Checkbox (Mode Change)</td></tr>
             <tr><td>Unlock<br><code>unlock</code></td><td>A module unlock the player must hold.</td><td>Unlock name</td></tr>
-            <tr><td>Friend<br><code>friend</code></td><td>Friends that must be registered (Edit... picks them).</td><td>Pet list</td></tr>
+            <tr><td>Friend<br><code>friend</code></td><td>Friends that must be registered (Edit... picks them). A raisable Digimon of the module counts once it is in the player's Digidex.</td><td>Pet list</td></tr>
             <tr><td>Friend count<br><code>friend_count</code></td><td>How many Friends the module's list must hold (DMXW Shoutmon X7: Superior Mode, 13+).</td><td>Range</td></tr>
             <tr><td>Battle area<br><code>battle_area</code></td><td>The area of the battle: an adventure area of this module, or 0 for any other battle (events, special encounters, Versus, DCom).</td><td>Range</td></tr>
             <tr><td>DP cost<br><code>xros_cost</code></td><td>DP the form costs: offered only to a pet holding that much, spent as the battle starts (DMXW DigiXros: 1 for Shoutmon X2 up to 7 for Shoutmon X7). 0: free.</td><td>0-999</td></tr>
@@ -688,6 +690,8 @@
             <tr><td>HP<br><code>hp</code></td><td>Hit points.</td><td>0-999999</td></tr>
             <tr><td>Crit Attack<br><code>atk_alt_2</code></td><td>Critical attack sprite.</td><td>None, 1...</td></tr>
             <tr><td>Friend<br><code>friend</code></td><td>Beating it registers a Friend (a round enemy or a raisable recruit). A special encounter of an Availability "Friend" Digimon registers without it.</td><td>Checkbox</td></tr>
+            <tr><td>Friend Chance<br><code>friend_chance</code></td><td>The chance in 100 a win makes Friends. Empty: always. 0: never.</td><td>0-100 or empty</td></tr>
+            <tr><td>Friends Made<br><code>friends</code></td><td>The Friends a win makes instead of this pet.</td><td>"Greymon (2010 Anime Version), MailBirdramon"</td></tr>
             <tr><td>Currency<br><code>currency</code></td><td>The currency (Shop/Currencies tab) it charges and pays.</td><td>Currency or empty</td></tr>
             <tr><td>Entry Cost<br><code>currency_cost</code></td><td>Cost of entering its area, set on round 1 (Digivice iC Coliseums 0, 100, 500, 1000 P).</td><td>0-999999 (round 1 only)</td></tr>
             <tr><td>Reward<br><code>currency_reward</code></td><td>Currency gained for beating it; a battle pays its largest reward once.</td><td>0-999999</td></tr>
@@ -899,12 +903,18 @@
             <tr><td>Chance %<br><code>chance_percent</code></td><td>Random trigger: a weight among the module's random events (keep the total at 100 or less). Battle triggers: a chance in 100. With Draw: its share of 100.</td><td>Number</td></tr>
             <tr><td>Area / Round<br><code>area</code>, <code>round</code></td><td>EnemyBattle: the special encounter fought. BattleRun: the area run.</td><td>Numbers</td></tr>
             <tr><td>Item / Quantity<br><code>item</code>, <code>item_quantity</code></td><td>ItemPackage: the item given. BattleRun: the reward.</td><td>Item; number</td></tr>
-            <tr><td>Trigger<br><code>trigger</code></td><td>random (empty): the idle roll. adventure, area_clear, connection: after that battle. schedule: at the Schedule times of the pet's Encounter Time group.</td><td>empty, random, adventure, area_clear, connection, schedule</td></tr>
+            <tr><td>Trigger<br><code>trigger</code></td><td>random (empty): the idle roll. adventure, area_clear, connection: after that battle. any_battle: after a battle of any type (adventure, connection or Event Battle). schedule: at the Schedule times of the pet's Encounter Time group.</td><td>empty, random, adventure, area_clear, connection, any_battle, schedule</td></tr>
             <tr><td>Outcome<br><code>outcome</code></td><td>Battle triggers: after a win (default), a loss or any battle.</td><td>empty, win, loss, any</td></tr>
             <tr><td>Opp. Device<br><code>opponent_device_version</code></td><td>connection: the other side's device version. -1: any but the pet's own.</td><td>Number or empty</td></tr>
             <tr><td>Protocol<br><code>protocol</code></td><td>connection: the battle format it must be fought on (device numbers repeat across formats).</td><td>Text, e.g. IC, DMM</td></tr>
             <tr><td>Versions<br><code>versions</code></td><td>The pet versions the event is for. Empty: all.</td><td>"1, 2"</td></tr>
             <tr><td>Areas<br><code>trigger_areas</code></td><td>adventure, area_clear: the areas whose battles roll it. Empty: any.</td><td>"8, 9"</td></tr>
+            <tr><td>After Event<br><code>after_event</code></td><td>A chain: the event whose battle must be won first (module-wide, like Friends).</td><td>An event with a battle, or none</td></tr>
+            <tr><td>After Wins<br><code>after_event_wins</code></td><td>With After Event: the battles of any type to win after it. Empty: 1.</td><td>Number or empty</td></tr>
+            <tr><td>Once<br><code>once</code></td><td>The event ends when its own battle is won.</td><td>Checkbox</td></tr>
+            <tr><td>Min Stage<br><code>min_stage</code></td><td>Only for pets of at least this stage. 0: any.</td><td>Number</td></tr>
+            <tr><td>Min Effort<br><code>min_effort</code></td><td>Only for pets with at least this much effort (on a module where a training gives 1, the trainings since the pet last evolved). 0: any.</td><td>Number</td></tr>
+            <tr><td>Forms<br><code>forms</code></td><td>Only for pets of these names. Empty: any.</td><td>"OmniShoutmon, ZeigGreymon"</td></tr>
             <tr><td>Shop<br><code>shop</code></td><td>ShopAccess: the shop opened (mark it Event only).</td><td>Shop name</td></tr>
             <tr><td>Access Min<br><code>access_minutes</code></td><td>ShopAccess: 0 for good, N minutes, -1 one visit.</td><td>Number</td></tr>
             <tr><td>Draw<br><code>draw</code></td><td>Events sharing a draw name are one roll: at most one of them happens.</td><td>Text</td></tr>

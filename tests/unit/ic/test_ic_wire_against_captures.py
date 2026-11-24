@@ -71,6 +71,7 @@ CAPTURES = [
     (2, 26, "MarineAngemon", 1638, "11A7-5547-0D07"),
     (2, 27, "Agumon Expert", 2080, "11B7-4047-0A87"),
     (2, 28, "TonosamaMamemon", 2227, "11C7-5D57-0E07"),
+    (3, 6, "Candlemon", 2672, "2067-4C57-0157"),
 ]
 
 #: The Power the same slots sent on the Mini/Accel wire (the iC in its

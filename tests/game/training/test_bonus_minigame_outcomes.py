@@ -3,7 +3,7 @@
 Checklist TRN-02 (every minigame can be played to its end and won) and
 TRN-03 (every minigame applies its rewards by outcome); tracker ICX-09 (the
 iC training minigames: can be won, rewards). The Digivice iC's own games in
-scenes.scene_training.BONUS_MODES -- Building Smash, Poop Dodge, Shuffle
+training.training_modes.BONUS_MODES -- Building Smash, Poop Dodge, Shuffle
 (10X) and Digi Whack, Digi Mash, Gotcha! (20X) -- are started from the training
 scene's Bonus list (and once from the Battle scene's Specials hub, the way
 the module's Minigames tile opens them) with two iC pets and one from
@@ -400,8 +400,8 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
         env.frames(game, 3)
         # The reworked training (UI rework 3.0): the iC's games are among its
         # tiles, the cursor on the first of them; tap Digi Mash.
-        self.assertEqual(type(game.scene).__name__, "SceneTrainingNew")
-        from scenes.scene_training import BONUS_MODES
+        self.assertEqual(type(game.scene).__name__, "SceneTraining")
+        from training.training_modes import BONUS_MODES
         grid = game.scene.grid
         self.assertIn(grid.current().key, BONUS_MODES)
         run = md.MinigameRun.on(env, game, "digi_mash")
@@ -415,7 +415,7 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
 
     # ======================================================== every minigame
     def test_every_playable_bonus_minigame_has_an_outcome_test(self):
-        from scenes.scene_training import BONUS_MODES
+        from training.training_modes import BONUS_MODES
         playable = sorted(k for k, spec in BONUS_MODES.items() if spec["cls"] is not None)
         self.assertEqual(playable, ["building_smash", "digi_mash", "digi_whack",
                                     "gotcha", "poop_dodge", "shuffle"])

@@ -43,7 +43,7 @@ class WiFiComView:
     """The WiFiCom screen: choose the line, charge, then answer DigiROMs."""
 
     def __init__(self, ui_manager: UIManager, change_view_callback,
-                 selected_pets=None, discord_module=None):
+                 selected_pets=None, discord_module=None, battle_format=None):
         """Initialize the WiFiCom view.
 
         Args:
@@ -85,6 +85,10 @@ class WiFiComView:
         if self.pet is None:
             runtime_globals.game_console.log("[WiFiComView] No pet selected")
             self.abort = True
+            return
+        if battle_format:
+            # Chosen before this view (the Battle scene's WIFICOM screen)
+            self._on_protocol_select(battle_format)
             return
         self._show_protocol_selection()
 
@@ -263,7 +267,8 @@ class WiFiComView:
     def _start_minigame(self):
         """The line's charge minigame, if it has one."""
         name = protocol_constants.get_constants(self.battle_format).MINIGAME
-        if name == "None":
+        if name == "None" or protocol_constants.turn_based(self.battle_format):
+            # The Twin charges before every round, on the battle screen.
             self.charge = 0
             self._go_online()
             return
@@ -343,6 +348,9 @@ class WiFiComView:
 
     def _play(self, rom):
         """Answer *rom*; a whole battle goes to the battle scene."""
+        if protocol_constants.turn_based(self.battle_format):
+            self._play_twin_header(rom)
+            return
         played = wificom_service.play(rom)
         self.battle_button.set_enabled(False)
         if played.refused:
@@ -358,6 +366,35 @@ class WiFiComView:
             self._show_message("Their packets did not check out")
             return
         self._start_battle(played, result, opponent)
+
+    def _play_twin_header(self, rom):
+        """The Twin's battle: answer the app's header ROM as a Twin and fight
+        the rounds on the battle screen, the service kept running (each
+        round's ROM waits there for the round's charge; battle/twin_live.py)."""
+        from battle import twin_live
+        from wificom.twin_toy import TwinToy
+        self.battle_button.set_enabled(False)
+        toy = TwinToy(twin_live.side_for(self.pet))
+        played = toy.play(rom)
+        wificom_service.publish(played.result)
+        if played.refused or played.header is None:
+            self._show_message(f"Not answered: {played.refused or 'not a battle header'}")
+            return
+        live = twin_live.TwinLiveBattle(
+            toy.side, getattr(self.pet, 'name', ''), played.header.get('name') or 'Twin',
+            transport=twin_live.TwinWiFiComTransport(
+                wificom_service, toy, log=runtime_globals.game_console.log))
+        twin_live.build_payload(self.pet, live, opponent_name="WiFiCom",
+                                enemy_first=rom.turn == protocol_constants.DCOM_TURN_GO_FIRST)
+        runtime_globals.game_console.log(
+            f"[WiFiComView] Twin battle against {played.header.get('name')}: the rounds "
+            "follow on the battle screen")
+        self.phase = "done"
+        # The battle screen keeps the service for the rounds and stops it
+        # when the battle ends (TwinWiFiComTransport.close).
+        self._service_handed_over = True
+        from utils.scene_utils import change_scene
+        change_scene("battle_pvp")
 
     def _start_battle(self, played, result, opponent):
         """Hand the finished exchange to the battle scene, as DCom does."""
@@ -471,9 +508,11 @@ class WiFiComView:
 
         The service is stopped here as well as in Back, because the view can
         also be left by an error or a scene change, and a live MQTT
-        connection must not outlive the screen that owns it.
+        connection must not outlive the screen that owns it. A Twin battle
+        took it to the battle screen, which owns it now.
         """
-        wificom_service.stop()
+        if not getattr(self, '_service_handed_over', False):
+            wificom_service.stop()
 
         components = [
             self.background, self.title_scene, self.status_label,

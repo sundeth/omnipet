@@ -310,12 +310,16 @@ class OfflineTests(unittest.TestCase):
 
     def test_99g_sleep_and_reliability_module_variations(self):
         for decay in (True, False):
-            mod = module(care_needs_decay_while_sleeping=decay,
-                         reliability_hourly=-1)
+            # A call longer than the hour: the pet stays awake in its
+            # bedtime (an unanswered call ends in sleep, 2026-11-20).
+            mod = module(care_needs_decay_while_sleeping=decay, visible_stats=["Hunger", "Strength"],
+                         reliability_hourly=-1, sleep_care_mistake_timer=120)
             p = pet(mod, sleeps='21:00', wakes='07:00', reliability=10)
             state = snapshot([p], at=datetime(2026, 9, 12, 22).timestamp())
             world = OfflineWorld(state, {'Test': mod}).advance(state['at'] + 3600)
-            self.assertEqual(world.pet_list[0].hunger, 0 if decay else 4)
+            # Strength alone drains overnight: the Twin's Hunger stops.
+            self.assertEqual(world.pet_list[0].strength, 0 if decay else 4)
+            self.assertEqual(world.pet_list[0].hunger, 4)
             self.assertEqual(world.pet_list[0].reliability, 9)
 
     def test_seven_day_forecast_has_no_catchup_limit(self):
