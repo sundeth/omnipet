@@ -29,6 +29,7 @@ from utils.inventory_utils import add_to_inventory
 from utils.asset_utils import image_load
 from utils import accessory_utils
 from ui.item_use_anim import ItemUseAnimations
+from ui.components.offer_prompt import OfferPrompt
 from core import pet_stats
 
 #=====================================================================
@@ -125,8 +126,11 @@ class SceneMainGame:
         self.friend_show_frames = 0
 
         # The pet whose `confirm` route was last announced (_offer_pet), so
-        # the offer's call sounds once.
+        # the offer's call sounds once, and the prompt that asks
         self._offer_announced = None
+        self.offer_prompt = OfferPrompt()
+        # The pointer's shake (_pointer_shaken), made when something waits for one
+        self._shake_detector = None
 
         # Cached event sprites to avoid loading/scaling every frame
         self.event_sprites = {
@@ -163,6 +167,9 @@ class SceneMainGame:
         self.frame_counter += 1
         # The icons' motions; an icon's press ends here and opens what it stands for
         self.menu.update()
+        self.offer_prompt.update()
+        if self._shake_detector is not None:
+            self._shake_detector.update()
         # A game left on this screen past midnight starts the new day here,
         # not only when the scene is next rebuilt (once a second).
         if self.frame_counter % constants.FRAME_RATE == 0 and roll_over_day():
@@ -708,49 +715,35 @@ class SceneMainGame:
 
     def draw_offer(self, surface: pygame.Surface) -> None:
         """The Mini Xros Wars' question after a win over a material: DigiXros
-        into the route's form (A) or not (B)."""
+        into the route's form (YES) or not (NO), ui.components.offer_prompt."""
         pet = self._offer_pet()
         if pet is None:
             self._offer_announced = None
             return
         if self._offer_announced is not pet:
             self._offer_announced = pet
+            self.offer_prompt.reset()
             runtime_globals.game_sound.play("need_attention")
-        from ui import ui_constants
-        scale = runtime_globals.UI_SCALE
-        lines = [("DIGIXROS?", ui_constants.GREEN),
-                 (str(pet.evolution_offer.get("to", "")), (255, 255, 255)),
-                 ("A: YES   B: NO", (255, 255, 255))]
-        font = get_font(runtime_globals.FONT_SIZE_MEDIUM)
-        rendered = [font.render(text, True, colour) for text, colour in lines]
-        pad = int(8 * scale)
-        width = max(r.get_width() for r in rendered) + 2 * pad
-        height = sum(r.get_height() for r in rendered) + 2 * pad
-        box = pygame.Rect(0, 0, width, height)
-        box.center = (runtime_globals.SCREEN_WIDTH // 2, runtime_globals.SCREEN_HEIGHT // 2)
-        panel = pygame.Surface(box.size, pygame.SRCALPHA)
-        panel.fill((0, 0, 0, 200))
-        surface.blit(panel, box.topleft)
-        pygame.draw.rect(surface, ui_constants.GREEN, box, max(1, int(2 * scale)))
-        y = box.top + pad
-        for r in rendered:
-            surface.blit(r, (box.centerx - r.get_width() // 2, y))
-            y += r.get_height()
+        self.offer_prompt.draw(surface, str(pet.evolution_offer.get("to", "")))
 
-    def _answer_offer(self, event_type) -> bool:
-        """A takes the offered evolution, B declines it (GamePet.accept_offer,
-        decline_offer). True when the press was the answer."""
+    def _answer_offer(self, event_type, event_data=None) -> bool:
+        """The offer's prompt takes the press: YES takes the offered evolution,
+        NO declines it (GamePet.accept_offer, decline_offer), when its press
+        is over. True when the prompt took the input."""
         pet = self._offer_pet()
-        if pet is None or event_type not in ("A", "LCLICK", "B", "RCLICK"):
+        if pet is None:
             return False
-        runtime_globals.game_sound.play("menu")
-        if event_type in ("A", "LCLICK"):
-            runtime_globals.game_console.log(f"[Xros] {pet.name} accepted {pet.evolution_offer.get('to')}")
-            pet.accept_offer()
-        else:
-            runtime_globals.game_console.log(f"[Xros] {pet.name} declined {pet.evolution_offer.get('to')}")
-            pet.decline_offer()
-        return True
+
+        def answer(key):
+            if getattr(pet, "evolution_offer", None) is None:
+                return
+            if key == "yes":
+                runtime_globals.game_console.log(f"[Xros] {pet.name} accepted {pet.evolution_offer.get('to')}")
+                pet.accept_offer()
+            else:
+                runtime_globals.game_console.log(f"[Xros] {pet.name} declined {pet.evolution_offer.get('to')}")
+                pet.decline_offer()
+        return self.offer_prompt.handle(event_type, event_data, answer)
 
     def draw_pet(self, surface: pygame.Surface, pet, index: int, selected_pets: set, show_hearts: bool) -> None:
         """
@@ -798,7 +791,11 @@ class SceneMainGame:
             hearts_width = total_hearts * heart_size
             hearts_x = pet.x + runtime_globals.PET_WIDTH // 2 - hearts_width // 2
             hearts_y = pet.y + runtime_globals.PET_HEIGHT
-            self.draw_hearts(surface, hearts_x, hearts_y, pet.hunger, total_hearts, factor)
+            # A device that shows its stomach (the iC) fills the hearts again
+            # in new colours past the fourth (owner, 2026-11-24; ui.hearts)
+            stomach_shown = pet_stats.shows_stomach(pet_stats.parse_visible_stats(
+                getattr(module, "visible_stats", []) if module else []))
+            self.draw_hearts(surface, hearts_x, hearts_y, pet.hunger, total_hearts, factor, layered=stomach_shown)
             # The Strength row only on a device that has the meter (not the
             # iC or Digimon World, whose Strength is never filled).
             if pet_stats.tracks_strength(getattr(module, "visible_stats", []) if module else ["Strength"]):
@@ -904,17 +901,31 @@ class SceneMainGame:
                         text_y = center_y - text_surface.get_height() // 2
                         surface.blit(text_surface, (text_x, text_y))
 
-    def draw_hearts(self, surface: pygame.Surface, x: int, y: int, value: int, total_hearts: int = 4, factor: int = 1) -> None:
+    def draw_hearts(self, surface: pygame.Surface, x: int, y: int, value: int, total_hearts: int = 4, factor: int = 1,
+                    layered: bool = False) -> None:
         """
         Draws heart icons to represent hunger or strength.
         total_hearts controls how many hearts to show (2, 3, or 4 depending on module).
         factor controls how many value points equal one full heart.
-        The picture depends only on those three, so it is drawn once: keyed by
+        layered: the value may pass the hearts (a device showing its stomach):
+        past the last heart they fill again in new colours (ui.hearts).
+        The picture depends only on those, so it is drawn once: keyed by
         the position too, the cache grew with every step a Digimon took and
         every row was redrawn each second.
         """
-        cache_key = (value, total_hearts, factor)
+        layered = bool(layered and factor == 1 and value > total_hearts)
+        cache_key = (value, total_hearts, factor, layered)
         heart_surface = self._hearts_cache.get(cache_key)
+
+        if heart_surface is None and layered:
+            from ui import hearts as ui_hearts
+            heart_size = int(8 * runtime_globals.UI_SCALE)
+            heart_surface = pygame.Surface((total_hearts * heart_size, heart_size), pygame.SRCALPHA)
+            for i, kind in enumerate(pet_stats.layered_heart_fill(value, total_hearts, factor)):
+                base, layer = ui_hearts.split(kind)
+                sprite = self.sprites.get(f"heart_{base}") or self.sprites["heart_empty"]
+                heart_surface.blit(ui_hearts.layered(sprite, layer), (i * heart_size, 0))
+            self._hearts_cache[cache_key] = heart_surface
 
         if heart_surface is None:
             heart_size = int(8 * runtime_globals.UI_SCALE)
@@ -959,8 +970,8 @@ class SceneMainGame:
             accessory_utils.end_closeup()
             return
 
-        # An evolution offer takes A or B as its answer, and nothing else.
-        if self._answer_offer(event_type):
+        # An evolution offer's prompt answers A, B and the pointer first.
+        if self._answer_offer(event_type, event_data):
             return
 
         # Handle mouse/touch clicks in pet area to toggle hearts view and menu
@@ -1044,6 +1055,11 @@ class SceneMainGame:
             if self.event_stage > 0:
                 return
 
+        # A pointer shaken back and forth is a shake too (no motion sensor
+        # on a PC or a phone without one)
+        if self._pointer_shaken(event_type, event_data):
+            event_type = "SHAKE"
+
         if event_type == "Y" or event_type == "SHAKE":
             for pet in game_globals.pet_list:
                 if pet.stage == 0:
@@ -1071,7 +1087,7 @@ class SceneMainGame:
         self.handle_debug_keys(event_type)
 
         if self.selection_mode == "menu":
-            self.handle_navigation_keys(event_type)
+            self.menu.move_selection(event_type)
             self.handle_action_keys(event_type)
         elif self.selection_mode == "pet":
             self.handle_pet_selection_keys(event_type)
@@ -1094,47 +1110,28 @@ class SceneMainGame:
             change_scene("debug")
             runtime_globals.game_console.log("[DEBUG] Opening debug scene")
 
-    def handle_navigation_keys(self, event_type) -> None:
-        """Handles cyclic LEFT, RIGHT, UP, DOWN for menu navigation."""
-        rows, cols = 2, 5  # 🔹 Menu layout (2 rows × 5 columns)
-        max_index = rows * cols - 1  # 🔹 Maximum valid index (8)
-        if runtime_globals.main_menu_index < 0 and event_type in ["LEFT","RIGHT","UP","DOWN"]:
-            runtime_globals.game_sound.play("menu")
-            runtime_globals.main_menu_index = 0
-        elif event_type == "LEFT":
-            runtime_globals.game_sound.play("menu")
-            if runtime_globals.main_menu_index in [0, 5, -1]:  
-                runtime_globals.main_menu_index = runtime_globals.main_menu_index + 4
-            else:
-                runtime_globals.main_menu_index -= 1
-
-        elif event_type == "RIGHT":
-            runtime_globals.game_sound.play("menu")
-            if runtime_globals.main_menu_index in [4, 8, -1]:  
-                runtime_globals.main_menu_index = runtime_globals.main_menu_index - 4
-            else:
-                runtime_globals.main_menu_index += 1
-
-        elif event_type == "UP":
-            runtime_globals.game_sound.play("menu")
-            if runtime_globals.main_menu_index in range(0, cols) or runtime_globals.main_menu_index == -1:
-                runtime_globals.main_menu_index += 5  # 🔹 Wrap from top to bottom
-            else:
-                runtime_globals.main_menu_index -= 5
-
-        elif event_type == "DOWN":
-            runtime_globals.game_sound.play("menu")
-            if runtime_globals.main_menu_index in range(5, max_index + 1) or runtime_globals.main_menu_index == -1:
-                runtime_globals.main_menu_index -= 5  # 🔹 Wrap from bottom to top
-            else:
-                runtime_globals.main_menu_index += 5
-
-        # 🔹 Handle `-1` case correctly
-        if runtime_globals.main_menu_index == 9:
-            runtime_globals.main_menu_index = -1
-
-        if runtime_globals.main_menu_index != -1:
-            runtime_globals.main_menu_index %= (max_index + 1)  # 🔥 Ensure cyclic behavior
+    def _pointer_shaken(self, event_type, event_data) -> bool:
+        """Whether this pointer motion ends a shake: the mouse moved, or a
+        finger dragged, quickly back and forth (the minigames' detector,
+        ui.minigames.count_match.ShakeDetector, its reach in this screen's
+        pixels). Only while something waits for a shake: an egg (PENC, PENOG
+        and PENPROG eggs hatch shaken) or a death save (D-3, PEN*); otherwise
+        a pointer moving about would never be read as one."""
+        if event_type not in ("MOUSE_MOTION", "DRAG_MOTION"):
+            return False
+        pos = event_data.get("pos") if isinstance(event_data, dict) else None
+        if pos is None:
+            return False
+        if not any(pet.stage == 0 or getattr(pet, "death_save_shake_counter", 0) > 0
+                   for pet in game_globals.pet_list):
+            self._shake_detector = None
+            return False
+        if getattr(self, "_shake_detector", None) is None:
+            from ui.minigames.count_match import ShakeDetector
+            self._shake_detector = ShakeDetector()
+            self._shake_detector.shake_threshold = int(self._shake_detector.shake_threshold
+                                                       * max(1.0, runtime_globals.UI_SCALE))
+        return self._shake_detector.add_mouse_position(pos)
 
     def _any_pet_dying_or_dead(self):
         """Return True if any pet is dying or dead."""

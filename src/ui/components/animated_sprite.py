@@ -274,22 +274,6 @@ class AnimatedSprite(UIComponent):
         self.set_animation_data([sprite], [background_color])
         self.play(duration_seconds)
     
-    def set_flashing_sprites(self, sprite1, sprite2, bg_color1=(0, 0, 0), bg_color2=(255, 255, 255), 
-                           duration_seconds=1.0, flash_rate=3):
-        """
-        Convenience method to set up a flashing animation between two sprites.
-        
-        Args:
-            sprite1: First pygame.Surface sprite
-            sprite2: Second pygame.Surface sprite  
-            bg_color1: Background color for first sprite
-            bg_color2: Background color for second sprite
-            duration_seconds: How long to flash
-            flash_rate: Flash frequency in Hz
-        """
-        self.set_animation_data([sprite1, sprite2], [bg_color1, bg_color2], flash_rate)
-        self.play(duration_seconds)
-    
     def _load_combat_sprite(self, name):
         """Load a combat sprite using the UI manager."""
         return self.ui_manager.load_sprite_integer_scaling(name=name, prefix="Combat")

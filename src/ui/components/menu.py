@@ -62,12 +62,6 @@ class Menu(UIComponent):
 
         runtime_globals.game_console.log(f"[Menu] Opened with {len(options)} options")
 
-    def update_options(self, options, auto_center=True):
-        """Update menu options dynamically."""
-        self.options = options
-        self.scroll_offset = 0
-        self._apply_size(auto_center)
-
     def set_selected_index(self, index):
         """Move the cursor, scrolling the window so it stays visible."""
         if 0 <= index < len(self.options):

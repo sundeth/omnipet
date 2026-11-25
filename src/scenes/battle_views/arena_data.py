@@ -14,7 +14,7 @@ shared by the tab and the screens it opens, refreshed when the tab opens.
 from datetime import datetime
 
 from core import runtime_globals
-from scenes.connect_views.arena_view import ArenaView, _parse_time, _short_delta, _sprite_pets
+from scenes.connect_views.arena_view import ArenaView, _parse_time, _short_delta
 
 
 class _Widget:
@@ -182,10 +182,3 @@ class ArenaData(ArenaView):
         if rank and total:
             return f"{rank}/{total}"
         return str(rank) if rank else "-"
-
-    def team_pets(self, team=None):
-        """Throwaway pets to draw *team*'s Digimon (None where the module is
-        not installed)."""
-        if team is None or team is self._team or team is self._pending_team:
-            return self.sprites
-        return _sprite_pets(team)

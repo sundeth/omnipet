@@ -129,26 +129,6 @@ class HPBar(UIComponent):
         self.needs_redraw = True
         return applied
 
-    def set_themes(self, left_theme: str, right_theme: str):
-        lt = left_theme.upper() if isinstance(left_theme, str) else self.left_theme
-        rt = right_theme.upper() if isinstance(right_theme, str) else self.right_theme
-        if lt != self.left_theme or rt != self.right_theme:
-            self.left_theme = lt
-            self.right_theme = rt
-            self.surface_needs_rebuild = True
-            self.needs_redraw = True
-            self._auto_themes = False
-
-    def set_center_image(self, surface: pygame.Surface):
-        self.center_image = surface
-        self.center_image_scaled = None
-        self.needs_redraw = True
-
-    def set_top_image(self, surface: pygame.Surface):
-        self.top_image = surface
-        self.top_image_scaled = None
-        self.needs_redraw = True
-
     def set_mode(self, mode: str, module=None):
         """Set the HPBar mode and optionally a module for adventure mode.
         

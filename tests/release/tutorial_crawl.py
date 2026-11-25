@@ -68,7 +68,7 @@ Findings (FAIL: crash, stuck, escape, end; the rest are for review):
     logged    an exception caught and logged
     sound     a refused input played "menu" instead of "cancel"; a press
               in a minigame or battle got the dispatcher's "cancel" (UI-06)
-    overlap   the touch SKIP pill lies over a dialog or the highlight, so
+    overlap   the SKIP pill lies over a dialog or the highlight, so
               a tap meant for them skips the tutorial
     paint     sentinel pixels left after a frame (UI-05)
 
@@ -454,7 +454,7 @@ class Player:
     def away(self, t, rects):
         """Places a player might press instead: other controls, the screen centre."""
         from harness import managers
-        e, skip = t.embedded_scene, t._skip_overlay._rect() if t._skip_overlay._is_touch() else None
+        e, skip = t.embedded_scene, t._skip_overlay._rect() if t._skip_overlay.shown() else None
         spots = []
         if type(e).__name__ == "TutorialMainGame":
             spots += [r.center for r in e.menu.icon_rects]
@@ -644,17 +644,17 @@ class Player:
 
     # .............................................................. skipping
     def skip(self):
-        """Skip as the player can: START, or the SKIP pill by touch."""
+        """Skip as the player can: START, or the SKIP pill by mouse or touch."""
         t = self.tutorial()
         if t is None:
             return False
-        if self.family == "touch":
+        if self.family in ("touch", "mouse"):
             self.send(("tap", t._skip_overlay._rect().center))
         else:
             self.send(("key", "START"))
         self.frames(3)
         if self.tutorial() is not None:
-            self.finding("end", t, f"skipping ({'SKIP pill' if self.family == 'touch' else 'START'}) "
+            self.finding("end", t, f"skipping ({'SKIP pill' if self.family in ('touch', 'mouse') else 'START'}) "
                          "did not leave the tutorial")
             return False
         self.ended = "skip"
@@ -669,7 +669,7 @@ class Player:
             left = self.env.unpainted()
             if left:
                 self.finding("paint", t, f"{left} px never painted", dedupe=label)
-        pill = t._skip_overlay._rect() if t._skip_overlay._is_touch() else None
+        pill = t._skip_overlay._rect() if t._skip_overlay.shown() else None
         if pill is None:
             return
         for d in (t.dialog, t.dialog_top):

@@ -15,28 +15,6 @@ from services.omninet_service import omninet_service
 from utils.scene_utils import change_scene
 
 
-def has_save_file() -> bool:
-    """Check if a save file exists for the current game mode and player.
-
-    Inspects the current save directory (determined by game mode and player_id)
-    for any save_data_*.dat files without loading them.
-
-    Returns:
-        True if at least one save file exists in the current save directory.
-    """
-    if not game_globals._can_access_save_dir():
-        return False
-
-    save_dir = game_globals.get_save_dir()
-    if not os.path.exists(save_dir):
-        return False
-
-    for filename in os.listdir(save_dir):
-        if filename.startswith("save_data") and filename.endswith(".dat"):
-            return True
-    return False
-
-
 def has_freezer_pets() -> bool:
     """Check if there are any pets stored in the freezer save file.
 

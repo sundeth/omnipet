@@ -8,11 +8,12 @@ its module's visible_stats, and sorted into the approved layout's columns.
 
 A row is a dict: ``key``, ``label``, ``kind`` (hearts, cond, gauge, gcells,
 dp, exp, family, num, time, shadow), ``desc`` (the description bar's line),
-``more`` (the longer one A gives: the old tooltips) and what its kind draws.
+``more`` (the longer one A gives) and what its kind draws. Neither gives a
+value (owner, 2026-11-24: "The description texts shouldn't show any number,
+but short descriptions of the visible stats"): the values are on screen.
 No pygame drawing here, except the coming form's silhouette
 (``evolution_silhouette``).
 """
-from types import SimpleNamespace
 
 import pygame
 
@@ -20,7 +21,7 @@ from core import runtime_globals  # noqa: F401 (first: it and asset_utils import
 from core import constants, pet_stats
 from ui import pixel_art
 from ui.components.digisoul_icon import normalize_digisoul
-from ui.components.experience_bar import ExperienceBar
+from ui.components.experience_bar import experience_progress
 from utils import connect_points
 from utils.module_utils import get_module
 from utils.power_display import power_display
@@ -154,48 +155,52 @@ def _care(pet, module, stats):
     stomach = getattr(pet, "stomach", 4)
     care = []
     if "Age" in stats:
-        care.append(row("age", "Age", "num", f"Age {pet.age} days", text=f"{pet.age}d",
+        care.append(row("age", "Age", "num", "Age: days alive", text=f"{pet.age}d",
                         more="Age: the days it has been alive"))
     if "Weight" in stats:
-        care.append(row("weight", "Weight", "num", f"Weight {pet.weight}g", text=f"{pet.weight}g",
-                        more="Weight: its data; too much makes it sick"))
+        care.append(row("weight", "Weight", "num", "Weight: its data", text=f"{pet.weight}g",
+                        more="Weight: the data in its program; food raises it, training lowers it"))
     meter = pet_stats.heart_meter("hunger", pet.hunger, stomach, stats, fixed_four=fixed)
     if meter:
-        full = f"{int(pet.hunger)}/{int(stomach)}" if "Stomach" in stats and stomach > 0 else None
-        top = meter[1] * meter[2]
-        care.append(row("hunger", "Hunger", "hearts", f"Hunger {full or f'{min(pet.hunger, top)}/{top}'}",
-                        hunger_tooltip(stats, pet.hunger, stomach).replace(" - ", ": "), meter=meter, text=full))
+        layered = "Stomach" in stats and stomach > 0
+        full = f"{int(pet.hunger)}/{int(stomach)}" if layered else None
+        more = ("Hunger: how full its stomach is; past the last heart they fill again, yellow, then blue"
+                if layered else "Hunger: keep it fed; empty hearts mean it is hungry")
+        care.append(row("hunger", "Hunger", "hearts", "Hunger: how full it is", more, meter=meter, text=full,
+                        layered=layered))
     meter = pet_stats.heart_meter("strength", pet.strength, stomach, stats, fixed_four=fixed,
                                   strength_max=getattr(module, "strength_max", 0) if module else 0)
     if meter:
-        top = meter[1] * meter[2]
-        care.append(row("strength", "Strength", "hearts", f"Strength {min(meter[0], top)}/{top}",
-                        "Strength: keep it full for bonuses", meter=meter))
+        care.append(row("strength", "Strength", "hearts", "Strength: keep it full",
+                        "Strength: filled by training and items; full hearts help it in battle", meter=meter))
     elif "Reliability" in stats:
         value = int(getattr(pet, "reliability", constants.RELIABILITY_MIN) or 0)
-        care.append(row("rel", "Reliability", "gauge", f"Reliability {value}/{constants.RELIABILITY_MAX}",
-                        "Reliability: trust between you, 0 to 31", value=value, lo=constants.RELIABILITY_MIN,
+        care.append(row("rel", "Reliability", "gauge", "Reliability: its trust in you",
+                        "Reliability: the trust between you; training raises it", value=value,
+                        lo=constants.RELIABILITY_MIN,
                         hi=constants.RELIABILITY_MAX))
     if "G-Cells" in stats and "Effort" not in stats:
         care.append(row("gcells", "G-Cells", "gcells", "G-Cells: what its evolution asks",
                         "G-Cells: an evolution requirement"))
     elif "Effort" in stats:
         meter = pet_stats.heart_meter("effort", pet.effort, stomach, stats)
-        care.append(row("effort", "Effort", "hearts", f"Effort {pet.effort}/16",
-                        "Effort: from training; can raise Power", meter=meter))
+        care.append(row("effort", "Effort", "hearts", "Effort: from training",
+                        "Effort: earned by training; it can raise Power", meter=meter))
     if "DP" in stats:
-        care.append(row("dp", "DP", "dp", f"DP {pet.dp}/{pet.energy}", "DP: from sleep and items; battles use it"))
+        care.append(row("dp", "DP", "dp", "DP: energy for battles", "DP: from sleep and items; battles use it"))
     block = connect_points.settings(module) if module else {}
     if connect_points.shows_meter(block):
         cap = int(block["cap"])
         points = max(0, min(cap, int(getattr(pet, "connect_points", 0) or 0)))
-        care.append(row("cp", "Connect Points", "gauge", f"Connect Points {points}/{cap}",
-                        connect_points_tooltip(points, cap, connect_points.battles(block)).replace(" - ", ": "),
+        where = ("every adventure battle and every battle with another device or pet"
+                 if "adventure" in connect_points.battles(block) else "every battle with another device or pet")
+        care.append(row("cp", "Connect Points", "gauge", "Connect Points: from battles",
+                        f"Connect Points: earned in {where}; a full meter gives an item",
                         value=points, lo=0, hi=cap))
     if getattr(module, "use_condition_hearts", False) and "Mistakes/Condition Hearts" in stats:
         value = int(getattr(pet, "condition_hearts", 0) or 0)
         top = max(1, min(4, int(getattr(pet, "condition_hearts_max", 4) or 4)))
-        care.append(row("cond", "Condition", "cond", f"Condition {value}/{top}",
+        care.append(row("cond", "Condition", "cond", "Condition: how well it is cared for",
                         "Condition hearts: how well it is cared for", value=value, hi=top))
     return care
 
@@ -205,30 +210,30 @@ def _battle(pet, stats):
     if "Power" in stats:
         power, color = power_display(pet)
         star = int(getattr(pet, "star", 0) or 0)
-        battle.append(row("power", "Power", "num", f"Power {power}" + (f" and {star} star" if star else ""),
-                          "Power: higher hits more often", text=power, color=tuple(color[:3]), star=star))
+        battle.append(row("power", "Power", "num", "Power: its battle strength",
+                          "Power: the higher, the more often its attacks hit", text=power, color=tuple(color[:3]),
+                          star=star))
     if "Level" in stats:
-        battle.append(row("level", "Level", "num", f"Level {pet.level}", text=str(pet.level)))
+        battle.append(row("level", "Level", "num", "Level: rises with experience", text=str(pet.level)))
     if "Experience" in stats:
-        battle.append(row("exp", "Experience", "exp", f"Experience {pet.experience}",
-                          progress=ExperienceBar.calculate_progress(SimpleNamespace(
-                              current_exp=pet.experience, pet_level=pet.level, pet_stage=pet.stage))))
+        battle.append(row("exp", "Experience", "exp", "Experience: toward the next level",
+                          progress=experience_progress(pet.experience, pet.level, pet.stage)))
     for key, label, attr, line in (("trophies", "Trophies", "trophies", "Trophies: earned by this Digimon"),
                                    ("vital", "Vital Values", "vital_values", "Vital Values: gathered by this Digimon")):
         if label in stats:
             value = int(getattr(pet, attr, 0) or 0)
-            battle.append(row(key, label, "num", f"{label} {value}", line, text=str(value)))
+            battle.append(row(key, label, "num", line, line, text=str(value)))
     if "Battles" in stats:
-        battle.append(row("battles", "Battles", "num", f"Battles {pet.battles}, won {pet.win}",
-                          "Battles fought in this form", text=str(pet.battles)))
+        battle.append(row("battles", "Battles", "num", "Battles: fought in this form",
+                          "Battles: fought in this form", text=str(pet.battles)))
     if "Win Rate" in stats:
         rate = (pet.win * 100) // pet.battles if pet.battles > 0 else 0
-        battle.append(row("winrate", "Win Rate", "num", f"Win Rate {rate}% in this form",
+        battle.append(row("winrate", "Win Rate", "num", "Win Rate: battles won in this form",
                           "Win Rate: battles won in this form", text=f"{rate}%"))
     if "Total Win Rate" in stats:
         rate = (pet.totalWin * 100) // pet.totalBattles if pet.totalBattles > 0 else 0
-        battle.append(row("total", "Total Win Rate", "num", f"Total {rate}% of {pet.totalBattles} battles",
-                          "Total Win Rate: in its whole life", text=f"{rate}%"))
+        battle.append(row("total", "Total Win Rate", "num", "Total Win Rate: in its whole life",
+                          "Total Win Rate: battles won in its whole life", text=f"{rate}%"))
     return battle
 
 
@@ -236,36 +241,40 @@ def _record(pet, module, stats, shadow):
     """The old carousel's boxes, in its order."""
     record = []
 
-    def count(key, label, attr, more):
+    def count(key, label, attr, desc, more=None):
         value = int(getattr(pet, attr, 0) or 0)
-        record.append(row(key, label, "num", f"{label}: {value}", more, text=str(value)))
+        record.append(row(key, label, "num", f"{label}: {desc}", more, text=str(value)))
 
     if "Mistakes/Condition Hearts" in stats and not getattr(module, "use_condition_hearts", False):
-        count("mistakes", "Mistakes", "mistakes", "Care mistakes in this form")
+        count("mistakes", "Mistakes", "mistakes", "care mistakes in this form")
     if "Sleep Disturbances" in stats:
-        count("disturb", "Sleep Disturbances", "sleep_disturbances", "Woken while asleep")
+        count("disturb", "Sleep Disturbances", "sleep_disturbances", "woken while asleep",
+              "Sleep Disturbances: the times it was woken while asleep")
     if "Overfeed" in stats:
-        count("overfeed", "Overfeed", "overfeed", "Fed past full")
+        count("overfeed", "Overfeed", "overfeed", "fed past full", "Overfeed: the times it was fed past full")
     if "Injuries" in stats:
-        count("injuries", "Injuries", "injury_total", "Injuries in this form")
+        count("injuries", "Injuries", "injury_total", "in this form", "Injuries: the times it was hurt in this form")
     if "Sicknesses" in stats:
-        count("sick", "Sicknesses", "sick_total", "Sicknesses in this form")
+        count("sick", "Sicknesses", "sick_total", "in this form", "Sicknesses: the times it fell sick in this form")
     if "Virus" in stats:
-        count("virus", "Virus", "virus", "Virus: too much turns it bad")
+        count("virus", "Virus", "virus", "too much turns it bad")
     if "Evolution Timer" in stats:
         left = evolution_time_left(pet)
-        record.append(row("evo", "Evolution Timer", "time", f"Evolves in {left}" if left else "No evolution due",
+        record.append(row("evo", "Evolution Timer", "time",
+                          "Evolution Timer: time left to evolve" if left else "Evolution Timer: no evolution due",
                           "Time left before it can evolve", text=left or "--:--"))
     if "Next Evolution" in stats:
         record.append(row("next", "Next Evolution", "shadow",
                           "Next Evolution: its shape" if shadow is not None else "Next Evolution: no route met",
                           "The shape of the form it is heading for", shadow=shadow))
-    for key, label, attr in (("sleeps", "Sleeps", "sleeps"), ("wakes", "Wakes", "wakes"),
-                             ("poop", "Poop Time", "poop_timer"), ("feed", "Feed Time", "hunger_loss")):
+    for key, label, attr, desc in (("sleeps", "Sleeps", "sleeps", "its bedtime"),
+                                   ("wakes", "Wakes", "wakes", "its wake-up time"),
+                                   ("poop", "Poop Time", "poop_timer", "time to its next poop"),
+                                   ("feed", "Feed Time", "hunger_loss", "time until it gets hungry")):
         if label in stats:
             value = getattr(pet, attr, "00:00")
             value = "" if value is None else str(value)
-            record.append(row(key, label, "time", f"{label} {value}", text=value))
+            record.append(row(key, label, "time", f"{label}: {desc}", text=value))
     return record
 
 
@@ -290,7 +299,8 @@ def sheet(pet, shadow=None):
         family = normalize_digisoul(getattr(pet, "digisoul", ""))
     care, battle = _care(pet, module, stats), _battle(pet, stats)
     if family:
-        care.append(row("soul", "Field", "family", f"{family} Field", f"It belongs to the {family} Field",
+        care.append(row("soul", "Field", "family", "Field: the family it belongs to",
+                        f"It belongs to the {family} Field",
                         family=family, text=family))
     return dict(name=pet.name, stage=stage_word(pet.stage), attr=attr, attr_word=ATTRIBUTES.get(attr, attr),
                 attr_color=tuple(constants.ATTR_COLORS.get(attr, (171, 71, 188))[:3]), module=pet.module,

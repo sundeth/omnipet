@@ -66,16 +66,24 @@ TOUCH_MODE = 3
 GPIO_MODE = 4
 INPUT_MODE = KEYBOARD_MODE
 INPUT_MODE_FORCED = False  # If True, INPUT_MODE won't auto-switch based on input device
+#: Whether the last button pressed came from a gamepad (KEYBOARD_MODE covers
+#: both): a gamepad has no keys to type with. A key or a typed character
+#: from a real keyboard sets it back (input_manager.process_event).
+GAMEPAD_INPUT = False
 
 def use_virtual_keyboard() -> bool:
     """Return True when the on-screen virtual keyboard should be shown.
 
     Android relies on the native system keyboard (handled separately).
-    Touch / GPIO modes have no physical keyboard; the virtual one is needed.
-    Mouse / Keyboard modes assume a physical keyboard and skip the overlay.
+    Touch / GPIO modes have no physical keyboard; the virtual one is needed,
+    and so is it in keyboard mode while the buttons come from a gamepad
+    (a field focused by a pad); a real keyboard typing hides it again.
+    Mouse mode and a real keyboard skip the overlay.
     """
     if IS_ANDROID:
         return False
+    if INPUT_MODE == KEYBOARD_MODE:
+        return GAMEPAD_INPUT
     return INPUT_MODE in (TOUCH_MODE, GPIO_MODE)
 
 # --- Resolution and Scaling (Mutable) ---

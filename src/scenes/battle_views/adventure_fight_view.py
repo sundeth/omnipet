@@ -22,6 +22,13 @@ B moves the cursor to the way on (or to RETIRE) and never acts at once
 (owner, 2026-11-17). Every control is a tap in touch mode, hovers in mouse
 mode. Drawn at 1x on the UI's 240 square and scaled whole.
 
+The buttons and item cells are tiles of a MinigameGrid (2026-11-24, the UI
+audit: they were painted and hit-tested by hand, with a copy of the cursor's
+corners): the standard cursor sliding between them, the lift, the press, the
+hover and the taps are the grid's. The arrows keep the prompt's own order
+(the item row scrolls past its third cell), and a choice acts at once, as
+before.
+
 From the adventure's screen (adventure_trail_view, ``items_chosen``) the
 items were chosen in its drawer: no list before the first round.
 """
@@ -30,13 +37,15 @@ import os
 
 import pygame
 
-from core import constants, game_globals, runtime_globals
+from core import constants, runtime_globals
 from models.animation import PetFrame
 from scenes.battle_views.adventure_battle_view import AdventureBattleView
 from scenes.battle_views.adventure_trail_view import _short_effect, block_note, rest_art
-from scenes.battle_views.battle_tabs_view import GOLD, KEY, SHADOW, WHITE, _mix, _plate_colors, _text, _title
+from ui.battle_kit import (GOLD, KEY, SHADOW, WHITE, mix as _mix, picture as _picture,
+                           plate_colors as _plate_colors, text as _text, title as _title)
 from ui import pixel_art
-from ui.scene_palette import dim, scene_palette
+from ui.components.minigame_grid import Card, MinigameGrid
+from ui.scene_palette import scene_palette
 from utils import battle_items
 from utils.asset_utils import image_load
 from utils.pet_utils import get_battle_continue_targets, get_battle_targets, stat_hearts
@@ -53,6 +62,7 @@ ITEM_FIGHT = (150, 150, 82, 34)
 RED = (255, 96, 84)
 #: The protein's fall, the eating frames (ms)
 DROP_MS, EAT_MS = 500, 300
+LABELS = {"food": "FOOD", "next": "NEXT", "continue": "CONTINUE", "retire": "RETIRE", "fight": "FIGHT"}
 
 
 def _heart_sprites():
@@ -85,10 +95,49 @@ class Prompt:
         self.note = None                # (text, until ms)
         self.drops = []                 # (pet index, start ms): protein falling
         self.reacts = {}                # pet index -> (kind, start ms)
-        self.pressed = None             # (key, ms)
 
     def key(self):
         return self.keys[self.focus] if self.keys else None
+
+
+class PromptGrid(MinigameGrid):
+    """The prompt's buttons on the training's grid, with three hooks of the
+    prompt's own (the grid itself is unchanged for every other screen):
+
+        before_move(dx, dy)  the arrows, in the prompt's order (True: taken)
+        on_press(card)       A, a click or a tap acts at once; the tile
+                             still flashes and swells (ui.press)
+        on_miss(x, y)        a click or a tap beside the tiles (1x, local):
+                             the item row scrolls
+    """
+
+    def __init__(self, x, y, width, height):
+        super().__init__(x, y, width, height)
+        self.before_move = None
+        self.on_press = None
+        self.on_miss = None
+
+    def move_cursor(self, dx, dy):
+        if self.before_move is not None:
+            return bool(self.before_move(dx, dy))
+        return super().move_cursor(dx, dy)
+
+    def start(self):
+        card = self.current()
+        if card is None:
+            return False
+        self._launch = -1               # a press still showing gives way
+        started = super().start()
+        if started and card.disabled is None and self.on_press is not None:
+            self.on_press(card)
+        return started
+
+    def handle_mouse_click(self, pos, button="LCLICK"):
+        if button == "LCLICK" and self._cell_at(pos) is None and self.on_miss is not None \
+                and self.rect.collidepoint(pos):
+            self.on_miss(*self._local(pos))
+            return True
+        return super().handle_mouse_click(pos, button)
 
 
 class AdventureFightView(AdventureBattleView):
@@ -98,6 +147,8 @@ class AdventureFightView(AdventureBattleView):
                  is_special_encounter=False, encounter_name=None, journey=None, items_chosen=False):
         self.items_chosen = items_chosen
         self._prompt = None
+        self._grid = None
+        self._shown = None              # the keys the grid shows
         self._ms = 0
         self.palette = scene_palette(ui_manager.theme, ui_manager.get_theme_colors())
         super().__init__(ui_manager, change_view_callback, module, area, round_num,
@@ -105,12 +156,31 @@ class AdventureFightView(AdventureBattleView):
 
     # ------------------------------------------------------------ the prompts
     def _open(self, kind, keys, way_on):
+        self._close()
         self._prompt = Prompt(kind, keys, way_on, self._ms)
         if self.battle_encounter is not None:
             self.battle_encounter.ui_manager.show_external_border = False
+        panel = pygame.Rect(ITEMS_PANEL if kind == "items" else PANEL)
+        grid = PromptGrid(*panel)
+        grid.before_move = self._arrow
+        grid.on_press = lambda card: self._press(card.key)
+        grid.on_miss = self._miss
+        grid.on_change = self._on_card
+        grid.on_turn = self._scroll
+        grid.decor = self._decor
+        grid.decor_key = self._decor_key
+        self._grid = grid
+        self._shown = None
+        self.ui_manager.add_component(grid)
+        self.ui_manager.set_focused_component(grid)
+        self._sync_grid()
 
     def _close(self):
         self._prompt = None
+        grid, self._grid = self._grid, None
+        if grid is not None:
+            self.ui_manager.remove_component(grid)
+            self.ui_manager.master_ui_dirty = True
         if self.battle_encounter is not None:
             self.battle_encounter.ui_manager.show_external_border = True
 
@@ -144,31 +214,23 @@ class AdventureFightView(AdventureBattleView):
         self._open("continue", ["retire", "continue"], "continue")
 
     def _close_menu(self):
-        # The old view's Menu is never opened here: closing is the prompt's
-        if self._prompt is not None and (self.battle_encounter is None or
-                                         self.battle_encounter.phase not in ("feeding", "battle_items",
-                                                                             "retire_check")):
+        # The phase is over: its prompt goes (a prompt before the battle stays)
+        if self._prompt is not None and self.battle_encounter is not None and \
+                self.battle_encounter.phase not in ("feeding", "battle_items", "retire_check"):
             self._close()
-
-    def _sync_phase(self):
-        before = self._tracked_phase
-        super()._sync_phase()
-        if before != self._tracked_phase and before in ("feeding", "battle_items", "retire_check"):
-            if self._tracked_phase not in ("feeding", "battle_items", "retire_check"):
-                self._close()
 
     # ------------------------------------------------------------ actions
     def _act(self, key):
         prompt = self._prompt
         if prompt is None or key is None:
             return
-        prompt.pressed = (key, self._ms)
         if key == "food":
             self.battle_encounter.feed_team()
             for i, _pet in enumerate(self._pets()):
                 prompt.drops.append((i, self._ms + i * 80))
                 prompt.reacts[i] = ("eat", self._ms + DROP_MS + i * 80)
             prompt.note = ("Hunger +1", self._ms + 2000)
+            self._refresh_grid()
         elif key == "next":
             self._close()
             self.battle_encounter.end_feeding_and_proceed()
@@ -203,6 +265,7 @@ class AdventureFightView(AdventureBattleView):
         if refused:
             runtime_globals.game_sound.play("cancel")
             prompt.note = (refused, self._ms + 2000)
+            self._refresh_grid()
             return
         pets = self._item_pets()
         notes = battle_items.use_battle_item(item, pets)
@@ -221,10 +284,12 @@ class AdventureFightView(AdventureBattleView):
         prompt.keys = self._item_keys(pets)
         prompt.offset = 0
         prompt.focus = prompt.keys.index("fight")
+        self._shown = None
+        self._sync_grid()
 
-    # ------------------------------------------------------------ geometry
+    # ------------------------------------------------------------ the grid
     def _rects(self):
-        """(key, rect 1x) of the prompt's buttons on show."""
+        """(key, rect 1x on the UI's square) of the prompt's buttons on show."""
         prompt = self._prompt
         if prompt is None:
             return []
@@ -237,10 +302,81 @@ class AdventureFightView(AdventureBattleView):
         out.append(("fight", pygame.Rect(ITEM_FIGHT)))
         return out
 
-    def _to_ui(self, pos):
-        manager = self.ui_manager
-        scale = max(1, int(manager.ui_scale))
-        return ((pos[0] - manager.ui_offset_x) / scale, (pos[1] - manager.ui_offset_y) / scale)
+    def _sync_grid(self):
+        """The grid shows the prompt's buttons on show, the cursor on its
+        focus: new tiles when the shown ones changed, else the cursor moved."""
+        prompt, grid = self._prompt, self._grid
+        if prompt is None or grid is None:
+            return
+        self._keep_in_view()
+        rects = self._rects()
+        keys = [key for key, _rect in rects]
+        focus = keys.index(prompt.key()) if prompt.key() in keys else len(keys) - 1
+        if keys != self._shown:
+            top = grid.base_rect.y if grid.base_rect else grid.rect.y
+            first = self._shown is None
+            self._shown = keys
+            grid.set_layout([rect.move(0, -top) for _key, rect in rects])
+            grid.set_cards([self._card(key, rect.size) for key, rect in rects], focus)
+            if not first:
+                grid.skip_pop()             # the row scrolled, or a cell went
+        elif grid.index() != focus:
+            grid.go_to(focus)
+
+    def _refresh_grid(self):
+        """The cells' faces again (a count, the item in use), in place."""
+        grid = self._grid
+        if grid is None:
+            return
+        for key, rect in self._rects():
+            grid.replace_card(self._card(key, rect.size))
+
+    def _on_card(self, card):
+        """The cursor moved by itself (hover, a tap): the prompt follows."""
+        prompt = self._prompt
+        if prompt is not None and card.key in prompt.keys:
+            prompt.focus = prompt.keys.index(card.key)
+
+    def _arrow(self, dx, dy):
+        """The arrows go along the prompt's buttons in order, the item row
+        scrolling to keep the focused cell on show."""
+        prompt = self._prompt
+        if prompt is None:
+            return False
+        target = prompt.focus + (dx or dy)
+        if 0 <= target < len(prompt.keys):
+            prompt.focus = target
+            self._sync_grid()
+            runtime_globals.game_sound.play("menu")
+        return True
+
+    def _scroll(self, step):
+        """A sideways swipe on the item row: the cells shown move along."""
+        prompt = self._prompt
+        if prompt is None or prompt.kind != "items":
+            return False
+        items = [k for k in prompt.keys if k != "fight"]
+        offset = max(0, min(len(items) - ITEM_CELLS, prompt.offset + step))
+        if offset == prompt.offset or offset < 0:
+            return False
+        prompt.offset = offset
+        shown = items[offset:offset + ITEM_CELLS]
+        if prompt.key() != "fight" and prompt.key() not in shown:
+            prompt.focus = prompt.keys.index(shown[0] if step < 0 else shown[-1])
+        self._shown = None
+        self._sync_grid()
+        runtime_globals.game_sound.play("menu")
+        return True
+
+    def _miss(self, x, y):
+        """A click or a tap past the cells shown scrolls the row."""
+        prompt = self._prompt
+        if prompt is None or prompt.kind != "items" or y < ITEM_FIGHT[1] - ITEMS_PANEL[1]:
+            return
+        if x < 8:
+            self._scroll(-1)
+        elif ITEM_CELLS * (ITEM_CELL[0] + 4) + 8 <= x < ITEM_FIGHT[0]:
+            self._scroll(1)
 
     def _keep_in_view(self):
         """The item cells scroll to keep the focused one on show."""
@@ -256,25 +392,51 @@ class AdventureFightView(AdventureBattleView):
             elif i >= prompt.offset + ITEM_CELLS:
                 prompt.offset = i - ITEM_CELLS + 1
 
+    def _card(self, key, size):
+        """A button or an item cell as the grid's tile: its own plate (gold
+        for the way on), its face the label or the item."""
+        main = key in ("next", "continue", "fight")
+        if key.startswith("item:"):
+            using = battle_items.active_item(self.module)
+            item, quantity = self._row(key)
+            mine = item is not None and using is not None and using.id == item.id
+            off = item is not None and using is not None and not mine
+            fill = _mix(self.palette["panel_shadow"], GOLD, 0.2) if mine else (
+                _mix(self.palette["panel_shadow"], (0, 0, 0), 0.4) if off else None)
+            face = _picture(size, lambda s: self._item_face(s, item, quantity, mine, off))
+
+            def plate(w, h, lit, pressed):
+                return self._plate(w, h, lit, False, line=GOLD if mine else None, fill=fill, cut=4)
+            return Card(key, item.name if item is not None else "", face, face, plate=plate, art_box=True)
+
+        def plate(w, h, lit, pressed):
+            return self._plate(w, h, lit, main, pressed)
+        still = _picture(size, lambda s: self._button_face(s, key, False, -1))
+        lit = _picture(size, lambda s: self._button_face(s, key, True, -1))
+        frames = [_picture(size, lambda s, i=i: self._button_face(s, key, True, i)) for i in range(3)] \
+            if main else []
+        return Card(key, LABELS[key], still, lit, plate=plate, art_box=True, frames=frames, frame_ms=250)
+
     # ------------------------------------------------------------ input
     def handle_event(self, event):
         if self._prompt is None:
             return super().handle_event(event)
         if not isinstance(event, tuple) or len(event) != 2:
             return
-        event_type, data = event
+        event_type, _data = event
         prompt = self._prompt
-        pos = (data or {}).get("pos") if isinstance(data, dict) else None
+        grid = self._grid
         if event_type in ("LEFT", "RIGHT", "UP", "DOWN"):
+            # Normally the grid's (the focused component); here when the
+            # focus was elsewhere
             step = -1 if event_type in ("LEFT", "UP") else 1
-            target = prompt.focus + step
-            if 0 <= target < len(prompt.keys):
-                prompt.focus = target
-                self._keep_in_view()
-                runtime_globals.game_sound.play("menu")
+            self._arrow(step, 0)
             return
         if event_type in ("A", "ENTER"):
-            self._press(prompt.key())
+            if grid is not None:
+                grid.start()
+            else:
+                self._press(prompt.key())
             return
         if event_type == "B":
             # B moves the cursor to the way on (or out): it never acts at once
@@ -283,35 +445,12 @@ class AdventureFightView(AdventureBattleView):
             elif prompt.kind == "continue" and prompt.key() != "retire":
                 prompt.focus = prompt.keys.index("retire")
             runtime_globals.game_sound.play("cancel")
-            self._keep_in_view()
+            self._sync_grid()
             return
-        if pos is not None and event_type in ("LCLICK", "MOUSE_MOTION"):
-            ux, uy = self._to_ui(pos)
-            for key, rect in self._rects():
-                if rect.collidepoint(ux, uy):
-                    if event_type == "MOUSE_MOTION":
-                        if prompt.key() != key:
-                            prompt.focus = prompt.keys.index(key)
-                    else:
-                        prompt.focus = prompt.keys.index(key)
-                        self._press(key)
-                    return
-            if event_type == "LCLICK" and prompt.kind == "items" and uy >= ITEM_FIGHT[1]:
-                # Past the cells shown: the row scrolls
-                items = [k for k in prompt.keys if k != "fight"]
-                if ux < 8 and prompt.offset > 0:
-                    prompt.offset -= 1
-                elif ITEM_CELLS * (ITEM_CELL[0] + 4) + 8 <= ux < ITEM_FIGHT[0] \
-                        and prompt.offset + ITEM_CELLS < len(items):
-                    prompt.offset += 1
 
     def _press(self, key):
         if key is None:
             return
-        if key.startswith("item:"):
-            self._act(key)
-            return
-        runtime_globals.game_sound.play("menu")
         self._act(key)
 
     # ------------------------------------------------------------ loop
@@ -336,11 +475,11 @@ class AdventureFightView(AdventureBattleView):
         manager = self.ui_manager
         scale = max(1, int(manager.ui_scale))
         surface.blit(pixel_art.upscale(canvas, scale), (manager.ui_offset_x, manager.ui_offset_y))
+        # The buttons (the battle's scene draws no UI of its own)
+        if self._grid is not None and self._ms - self._prompt.start >= 350:
+            self._grid.draw(surface)
 
     # ------------------------------------------------------------ drawing
-    def _focus_shown(self):
-        return runtime_globals.INPUT_MODE != runtime_globals.TOUCH_MODE
-
     def _word(self):
         kind = self._prompt.kind
         if kind == "rest":
@@ -448,6 +587,8 @@ class AdventureFightView(AdventureBattleView):
         return _cache[key]
 
     def _draw_prompt(self, s):
+        """The band, the party and what arrives on them, the panel under the
+        buttons (the buttons are the grid's)."""
         prompt = self._prompt
         palette = self.palette
         ms = self._ms
@@ -542,40 +683,47 @@ class AdventureFightView(AdventureBattleView):
             elif protein is not None:
                 cx = step // 2 + what * step
                 s.blit(protein, (cx - size // 2 - protein.get_width() // 2 + 4, int(10 + 60 * t)))
-        # the buttons
-        panel = pygame.Rect(ITEMS_PANEL if prompt.kind == "items" else PANEL)
-        s.fill(_mix(palette["panel_shadow"], (0, 0, 0), 0.35), panel)
-        s.fill(palette["line"], (0, panel.y, 240, 1))
-        bob = (ms // 500) % 2
-        focus_key = prompt.key()
-        for key, rect in self._rects():
-            if age < 350:
-                continue
-            lit = key == focus_key and self._focus_shown()
-            pressed = prompt.pressed is not None and prompt.pressed[0] == key and ms - prompt.pressed[1] < 150
-            r = rect.move(0, -1 - bob) if key == focus_key else rect
-            if key.startswith("item:"):
-                self._draw_item_cell(s, key, r, lit, using)
-            else:
-                self._draw_button(s, key, r, lit, pressed, ms)
-            if lit:
-                self._corners(s, r)
+        if age < 350:
+            # the panel arrives with its buttons (the grid, drawn after)
+            panel = pygame.Rect(ITEMS_PANEL if prompt.kind == "items" else PANEL)
+            s.fill(_mix(palette["panel_shadow"], (0, 0, 0), 0.35), panel)
+            s.fill(palette["line"], (0, panel.y, 240, 1))
+
+    def _decor_key(self, ms):
+        prompt = self._prompt
+        if prompt is None:
+            return None
+        return (self._description(), prompt.offset, len(prompt.keys))
+
+    def _decor(self, canvas, x, ms):
+        """Under the grid's tiles: the panel, the item row's arrows, the line
+        that describes the focused button (1x, the grid's own coordinates)."""
+        prompt = self._prompt
+        if prompt is None:
+            return
+        palette = self.palette
+        top = ITEMS_PANEL[1] if prompt.kind == "items" else PANEL[1]
+        canvas.fill(_mix(palette["panel_shadow"], (0, 0, 0), 0.35))
+        canvas.fill(palette["line"], (0, 0, 240, 1))
         if prompt.kind == "items":
             items = [k for k in prompt.keys if k != "fight"]
             ink = palette["line"]
             if prompt.offset > 0:
-                pygame.draw.lines(s, ink, False, [(5, 163), (2, 167), (5, 171)], 2)
+                pygame.draw.lines(canvas, ink, False, [(5, 163 - top), (2, 167 - top), (5, 171 - top)], 2)
             if prompt.offset + ITEM_CELLS < len(items):
-                x = 8 + ITEM_CELLS * (ITEM_CELL[0] + 4) - 2
-                pygame.draw.lines(s, ink, False, [(x, 163), (x + 3, 167), (x, 171)], 2)
+                ax = 8 + ITEM_CELLS * (ITEM_CELL[0] + 4) - 2
+                pygame.draw.lines(canvas, ink, False, [(ax, 163 - top), (ax + 3, 167 - top), (ax, 171 - top)], 2)
         line = _text(self._description(), palette["text"])
-        s.blit(line, (8, 224 if prompt.kind != "items" else 196))
+        canvas.blit(line, (8, (224 if prompt.kind != "items" else 196) - top))
 
-    def _draw_button(self, s, key, r, lit, pressed, ms):
+    def _button_face(self, s, key, lit, arrow):
+        """A button's label (and FOOD's protein) on its tile; the way on's
+        arrows chase while it is lit (*arrow*: the white one, or -1)."""
         palette = self.palette
+        w, h = s.get_size()
+        r = pygame.Rect(0, 0, w, h)
         main = key in ("next", "continue", "fight")
-        s.blit(self._plate(r.w, r.h, lit, main, pressed), r)
-        label = {"food": "FOOD", "next": "NEXT", "continue": "CONTINUE", "retire": "RETIRE", "fight": "FIGHT"}[key]
+        label = LABELS[key]
         ink = (GOLD if main else palette["highlight"]) if lit else palette["text"]
         if key == "food":
             protein, _eating = self._protein()
@@ -588,35 +736,21 @@ class AdventureFightView(AdventureBattleView):
         s.blit(text, (r.centerx - (6 if main else 0) - text.get_width() // 2, r.centery - text.get_height() // 2))
         if main:
             for i in range(2):
-                on = lit and (ms // 250) % 3 == i
-                x = r.right - 18 + i * 6
+                on = lit and arrow == i
+                ax = r.right - 18 + i * 6
                 pygame.draw.lines(s, WHITE if on else (GOLD if lit else palette["line"]), False,
-                                  [(x, r.centery - 4), (x + 3, r.centery), (x, r.centery + 4)], 2)
+                                  [(ax, r.centery - 4), (ax + 3, r.centery), (ax, r.centery + 4)], 2)
 
-    def _draw_item_cell(self, s, key, r, lit, using):
-        palette = self.palette
-        item, quantity = self._row(key)
+    def _item_face(self, s, item, quantity, mine, off):
+        """An item cell's face: its picture, and x<count> (ON while in use)."""
         if item is None:
             return
-        mine = using is not None and using.id == item.id
-        off = using is not None and not mine
-        fill = _mix(palette["panel_shadow"], GOLD, 0.2) if mine else (
-            _mix(palette["panel_shadow"], (0, 0, 0), 0.4) if off else None)
-        s.blit(self._plate(r.w, r.h, lit, False, line=GOLD if mine else None, fill=fill, cut=4), r)
+        palette = self.palette
+        w, h = s.get_size()
         art = self._item_art(item)
         if art is not None:
             if off:
                 art = pixel_art.tint(art, (110, 110, 110))
-            s.blit(art, (r.centerx - art.get_width() // 2, r.y + 15 - art.get_height() // 2))
+            s.blit(art, (w // 2 - art.get_width() // 2, 15 - art.get_height() // 2))
         tail = _text("ON" if mine else f"x{quantity}", GOLD if not off else palette["line"])
-        s.blit(tail, (r.right - 3 - tail.get_width(), r.bottom - tail.get_height()))
-
-    def _corners(self, s, rect):
-        """The reworked menus' cursor: four corners."""
-        color = self.palette["highlight"]
-        r = rect.inflate(2, 2)
-        arm = 6
-        for cx, cy, sx, sy in ((r.left, r.top, 1, 1), (r.right - 1, r.top, -1, 1),
-                               (r.left, r.bottom - 1, 1, -1), (r.right - 1, r.bottom - 1, -1, -1)):
-            s.fill(color, (min(cx, cx + sx * arm), cy, arm + 1, 1))
-            s.fill(color, (cx, min(cy, cy + sy * arm), 1, arm + 1))
+        s.blit(tail, (w - 3 - tail.get_width(), h - tail.get_height()))

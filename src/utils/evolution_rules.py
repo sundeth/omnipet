@@ -112,10 +112,6 @@ def asks_first(evo):
     return bool(evo.get("confirm"))
 
 
-def uses_battle_record(evo):
-    return any(key in evo for key in BATTLE_RECORD_KEYS)
-
-
 def uses_win_rate(evo):
     return any(key in evo for key in WIN_RATE_KEYS)
 

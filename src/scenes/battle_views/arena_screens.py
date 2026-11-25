@@ -35,11 +35,12 @@ import pygame
 from core import game_globals, runtime_globals
 from models.animation import PetFrame
 from scenes.battle_views.arena_data import ArenaData
-from scenes.battle_views.link_common import (BLUE, GOLD, GREEN, GRID, GRID_TALL, RED, WHITE, Card, FramedScreen,
-                                             PickStrip, _fonts, _mix, _picture, _plate_colors, _text, _title,
-                                             arrows, fit, glyph, gold_plate, idle_frame, pet_art, plain_plate,
-                                             radar, swords, wrap)
+from scenes.battle_views.link_common import (BLUE, GREEN, GRID, GRID_TALL, RED, Card, FramedScreen, PickStrip,
+                                             arrows, fit, glyph, gold_plate, idle_frame, pet_art, plain_plate, radar,
+                                             swords, wrap)
 from services.omninet_service import omninet_service
+from ui.battle_kit import (GOLD, WHITE, clip as _clip, fonts as _fonts, mix as _mix, picture as _picture,
+                           plate_colors as _plate_colors, text as _text, title as _title)
 from ui import pixel_art
 
 MEDALS = {1: (255, 214, 92), 2: (210, 214, 226), 3: (220, 150, 90)}
@@ -551,7 +552,12 @@ class TeamView(ArenaScreen):
             when = format_local_moment(_parse_server_time(self.team.get("season_ends_at")
                                                           or self.season.get("ends_at")))
             _title(canvas, "REGISTERED", (slots.x + 8, slots.y + 4), GOLD, big=False)
-            text = _text(f"In the freezer until {when}", palette["text"])
+            # The date whole: a shorter wording when the plate is too narrow
+            # (the audit of 2026-11-24 found "...18:0" cut at its edge)
+            room = slots.w - 16
+            line = next((t for t in (f"In the freezer until {when}", f"Freezer until {when}")
+                         if _fonts()[1].size(t)[0] <= room), None) or _clip(f"Freezer until {when}", room)
+            text = _text(line, palette["text"])
             canvas.blit(text, (slots.x + 8, slots.bottom - 16))
 
 

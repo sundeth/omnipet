@@ -130,8 +130,8 @@ class ShuffleTests(unittest.TestCase):
 
     def test_the_screens_are_opaque(self):
         from PIL import Image
-        for name in ("ShuffleTitle1", "ShuffleTitle2", "ShuffleSelect1", "ShuffleSelect2"):
-            image = Image.open(os.path.join(REPO_ROOT, "assets", "ui", f"Combat_{name}_1.png")).convert("RGBA")
+        for name in ("shuffle_title1", "shuffle_title2", "shuffle_select1", "shuffle_select2"):
+            image = Image.open(os.path.join(REPO_ROOT, "assets", "ui", "combat", f"{name}.png")).convert("RGBA")
             self.assertEqual(image.size, (240, 240), name)
             self.assertEqual(image.getextrema()[3], (255, 255), name)
 

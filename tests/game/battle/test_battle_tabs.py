@@ -227,7 +227,11 @@ class BattleTabs(unittest.TestCase):
             every += self.keys(view)
         for gone in ("jogress", "armor", "specials", "versus"):
             self.assertFalse([k for k in every if k.split(":")[-1] == gone], f"{gone} has a tile")
-        for name in ("jogress", "armor", "specials"):
+        # JOGRESS lives in the Status scene and the Specials hub went (its
+        # doors are elsewhere): only ARMOR waits here for a new home
+        # (removed views: 2026-11-21 Specials, 2026-11-24 the jogress screen)
+        self.assertNotIn("jogress", game.scene.VIEWS)
+        for name in ("armor",):
             self.env.rg.scene_battle_initial_view = (name, {})
             game = self.env.game("battle")
             self.env.frames(game, 3)

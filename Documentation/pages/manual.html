@@ -153,19 +153,23 @@
                 <table class="data-table">
                     <thead><tr><th>Button</th><th>Keyboard</th><th>GPIO pin</th><th>Gamepad</th><th>General use</th></tr></thead>
                     <tbody>
-                        <tr><td>UP / DOWN / LEFT / RIGHT</td><td>Arrow keys</td><td>5 / 6 / 16 / 13</td><td>D-pad</td><td>Move</td></tr>
-                        <tr><td>A</td><td>Enter</td><td>21</td><td>0</td><td>Select, confirm</td></tr>
-                        <tr><td>B</td><td>Esc</td><td>20</td><td>1</td><td>Back, cancel, skip an animation</td></tr>
-                        <tr><td>X</td><td>Left Ctrl</td><td>15</td><td>3</td><td>Main screen: show or hide the needs hearts</td></tr>
-                        <tr><td>Y</td><td>Space</td><td>12</td><td>2</td><td>Shake (for devices without an accelerometer)</td></tr>
-                        <tr><td>L</td><td>none</td><td>23</td><td>9</td><td>Main screen: turn the screen upside down (for prism screens)</td></tr>
-                        <tr><td>R</td><td>Left Shift</td><td>14</td><td>10</td><td>Main screen: spread the Digimon evenly</td></tr>
-                        <tr><td>START</td><td>Backspace</td><td>26</td><td>6</td><td>Main screen: Settings. Elsewhere: confirm or start</td></tr>
-                        <tr><td>SELECT</td><td>Tab</td><td>19</td><td>4</td><td>Main screen: menu mode / Digimon mode. Elsewhere: switch view</td></tr>
+                        <tr><td>UP / DOWN / LEFT / RIGHT</td><td>Arrow keys</td><td>5 / 6 / 16 / 13</td><td>D-pad or left stick</td><td>Move</td></tr>
+                        <tr><td>A</td><td>Enter</td><td>21</td><td>Bottom face button (A, Cross)</td><td>Select, confirm</td></tr>
+                        <tr><td>B</td><td>Esc</td><td>20</td><td>Right face button (B, Circle)</td><td>Back, cancel, skip an animation</td></tr>
+                        <tr><td>X</td><td>Left Ctrl</td><td>15</td><td>Top face button (Y, Triangle)</td><td>Main screen: show or hide the needs hearts</td></tr>
+                        <tr><td>Y</td><td>Space</td><td>12</td><td>Left face button (X, Square)</td><td>Shake (for devices without an accelerometer)</td></tr>
+                        <tr><td>L</td><td>Page Up</td><td>23</td><td>Left shoulder or trigger</td><td>Main screen: turn the screen upside down (for prism screens)</td></tr>
+                        <tr><td>R</td><td>Left Shift</td><td>14</td><td>Right shoulder or trigger</td><td>Main screen: spread the Digimon evenly</td></tr>
+                        <tr><td>START</td><td>Backspace</td><td>26</td><td>Start (Options)</td><td>Main screen: Settings. Elsewhere: confirm or start</td></tr>
+                        <tr><td>SELECT</td><td>Tab</td><td>19</td><td>Back (Share)</td><td>Main screen: menu mode / Digimon mode. Elsewhere: switch view</td></tr>
                     </tbody>
                 </table>
                 <ul>
                     <li><strong>Shake</strong> comes from an accelerometer (the GamePi's I2C sensor, or the phone on Android) or the Y button.</li>
+                    <li><strong>Gamepads</strong>: the face buttons go by place, as on the GamePi, so Xbox, PlayStation and
+                        Switch-style pads play the same; a pad the game does not know uses the PlayStation numbering until
+                        you remap it. Typing (a login, a name) with only a gamepad brings up the on-screen keyboard: the
+                        D-pad picks a key, A types it, B deletes, START confirms.</li>
                     <li><strong>Mouse and touch</strong>: tap or click a button to press it; drag or the mouse wheel scroll lists. In touch mode no
                         focus highlight is drawn and extra on-screen buttons (BACK, arrows) appear where a screen needs them.</li>
                     <li>Every press answers with a sound: "menu" when something happens, "cancel" when nothing does.</li>

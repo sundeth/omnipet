@@ -380,30 +380,24 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
         self.check(run, 1, GOTCHA_PRIZES[1], False)
 
     # ====================================================== the Specials hub
-    def test_the_specials_minigames_tile_opens_them_and_they_pay(self):
-        """Battle > Specials > iC > Minigames opens the Bonus list; Digi Mash
-        is chosen there by touch and played to its prize."""
+    def test_the_training_tiles_offer_them_and_they_pay(self):
+        """The iC's minigames are among the Training scene's tiles (the
+        Battle scene's Specials > Minigames that opened them went with the
+        Specials hub, 2026-11-21); Digi Mash is chosen there by touch and
+        played to its prize."""
         self.input_mode = self.env.rg.TOUCH_MODE
         env = self.env
         env.reset(seed=11, input_mode=self.input_mode)
         md.make_party(env, PARTY)
         env.gg.configuration.sound_volume = 0
         self.fm_before = md.balance("IC", FIGHT_MONEY)
-        env.rg.scene_battle_initial_view = ("specials", {"module_name": "IC"})
-        game = env.game("battle")
+        game = env.game("training")
         env.frames(game, 3)
-        view = game.scene.current_view
-        self.assertEqual(game.scene.current_view_name, "specials")
-        tiles = [t for t in view.tiles if t.special.kind == "minigames"]
-        self.assertEqual(len(tiles), 1, "the iC offers its Minigames")
-        env.tap(game, tiles[0].rect.center)
-        env.frames(game, 3)
-        # The reworked training (UI rework 3.0): the iC's games are among its
-        # tiles, the cursor on the first of them; tap Digi Mash.
         self.assertEqual(type(game.scene).__name__, "SceneTraining")
         from training.training_modes import BONUS_MODES
         grid = game.scene.grid
-        self.assertIn(grid.current().key, BONUS_MODES)
+        keys = [c.key for c in grid.cards]
+        self.assertTrue(set(BONUS_MODES) & set(keys), "the iC's games are among the tiles")
         run = md.MinigameRun.on(env, game, "digi_mash")
         grid.go_to(next(i for i, c in enumerate(grid.cards) if c.key == "digi_mash"))
         env.frames(game, 20)

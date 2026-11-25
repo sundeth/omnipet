@@ -198,7 +198,8 @@ def word_span(found, s):
 
 
 def swoosh(player, variant, step):
-    """The arrow of rotation *step* in *variant* ("orange", "yellow") at
+    """The arrow of rotation *step* in *variant* ("yellow": the only strip
+    shipped; build_banner_art.py's SHIPPED) at
     screen scale and its top-left from the middle (screen pixels)."""
     items = _cache(player)
     key = ("swoosh", variant, step)
@@ -222,7 +223,7 @@ def swoosh(player, variant, step):
 
 
 def swoosh_steps():
-    meta = _strips.get("orange", (None, None))[1] or _strips.get("yellow", (None, None))[1]
+    meta = _strips.get("yellow", (None, None))[1]
     if meta:
         return meta["steps"]
     try:

@@ -5,7 +5,8 @@
 The automated part of checklist UI-01..UI-07 and PERF-01. For each resolution
 a child process boots the game the way main.py does (SDL dummy drivers, a
 throw-away save folder, sockets refused so nothing reaches Omninet), gives it
-a small party, then for every scene in vpet's scene map:
+a small party, then for every scene in vpet's scene map (the live states
+away_evolutions, evolution, secrets and codes set up first: prepare_scene):
 
     enter     the scene is constructed and runs 20 frames without raising
     paint     every pixel of the canvas is drawn each frame (the canvas is
@@ -67,6 +68,60 @@ SCENES = {
     "collection": ("scenes.scene_library", "SceneLibraryCards"),
     "debug": ("scenes.scene_debug", "SceneDebug"),
 }
+#: Live states: scenes the game opens only with something queued or chosen
+#: (an evolution to show, the device whose codes to enter). Each is set up by
+#: prepare_scene() before it is built, as the Scene Browser's scenarios do
+#: (utilities/claude/scene_browser/scenarios: start.py, misc.py, library.py).
+LIVE_SCENES = {
+    "away_evolutions": ("scenes.scene_away_evolutions", "SceneAwayEvolutions"),
+    "evolution": ("scenes.scene_evolution", "SceneEvolution"),
+    "secrets": ("scenes.scene_library", "SceneLibrarySecrets"),
+    "codes": ("scenes.scene_codes", "SceneCodes"),
+}
+#: Every scene the sweep enters
+ALL_SCENES = {**SCENES, **LIVE_SCENES}
+
+
+def _evolution_record():
+    """A real evolution of an installed module (DMC first), as the game
+    queues it (utils.evolution_shows.record)."""
+    from core import runtime_globals
+    from utils import evolution_shows
+    from utils.module_utils import get_module
+    names = ["DMC"] + [n for n in runtime_globals.game_modules if n != "DMC"]
+    for name in names:
+        module = get_module(name)
+        if module is None:
+            continue
+        # a Child's evolution first (an egg's is a hatching)
+        rows = [m for stage in (3, 4, 5, 6, 7, 8, 2, 1, 0) for m in (module.get_monsters_by_stage(stage) or [])]
+        stages = {m.get("name"): m.get("stage") for m in rows}
+        for row in rows:
+            for route in row.get("evolve") or []:
+                target = route.get("to") if isinstance(route, dict) else None
+                if target in stages:
+                    return evolution_shows.record("evolution", name, row.get("name"), target, stages[target] or 3)
+    return None
+
+
+def prepare_scene(name):
+    """What a live state needs before its scene is built (nothing for the
+    others): an evolution queued for away_evolutions and evolution, the
+    module whose codes SceneCodes opens."""
+    from core import runtime_globals
+    if name in ("away_evolutions", "evolution"):
+        record = _evolution_record()
+        queue = [record] if record else []
+        if name == "away_evolutions":
+            runtime_globals.away_evolutions = queue
+        else:
+            runtime_globals.evolution_shows = queue
+    elif name == "codes":
+        from scenes.scene_codes import SceneCodes
+        coded = [n for n, m in runtime_globals.game_modules.items() if getattr(m, "has_passwords", lambda: False)()]
+        SceneCodes.module_name = coded[0] if coded else None
+
+
 #: (module, version) of the party the sweep plays with: one per sprite library.
 PARTY = [("DMC", 1), ("PENC", 1), ("IC", 1), ("VB", 1)]
 SENTINEL = (255, 0, 254)
@@ -189,7 +244,10 @@ def child(res, scene_names, out_path):
         runtime_globals.game_state_update = False
         runtime_globals.selected_pets = list(game_globals.pet_list[:1])
         with contextlib.redirect_stdout(io.StringIO()):
+            prepare_scene(current[0])
             return cls()
+
+    current = [None]
 
     def focusables(scene):
         out = []
@@ -198,7 +256,8 @@ def child(res, scene_names, out_path):
         return out
 
     for name in scene_names:
-        module_name, class_name = SCENES[name]
+        current[0] = name
+        module_name, class_name = ALL_SCENES[name]
         row = {"res": res, "scene": name, "enter": None, "paint": None, "bounds": [], "square": [],
                "touch_focus": [], "silent_inputs": [], "frame_ms": None, "worst_ms": None, "components": 0}
         try:
@@ -333,7 +392,7 @@ def markdown(rows):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--res", nargs="*", default=RESOLUTIONS)
-    ap.add_argument("--scene", nargs="*", default=list(SCENES))
+    ap.add_argument("--scene", nargs="*", default=list(ALL_SCENES))
     ap.add_argument("--json")
     ap.add_argument("--md")
     ap.add_argument("--child", nargs=2, metavar=("RES", "OUT"))
@@ -367,7 +426,7 @@ def main():
                              "paint": None, "bounds": [], "square": [], "touch_focus": [], "silent_inputs": [],
                              "frame_ms": None, "worst_ms": None, "traceback": log[-3000:]})
         time.sleep(0.2)
-    rows.sort(key=lambda r: (list(SCENES).index(r["scene"]) if r["scene"] in SCENES else 99, r["res"]))
+    rows.sort(key=lambda r: (list(ALL_SCENES).index(r["scene"]) if r["scene"] in ALL_SCENES else 99, r["res"]))
     bad = 0
     for r in rows:
         ok = r["enter"] == "ok" and r["paint"] == "ok" and not r.get("error")

@@ -230,26 +230,6 @@ def scale_sprite_proportionally(sprite: pygame.Surface, target_size: tuple) -> p
     return pygame.transform.scale(sprite, (new_width, new_height))
 
 
-def create_fallback_sprite(size: tuple) -> pygame.Surface:
-    """
-    Create a 48x48 white square sprite as fallback when no sprites are found.
-    
-    Args:
-        size: Target size tuple (width, height) - used for reference only, always creates 48x48
-        
-    Returns:
-        Pygame Surface with white square
-    """
-    fallback = pygame.Surface((48, 48), pygame.SRCALPHA)
-    fallback.fill((255, 255, 255, 255))  # White square
-    
-    # Scale to target size if needed
-    if size and size != (48, 48):
-        fallback = scale_sprite_proportionally(fallback, size)
-    
-    return fallback
-
-
 def load_sprites_from_directory(sprite_path: str, size: tuple = None, scale: float = 1.0,
                                 pixel_perfect: bool = False,
                                 right: Optional[Dict[int, pygame.Surface]] = None) -> Dict[int, pygame.Surface]:
@@ -349,6 +329,97 @@ def load_sprites_from_zip(zip_path: str, size: tuple = None, scale: float = 1.0,
     return sprites
 
 
+#: HD art draws a Digimon at its own size in the frame (a Child stands about
+#: three quarters of it, a Baby half), where Dot and Color art fill their 16 px
+#: grid from the Child up; side by side the HD ones looked too small (owner,
+#: 2026-11-24). An HD set is grown so that its standing frames (IDLE1, IDLE2)
+#: fill the frame's height, by HD_FIT_MAX at most: over the 665 HD sets that
+#: have a Color set too, the Color art stands 1.04x the HD art's height
+#: (median), 1.33x for a Child, 1.44-1.5x for a Baby; the fit is within 0.08
+#: of the Color art's height on average (0.15 before). The grown art keeps its
+#: feet on the frame's bottom and is never cut: no frame of the set (an attack
+#: or a jump that rises higher than standing) may pass the frame's top.
+HD_FIT_MAX = 1.5
+#: Alpha from which a pixel counts as drawn (the art's soft edges are lighter)
+_INK_ALPHA = 9
+
+
+def _hd_growth(frames, native):
+    """How much the HD set *frames* (raw, the same *native* size) is grown
+    (1.0 when it already fills its frame), and the half-width its drawing
+    reaches from the frame's middle."""
+    w, h = native
+    rects = {k: f.get_bounding_rect(_INK_ALPHA) for k, f in frames.items()}
+    drawn = [r for r in rects.values() if r.height]
+    standing = [rects[k] for k in (0, 1) if k in rects and rects[k].height]
+    if not drawn or not standing:
+        return 1.0, w / 2
+    stand = max(r.bottom for r in standing) - min(r.top for r in standing)
+    top = min(r.top for r in drawn)
+    growth = min(HD_FIT_MAX, h / max(1, stand), h / max(1, h - top))
+    half = max(max(w / 2 - r.left, r.right - w / 2) for r in drawn)
+    return max(1.0, growth), half
+
+
+def _hd_grown(sprite, factor, out_size):
+    """*sprite* (raw HD art) scaled by *factor* and set in a frame of
+    *out_size*, its bottom on the frame's bottom and its middle on the
+    frame's middle (what is outside is empty canvas). A whole factor by
+    nearest neighbour; any other a whole multiple above, then smoothly down."""
+    w, h = sprite.get_size()
+    size = (max(1, int(round(w * factor))), max(1, int(round(h * factor))))
+    if abs(factor - round(factor)) < 1e-9:
+        scaled = pygame.transform.scale(sprite, size)
+    else:
+        art = sprite if sprite.get_bitsize() in (24, 32) else sprite.convert_alpha()
+        if factor > 1:
+            whole = int(factor) + 1
+            art = pygame.transform.scale(art, (w * whole, h * whole))
+        scaled = pygame.transform.smoothscale(art, size)
+    out = pygame.Surface(out_size, pygame.SRCALPHA)
+    out.blit(scaled, ((out_size[0] - size[0]) // 2, out_size[1] - size[1]))
+    return out
+
+
+def _fit_hd_set(sprites, right, size, scale, pixel_perfect):
+    """The raw HD frames of one set (*sprites*, and its right-facing *right*)
+    scaled as _scaled would, grown by _hd_growth first. Frames of another
+    size than IDLE1 (a SPECIAL picture) are scaled as before."""
+    first = sprites.get(0) or next(iter(sprites.values()), None)
+    if first is None:
+        return sprites, right
+    native = first.get_size()
+    same = {("l", k): f for k, f in sprites.items() if f.get_size() == native}
+    same.update({("r", k): f for k, f in (right or {}).items() if f.get_size() == native})
+    growth, half = _hd_growth({k[1] if k[0] == "l" else 100 + k[1]: f for k, f in same.items()}, native)
+
+    if growth <= 1.0:
+        def fit(frame):
+            return _scaled(frame, size, scale, pixel_perfect)
+    else:
+        w, h = native
+        if size:
+            base = size[1] / h
+        else:
+            base = scale
+        out_h = max(1, int(round(h * base)))
+        out_w = max(int(round(w * base)), int(-(-2 * half * base * growth // 1)))
+
+        def fit(frame):
+            if frame.get_size() != native:
+                return _scaled(frame, size, scale, pixel_perfect)
+            grown = _hd_grown(frame, base * growth, (out_w, out_h))
+            if size and not pixel_perfect:
+                return scale_sprite_proportionally(grown, size)
+            return grown
+
+    fitted = {k: fit(f) for k, f in sprites.items()}
+    if right:
+        for k in list(right):
+            right[k] = fit(right[k])
+    return fitted, right
+
+
 def try_load_sprite_type(sprite_type: str, module_path: str, sprite_name: str, size: tuple, scale: float,
                          pixel_perfect: bool = False,
                          right: Optional[Dict[int, pygame.Surface]] = None) -> Dict[int, pygame.Surface]:
@@ -374,7 +445,15 @@ def try_load_sprite_type(sprite_type: str, module_path: str, sprite_name: str, s
     }
     
     folder_name = folder_map.get(sprite_type, "monsters")
-    
+    # HD sets are loaded as drawn and fitted as a set (_fit_hd_set)
+    if sprite_type == "HD":
+        sprites = try_load_sprite_type("HD raw", module_path, sprite_name, None, 1.0, False, right)
+        if sprites:
+            sprites, _ = _fit_hd_set(sprites, right, size, scale, pixel_perfect)
+        return sprites
+    if sprite_type == "HD raw":
+        folder_name, sprite_type = "monsters_hidef", "HD"
+
     # Try module folder first
     module_sprite_dir = os.path.join(module_path, folder_name, sprite_name)
     sprites = load_sprites_from_directory(module_sprite_dir, size, scale, pixel_perfect, right)

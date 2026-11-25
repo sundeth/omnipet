@@ -3,21 +3,18 @@ Label Component - Text display with optional color override
 """
 import pygame
 from ui.components.component import UIComponent
-from core import runtime_globals
 from utils.pygame_utils import blit_with_cache, blit_with_shadow
 
 class Label(UIComponent):
-    def __init__(self, x, y, text, is_title=False, color_override=None, align_right=False, fixed_width=None, tooltip_text=None, scroll_text=False, shadow_mode="disabled", custom_size=None, word_wrap=False, max_width=None, center=False, center_lines=False):
+    def __init__(self, x, y, text, is_title=False, color_override=None, align_right=False, fixed_width=None, scroll_text=False, shadow_mode="disabled", custom_size=None, word_wrap=False, max_width=None, center=False, center_lines=False):
         super().__init__(x, y, 1, 1)  # Width/height will be set after rendering
         self.text = text
         self.is_title = is_title
         self.color_override = color_override
         self.align_right = align_right
         self.fixed_width = fixed_width
-        self.tooltip_text = tooltip_text
         self.scroll_text = scroll_text
         self.shadow_mode = shadow_mode  # Use consistent shadow system
-        self.focusable = bool(tooltip_text)  # Only focusable if it has a tooltip
         self.needs_redraw = True
         self.custom_size = custom_size
         self.word_wrap = word_wrap
@@ -75,23 +72,6 @@ class Label(UIComponent):
             # Keep centred labels centred when the text width changes.
             if self.center and self.manager:
                 self._apply_center()
-    
-    def set_tooltip(self, tooltip_text):
-        """Set or update the tooltip text"""
-        self.tooltip_text = tooltip_text
-        self.focusable = bool(tooltip_text)
-    
-    def on_click(self):
-        """Handle click events"""
-        if self.tooltip_text and self.manager:
-            self.manager.show_tooltip(self.tooltip_text)
-            
-    def on_activate(self):
-        """Handle activation (A key or click)"""
-        if self.tooltip_text and self.manager:
-            self.manager.show_tooltip(self.tooltip_text)
-            return True
-        return False
     
     def update(self):
         """Update scrolling animation if enabled"""
@@ -274,13 +254,6 @@ class Label(UIComponent):
                     else:
                         blit_with_cache(scroll_surface, text_surface, (0, 0))
             
-            # Draw highlight if focused and has tooltip
-            # Skip in touch mode - focus highlights are for keyboard/mouse navigation only
-            if self.focused and self.tooltip_text and runtime_globals.INPUT_MODE != runtime_globals.TOUCH_MODE:
-                colors = self.get_colors()
-                highlight_color = colors.get("highlight", colors["fg"])  # Safe fallback
-                pygame.draw.rect(scroll_surface, highlight_color, scroll_surface.get_rect(), 2)
-            
             # Update component screen size
             self.rect.width = scaled_width
             self.rect.height = text_surface.get_height()
@@ -309,13 +282,6 @@ class Label(UIComponent):
                 blit_with_shadow(aligned_surface, text_surface, text_rect)
             else:
                 blit_with_cache(aligned_surface, text_surface, text_rect)
-            
-            # Draw highlight if focused and has tooltip
-            # Skip in touch mode - focus highlights are for keyboard/mouse navigation only
-            if self.focused and self.tooltip_text and runtime_globals.INPUT_MODE != runtime_globals.TOUCH_MODE:
-                colors = self.get_colors()
-                highlight_color = colors.get("highlight", colors["fg"])  # Safe fallback
-                pygame.draw.rect(aligned_surface, highlight_color, aligned_surface.get_rect(), 2)
             
             # Update component screen size (don't modify base_rect)
             self.rect.width = scaled_width
@@ -353,17 +319,5 @@ class Label(UIComponent):
                 # Update component screen size (don't modify base_rect)
                 self.rect.width = text_surface.get_width()
                 self.rect.height = text_surface.get_height()
-            
-            # Draw highlight if focused and has tooltip
-            # Skip in touch mode - focus highlights are for keyboard/mouse navigation only
-            if self.focused and self.tooltip_text and runtime_globals.INPUT_MODE != runtime_globals.TOUCH_MODE:
-                # Draw the border on a same-size surface (like the scroll and
-                # align branches do): enlarging the surface and blitting the
-                # text at (2, 2) visibly nudged the label whenever hovered.
-                highlight_surface = text_surface.copy()
-                colors = self.get_colors()
-                highlight_color = colors.get("highlight", colors["fg"])  # Safe fallback
-                pygame.draw.rect(highlight_surface, highlight_color, highlight_surface.get_rect(), 2)
-                return highlight_surface
             
             return text_surface

@@ -271,7 +271,6 @@ ATK_CRIT_FOLDER = "assets/atk_crit"
 #=====================================================================
 GIFT_PATH = "assets/pet/gift.png"
 ALERT_ICON_PATH = "assets/pet/alert.png"
-CALL_SIGN_INVERSE_PATH = "assets/pet/call_sign_inverted.png"
 
 #=====================================================================
 # Paths: Battle & Training Sprites
@@ -282,7 +281,6 @@ BOSS_MULTIPLIER = 1.5
 # Paths: Pet Sprites
 #=====================================================================
 DEAD_FRAME_PATH = "assets/pet/dead.png"
-XAI_ICON_PATH = "assets/minigames/excite/xai.png"
 TROPHIES_ICON_PATH = "assets/pet/trophies.png"
 
 
@@ -296,7 +294,6 @@ HEART_FULL_ICON_PATH = "assets/pet/heart_full.png"
 #=====================================================================
 # Paths: Scene Backgrounds
 #=====================================================================
-SPLASH_PATH = "assets/brand/splash.png"
 MAIN_MENU_PATH = "assets/system/menu.png"
 
 #=====================================================================

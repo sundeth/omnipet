@@ -10,7 +10,6 @@ import traceback
 from typing import Optional
 from battle.battle_encounter import BattleEncounter
 from battle.game_battle import GameBattle
-from battle.dcom.dcom_dialog import DComDialog
 from battle.dcom.dcom_controller import DComController
 from battle.dcom.dcom_protocol import ProtocolType
 from battle.sim.models import Digimon, BattleResult
@@ -47,15 +46,12 @@ class BattleEncounterDCom(BattleEncounter):
         self.enemy_first = True  # Enemy (device2) attacks first in DCom V2 protocol
         self.dcom_simulator: Optional[DComBattleSimulator] = None
         self.dcom_battle_result: Optional[BattleResult] = None
-        self.dcom_button_rect = None  # Will be set in draw phase
         self.global_battle_log = None  # Initialize to None, will be set after simulation
         
         # Set turn limit based on protocol (DM20 has 5 attacks)
         # Default to 5 for V_PET protocol, can be overridden in _setup_simulator
         self.turn_limit = 5
-        
-        # Initialize DCom dialog if no controller provided
-        self.dcom_dialog = None
+
         self._setup_simulator()
             
         runtime_globals.game_console.log("[BattleEncounterDCom] Initialized DCom battle encounter")
@@ -541,10 +537,7 @@ class BattleEncounterDCom(BattleEncounter):
         y = 10
         
         surface.blit(text_surface, (x, y))
-        
-        # Store rect for click detection
-        self.dcom_button_rect = pygame.Rect(x, y, text_surface.get_width(), text_surface.get_height())
-    
+
     def handle_event(self, event):
         """
         Override event handling to add DCom-specific interactions.
@@ -554,22 +547,8 @@ class BattleEncounterDCom(BattleEncounter):
         if self.phase == "alert":
             return
 
-        # Handle DCom dialog events if active
-        if self.dcom_dialog and hasattr(self.dcom_dialog, 'handle_event'):
-            if self.dcom_dialog.handle_event(event):
-                return  # Dialog handled the event
-        
-        # Handle DCom button clicks - event is tuple (event_type, event_data)
-        if isinstance(event, tuple) and len(event) == 2:
-            event_type, event_data = event
-            if event_type == "LCLICK" and self.dcom_button_rect:
-                mouse_pos = pygame.mouse.get_pos()
-                if self.dcom_button_rect.collidepoint(mouse_pos):
-                    runtime_globals.game_console.log("[BattleEncounterDCom] DCom button clicked")
-                    if not self.dcom_controller and self.dcom_dialog:
-                        self.dcom_dialog.show()
-                    return
-        
+        # (A click on the "DCom:" status label used to open a connection
+        # dialog that was never created: removed, 2026-11-24.)
         # Call parent event handler
         super().handle_event(event)
     

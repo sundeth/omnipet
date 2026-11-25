@@ -41,26 +41,25 @@ import math
 import pygame
 
 from core import constants, game_globals, runtime_globals
-from ui import pixel_art, scene_backdrop
-from ui import press
-from ui.components.component import UIComponent
+from ui import pixel_art
+from ui.battle_kit import GOLD, KEY, WHITE
+from ui.battle_kit import clip as _clip
+from ui.battle_kit import fonts as _fonts
+from ui.battle_kit import mix as _mix
+from ui.battle_kit import picture as _picture
+from ui.battle_kit import plate_colors as _plate_colors
+from ui.battle_kit import sprite_crop as _sprite_crop
+from ui.battle_kit import text as _text
+from ui.battle_kit import title as _title
 from ui.components.minigame_grid import Card, MinigameGrid
+from ui.components.tab_strip import TabStrip
 from ui.minigame_icons import BATTLE_FOLDER, load_icon
 from ui.scene_palette import dim, scene_palette
-from ui.ui_constants import TEXT_FONT, TITLE_FONT
-from utils.asset_utils import base_font, image_load
+from utils.asset_utils import image_load
 from utils.scene_utils import change_scene
-
-GOLD = (255, 214, 92)
-WHITE = (255, 255, 255)
-SHADOW = (20, 10, 16)
-KEY = (255, 0, 255)
 
 #: The tabs: (key, label)
 TABS = (("adventure", "ADVENTURE"), ("arena", "ARENA"), ("link", "LINK"))
-#: The tab strip (1x): the plates 20 high, the open one 3 taller, a line under
-TABS_RECT = (4, 26, 232, 24)
-TAB_H = 20
 #: The pane the tabs show (1x)
 PANE = (4, 53, 232, 171)
 
@@ -93,126 +92,6 @@ LINKS = (
 )
 LINK_CARD = (115, 53)
 LINK_STEP_X, LINK_STEP_Y = 117, 56
-
-
-# ---------------------------------------------------------------- helpers
-def _fonts():
-    return base_font(TITLE_FONT, 16), base_font(TEXT_FONT, 16)
-
-
-def _text(string, color, big=False):
-    font = _fonts()[0 if big else 1]
-    return font.render(string, False, color)
-
-
-def _title(surface, word, pos, color, big=True):
-    """A word with its dark drop shadow, as the mockup's titles."""
-    surface.blit(_text(word, SHADOW, big), (pos[0] + 1, pos[1] + 1))
-    surface.blit(_text(word, color, big), pos)
-
-
-def _mix(a, b, t):
-    t = max(0.0, min(1.0, t))
-    return tuple(int(round(x + (y - x) * t)) for x, y in zip(a[:3], b[:3]))
-
-
-def _plate_colors(palette, lit=False, line=None, fill=None):
-    """The reworked menus' plate colours (MinigameGrid's tiles)."""
-    line = line or (palette["highlight"] if lit else palette["line"])
-    fill = fill or (dim(palette["panel"], 0.3, palette["panel_shadow"]) if lit else palette["panel_shadow"])
-    return (line, palette["panel_light"] if lit else palette["panel"], fill,
-            dim(palette["panel_shadow"], 0.45, (0, 0, 0)))
-
-
-def _picture(size, paint):
-    out = pygame.Surface(size, pygame.SRCALPHA)
-    paint(out)
-    return out
-
-
-def _sprite_crop(name, crop=None):
-    sprite = pixel_art.base_sprite(name)
-    if sprite is None:
-        return None
-    if crop:
-        sprite = sprite.subsurface(pygame.Rect(crop).clip(sprite.get_rect())).copy()
-    bounds = sprite.get_bounding_rect()
-    return sprite.subsurface(bounds).copy() if bounds.w and bounds.h else sprite
-
-
-# ---------------------------------------------------------------- the tab strip
-class TabStrip(UIComponent):
-    """The three tabs under the title bar: a plate each, the open one 3 px
-    taller and lit, a line under them. Not focusable: the arrows past the
-    pane's edge and L/R turn the tabs; a tap or a click opens one."""
-
-    def __init__(self, labels, on_pick):
-        super().__init__(*TABS_RECT)
-        self.labels = list(labels)
-        self.on_pick = on_pick
-        self.index = 0
-        self.focusable = False
-        self.is_dynamic = True
-        #: ui.press: the tab that opens is pressed here, by key or by tap
-        self.own_press = True
-
-    def set_index(self, index):
-        if index != self.index:
-            self.index = index
-            self.needs_redraw = True
-            if self.manager:
-                press.play(self.manager, self.screen_rect(index))
-
-    def _tab_rect(self, i):
-        n = len(self.labels)
-        w = (TABS_RECT[2] - 2 * (n - 1)) // n
-        return pygame.Rect(i * (w + 2), 0, w, TAB_H + (3 if i == self.index else 0))
-
-    def handle_mouse_click(self, pos, button="LCLICK"):
-        if button != "LCLICK" or not self.visible:
-            return False
-        scale = self.manager.ui_scale if self.manager else 1
-        lx, ly = (pos[0] - self.rect.x) / scale, (pos[1] - self.rect.y) / scale
-        for i in range(len(self.labels)):
-            if self._tab_rect(i).inflate(0, 4).collidepoint(lx, ly):
-                if i != self.index and self.on_pick:
-                    self.on_pick(i)
-                return True
-        return False
-
-    def handle_event(self, event):
-        return False
-
-    def screen_rect(self, i):
-        """Tab *i* on screen."""
-        scale = self.manager.ui_scale if self.manager else 1
-        local = self._tab_rect(i)
-        return pygame.Rect(self.rect.x + local.x * scale, self.rect.y + local.y * scale,
-                           local.w * scale, local.h * scale)
-
-    def render(self):
-        scale = self.manager.ui_scale if self.manager else 1
-        w, h = TABS_RECT[2], TABS_RECT[3]
-        canvas = pygame.Surface((w, h))
-        palette = scene_palette(self.manager.theme, self.manager.get_theme_colors()) if self.manager else None
-        ground = scene_backdrop.area(self) if self.manager else None
-        canvas.fill(KEY if ground is not None else (palette or {}).get("background", (0, 0, 0)))
-        if palette:
-            for i, label in enumerate(self.labels):
-                rect = self._tab_rect(i)
-                on = i == self.index
-                canvas.blit(pixel_art.bevel_shape(rect.w, rect.h, _plate_colors(palette, on),
-                                                  left="point", right="point", cut=4), rect.topleft)
-                text = _text(label, palette["highlight"] if on else palette["line"])
-                canvas.blit(text, (rect.centerx - text.get_width() // 2, rect.y + 11 - text.get_height() // 2))
-            canvas.fill(palette["line"], (0, h - 1, w, 1))
-        self.needs_redraw = False
-        scaled = pixel_art.upscale(canvas, scale)
-        if ground is not None and ground.get_size() == scaled.get_size():
-            scaled.set_colorkey(KEY)
-            ground.blit(scaled, (0, 0))
-            return ground
-        return scaled
 
 
 # ---------------------------------------------------------------- the headers
@@ -329,8 +208,10 @@ class ArenaHeader:
         self.land = pygame.Surface((w, h))
         self.text = pygame.Surface((110, h), pygame.SRCALPHA)
         _title(self.text, "ARENA", (0, 0), GOLD if live else (150, 150, 160))
+        room = self.text.get_width() - 1                     # the shadow's dot
         for i, (line, color) in enumerate(lines):
-            _title(self.text, line, (0, 17 + i * 12), color, big=False)
+            # cut by width with "..", not by letters (a season's long name)
+            _title(self.text, _clip(line, room), (0, 17 + i * 12), color, big=False)
 
     def key(self, ms):
         return ms // 50
@@ -641,9 +522,9 @@ class BattleTabsView:
             return [("SEASON OVER", soft), ("Results in", soft), ("a moment", soft)], True
         if state == ad.PENDING:
             team = data.pending or {}
-            return [((team.get("season_name") or "LAST SEASON").upper()[:14], soft), ("HAS ENDED", GOLD),
+            return [((team.get("season_name") or "LAST SEASON").upper(), soft), ("HAS ENDED", GOLD),
                     ("RANK " + data.rank(team), soft)], True
-        name = season_name(data.season).upper()[:14]
+        name = season_name(data.season).upper()
         left = data.time_left()
         if state == ad.NO_TEAM:
             return [(name, soft), ("NO TEAM YET", GOLD), ((left + " LEFT") if left else "", soft)], True

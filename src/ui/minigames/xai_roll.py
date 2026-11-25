@@ -5,8 +5,8 @@ AUTO_STOP_MS; a shutter closes over it and opens on the face it landed on.
 
 The look (minigame rework, 2026-11-07; the owner's review 2026-11-08: keep
 the Xai object's own background and shape, all seven faces are in Xai.png):
-the die is the original's, at its true 1x (assets/minigames/excite/xai.png is drawn in 2x2
-blocks; assets/minigames/excite/xai_faces.png is its 28x24 faces in gentle
+the die is the original's, at its true 1x (the original Xai.png is drawn in
+2x2 blocks; assets/minigames/excite/xai_faces.png is its 28x24 faces in gentle
 tones, inside the shape only, built by utilities/claude/ui_rework/
 excite_punch/build_xai.py), drawn at a whole scale in the middle of the box
 the caller gives. Rolling, each new face drops in with a bounce; the shutter
@@ -18,7 +18,6 @@ clock with their own random numbers. With Gameplay > Flashy Effects off
 face, no sparks, the number shown still; the roll, the shutter and the stop
 as ever.
 """
-import os
 import random
 
 import pygame
@@ -41,13 +40,10 @@ LANDED_LIT_STEPS = 3
 
 
 def load_faces():
-    """The seven faces at their true 1x, 28x24 (the toned art, else the
-    original Xai.png brought down from its 2x2 blocks)."""
-    if os.path.exists(DIE_ART):
-        sheet = sprite_load(DIE_ART)
-    else:
-        sheet = sprite_load(constants.XAI_ICON_PATH)
-        sheet = pygame.transform.scale(sheet, (sheet.get_width() // 2, sheet.get_height() // 2))
+    """The seven faces at their true 1x, 28x24 (the toned art; the 2x
+    original it came from, assets/minigames/excite/xai.png, went on
+    2026-11-24: nothing read it while this one ships)."""
+    sheet = sprite_load(DIE_ART)
     width = sheet.get_width() // XaiRoll.FRAME_COUNT
     return [sheet.subsurface((i * width, 0, width, sheet.get_height())).copy()
             for i in range(XaiRoll.FRAME_COUNT)]

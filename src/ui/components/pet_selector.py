@@ -12,13 +12,17 @@ Opt-in, for scenes that want them (the inventory):
     pet_scale         a fixed whole scale of the 16x16 art (2: 32x32 pets in
                       hexagons of radius 20). Pets that do not fit scroll: the
                       first and last slots become arrows, and moving the focus
-                      past the edge scrolls too
+                      past the edge scrolls too, as do the wheel over the strip
+                      and a drag or swipe sideways along it (a cell a step;
+                      owner, 2026-11-24)
     mode_cell         a last hexagon showing the selection mode (set_mode:
                       ALL, ONLY, SEL, or "pick": n of a number), each with its
                       icon; activating it calls mode_callback. Hidden with a
                       single pet. Its focus index is len(pets)
     show_hearts_row   hearts (set_hearts) right under each pet, inside its
-                      hexagon; the pet moves up to make room
+                      hexagon; the pet moves up to make room. A heart
+                      "full+N" is a round past the last heart (the iC's
+                      stomach: ui.hearts colours it)
     animate           idle/nap frames, a HAPPY hop or a NOPE shake when a cell
                       is enabled or left out, brightness fading between states
                       (staggered with set_enabled_pets(..., stagger=frames)),
@@ -32,6 +36,7 @@ from ui.components.component import UIComponent
 from core import runtime_globals
 import core.constants as constants
 from models.animation import PetFrame, FRAME_FALLBACKS
+from ui import hearts as heart_layers
 from ui import pixel_art
 from ui import press as ui_press
 from ui.scene_palette import scene_palette, dim, theme_colors
@@ -193,6 +198,8 @@ class PetSelector(UIComponent):
         self._reaction = {}     # index -> [PetFrame, delay, frames left, length]
         self._pressed = {}      # "left"/"right"/"mode" -> frames left pressed in
         self._hearts_reveal = 99
+        #: A drag along the strip: the screen x a step was last taken at
+        self._drag_x = None
 
         # Setup initial layout
         self.update_layout()
@@ -276,8 +283,8 @@ class PetSelector(UIComponent):
 
     def set_hearts(self, hearts):
         """Hearts to draw under the pets: {index: ["full", "half", "empty",
-        ...]} (None or missing for none). Animated, new hearts appear one by
-        one."""
+        ...]} (None or missing for none; "full+1"...: a round past the last
+        heart, ui.hearts). Animated, new hearts appear one by one."""
         hearts = {i: list(h) for i, h in (hearts or {}).items() if h}
         if hearts != self.hearts:
             self.hearts = hearts
@@ -482,6 +489,70 @@ class PetSelector(UIComponent):
             return True
         runtime_globals.game_sound.play("cancel")
         return False
+
+    def overflows(self):
+        """Whether the pets scroll (more than the strip shows)."""
+        return bool(self.pet_scale) and 0 < self._visible_count < len(self.pets)
+
+    def _glide(self, step):
+        """Scroll by *step* for the wheel or a drag: quietly, no arrow pressed;
+        a focused pet scrolled out of view hands the focus to the nearest
+        one shown."""
+        if not self.can_scroll(step):
+            return False
+        self.scroll_offset += step
+        self.update_layout()
+        if self._visible and 0 <= self.focused_cell < len(self.pets) and self.focused_cell not in self._visible:
+            self.focused_cell = self._visible[0] if self.focused_cell < self._visible[0] else self._visible[-1]
+        runtime_globals.game_sound.play("menu")
+        return True
+
+    def handle_scroll(self, event):
+        """The wheel over the strip scrolls the pets, a cell a notch."""
+        if not self.is_interactive or not self.visible or not self.overflows():
+            return False
+        if not isinstance(event, tuple) or len(event) != 2 or not event[1]:
+            return False
+        try:
+            pos = runtime_globals.game_input.get_mouse_position()
+        except AttributeError:
+            return False
+        if not pos or not self.rect.collidepoint(pos):
+            return False
+        step = {"UP": -1, "LEFT": -1, "DOWN": 1, "RIGHT": 1}.get(event[1].get("direction"))
+        if step is None:
+            return False
+        if not self._glide(step):
+            runtime_globals.game_sound.play("cancel")
+        return True
+
+    def handle_drag(self, event):
+        """A drag or swipe sideways along the strip scrolls the pets with the
+        pointer, a cell every cell's width."""
+        if not isinstance(event, tuple) or len(event) != 2:
+            return False
+        event_type, data = event
+        pos = (data or {}).get("pos")
+        if event_type == "DRAG_START":
+            self._drag_x = None
+            if (not self.is_interactive or not self.visible or not self.overflows() or not pos
+                    or not self.rect.collidepoint(pos)):
+                return False
+            self._drag_x = pos[0]
+            return True
+        if self._drag_x is None:
+            return False
+        if event_type == "DRAG_MOTION" and pos:
+            scale = self.manager.ui_scale if self.manager else 1
+            width = max(1, getattr(self, "_center_spacing", self._radius() * 2) * scale)
+            steps = int((pos[0] - self._drag_x) / width)
+            if steps:
+                self._drag_x += steps * width
+                for _ in range(abs(steps)):
+                    self._glide(-1 if steps > 0 else 1)      # the pets follow the pointer
+        elif event_type == "DRAG_END":
+            self._drag_x = None
+        return True
 
     def _ensure_visible(self, index):
         """Scroll so the pet *index* shows."""
@@ -704,11 +775,6 @@ class PetSelector(UIComponent):
             if (dx * dx + dy * dy) ** 0.5 <= reach:
                 return target
         return None
-
-    def get_cell_at_position(self, pos):
-        """Get the cell index at the given position, or -1 if none"""
-        hit = self._hit(pos)
-        return hit[1] if hit and hit[0] == "pet" else -1
 
     def handle_mouse_motion(self, pos):
         """Handle mouse motion for hover effects"""
@@ -935,7 +1001,7 @@ class PetSelector(UIComponent):
         shown = len(fill) if self._hearts_reveal >= 8 else min(len(fill), self._hearts_reveal // 2)
         x = center_x - (size * len(fill)) // 2
         for j, kind in enumerate(fill[:shown]):
-            sprite = sprites.get(kind)
+            sprite = heart_layers.sprite_for(kind, sprites)
             if sprite is not None:
                 canvas.blit(sprite, (x + j * size, top))
 
@@ -1147,23 +1213,10 @@ class PetSelector(UIComponent):
         """Get list of currently selected pets"""
         return [self.pets[i] for i in self._selected_pets if i < len(self.pets)]
 
-    def get_enabled_pets(self):
-        """Get list of currently enabled pets"""
-        return [self.pets[i] for i in self.enabled_pets if i < len(self.pets)]
-
     def clear_selection(self):
         """Clear all selections"""
         if self._selected_pets:
             self._selected_pets = []
-            self.needs_redraw = True
-
-    def select_all_enabled(self):
-        """Select all enabled pets"""
-        old_selection = self._selected_pets[:]
-        self._selected_pets = (self.enabled_pets[:self.max_selection]
-                               if self.max_selection is not None
-                               else self.enabled_pets[:])
-        if old_selection != self._selected_pets:
             self.needs_redraw = True
 
     def on_focus_gained(self):

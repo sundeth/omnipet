@@ -289,14 +289,29 @@ class WindowMenu:
                 return i
         return -1
 
-    def move_selection(self, direction):
-        """
-        Moves the menu selection cursor left or right.
-
-        Args:
-            direction (int): -1 for left, 1 for right
-        """
-        runtime_globals.main_menu_index = (runtime_globals.main_menu_index + direction) % 8
+    def move_selection(self, event_type):
+        """The arrows move the focus over the two rows (the top row's five
+        icons, the bottom row's four; the call sign is never chosen), wrapping
+        round each row and between the rows; the first arrow with nothing
+        focused focuses the first icon. True when *event_type* was an arrow."""
+        if event_type not in ("LEFT", "RIGHT", "UP", "DOWN"):
+            return False
+        runtime_globals.game_sound.play("menu")
+        index = runtime_globals.main_menu_index
+        if not 0 <= index < CALL_INDEX:
+            runtime_globals.main_menu_index = 0
+            return True
+        rows = (list(range(0, 5)), list(range(5, CALL_INDEX)))
+        row = 0 if index < 5 else 1
+        column = rows[row].index(index)
+        if event_type in ("LEFT", "RIGHT"):
+            step = -1 if event_type == "LEFT" else 1
+            index = rows[row][(column + step) % len(rows[row])]
+        else:
+            other = rows[1 - row]
+            index = other[min(column, len(other) - 1)]
+        runtime_globals.main_menu_index = index
+        return True
 
     def check_alert(self):
         now = time.time()

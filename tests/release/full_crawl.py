@@ -87,6 +87,15 @@ HANG_SECONDS = 45
 KEYS = ("UP", "DOWN", "LEFT", "RIGHT", "A", "B")
 EXTRA_KEYS = ("START", "SELECT", "X", "Y", "L", "R")
 FAMILIES = ("keyboard", "mouse", "touch")
+#: Families that press buttons (the six actions): the keyboard, the GamePi's
+#: GPIO buttons (text fields show the on-screen keyboard) and a gamepad
+#: (keyboard mode, no physical keyboard: the on-screen keyboard too)
+BUTTON_FAMILIES = ("keyboard", "gpio", "gamepad")
+#: A breadth-first walk (explore) that reaches fewer distinct screens than
+#: this share of the last recorded run (same section, state, family,
+#: resolution and length) is a failure ("shrunk"): it said nothing wrong
+#: when its settle stopped before the presses acted (2026-11-24).
+SHRINK_FAIL = 0.6
 #: Log lines the refused network or device explains: expected here, not bugs.
 OFFLINE_LINE = re.compile(
     r"network disabled|refused|getaddrinfo|Max retries|ConnectionError|NewConnectionError|"
@@ -390,6 +399,8 @@ class Crawl:
         self.not_covered = {}
         self.scenes = collections.Counter()
         self.views = collections.Counter()
+        #: explore walks: "state~family" -> distinct screens reached
+        self.explored = {}
         self.seed = 1
         self.fake = None
         #: Log lines and error screens a state provokes on purpose
@@ -465,6 +476,7 @@ class Crawl:
         self._last_write = now
         data = {"section": self.section, "res": self.res, "visits": sum(self.visits.values()),
                 "states": len(self.visits), "state_names": sorted(self.visits), "scenes": dict(self.scenes), "views": dict(self.views),
+                "explored": self.explored,
                 "failures": list(self.failures.values()), "not_covered": self.not_covered,
                 "opened": self.rec.opened}
         tmp = self.out_path + ".tmp"
@@ -608,6 +620,7 @@ class Crawl:
             except (Exception, SystemExit) as exc:
                 self.fail_exc(f"{state}~{mode}", exc, "exploring: ")
             crawler.collect()
+            self.explored[f"{state}~{mode}"] = len({v["label"] for v in crawler.screens.values()})
 
     def fuzz(self, state, make, steps=40, families=FAMILIES, frames=STEP_FRAMES):
         """A bounded random walk per input family, with a seed fixed by its name."""
@@ -621,9 +634,9 @@ class Crawl:
         rg = self.rg
         seed = int(hashlib.md5(f"{self.section}/{state}".encode()).hexdigest()[:8], 16)
         rng = random.Random(seed)
-        mode = {"keyboard": rg.KEYBOARD_MODE, "mouse": rg.MOUSE_MODE, "touch": rg.TOUCH_MODE}[family]
+        mode = menu_crawl.input_mode_of(rg, family)
         picker = menu_crawl.Crawler.__new__(menu_crawl.Crawler)
-        picker.env, picker.mode = self.env, "touch" if family != "keyboard" else "keyboard"
+        picker.env, picker.mode = self.env, "keyboard" if family in BUTTON_FAMILIES else "touch"
         game = None
         start = None
         for _ in range(steps):
@@ -639,7 +652,7 @@ class Crawl:
             where = self.label(game)
             since = len(self.env.logs)
             try:
-                if family == "keyboard":
+                if family in BUTTON_FAMILIES:
                     keys = KEYS if rng.random() < 0.9 else EXTRA_KEYS
                     weights = (3, 3, 3, 3, 4, 1) if keys is KEYS else None
                     key = rng.choices(keys, weights)[0]
@@ -673,8 +686,7 @@ class PreparedCrawler:
                 self.fixture = crawl.section
                 rg = crawl.rg
                 self.mode = mode
-                self.input_mode = {"keyboard": rg.KEYBOARD_MODE, "mouse": rg.MOUSE_MODE,
-                                   "touch": rg.TOUCH_MODE}[mode]
+                self.input_mode = menu_crawl.input_mode_of(rg, mode)
                 self.start, self.depth, self.max_states = state, depth, max_states
                 self.deadline = time.time() + 600
                 self.max_steps, self.steps = max_steps, 0
@@ -3266,8 +3278,10 @@ def s_login(c):
             for ch in text:
                 game.scene.handle_event(pygame.event.Event(pygame.TEXTINPUT, text=ch))
 
+    from harness import GAMEPAD
     for label, prep in (("Free Mode", signed_out), ("Progress Mode", progress)):
-        for family, mode in (("keyboard", rg.KEYBOARD_MODE), ("mouse", rg.MOUSE_MODE), ("touch", rg.TOUCH_MODE)):
+        for family, mode in (("keyboard", rg.KEYBOARD_MODE), ("mouse", rg.MOUSE_MODE), ("touch", rg.TOUCH_MODE),
+                             ("gpio", rg.GPIO_MODE), ("gamepad", GAMEPAD)):
             for tab in range(3):
                 state = f"{label} tab {tab} ({family})"
                 game = c.scene(state, "login", prep, mode=mode)
@@ -3302,6 +3316,25 @@ def s_login(c):
                 game.scene._submit()
             c.await_threads(game, state, 3.0)
             c.visit(state, game, 30)
+        except (Exception, SystemExit) as exc:
+            c.fail_exc(state, exc)
+
+    # No physical keyboard (the GamePi's buttons, a gamepad): the on-screen
+    # keyboard types, driven by the arrows and A
+    for family, mode in (("gpio", rg.GPIO_MODE), ("gamepad", GAMEPAD)):
+        state = f"on-screen keyboard ({family})"
+        game = c.scene(state, "login", signed_out, mode=mode)
+        if game is None:
+            continue
+        try:
+            with quiet():
+                game.scene._open_tab(0)
+            field = next(x for x in (game.scene.inp_nickname, game.scene.inp_email) if x is not None)
+            with quiet():
+                game.scene.ui_manager.set_focused_component(field)
+            c.send(game, state, "A", "RIGHT", "A", "DOWN", "A")
+            if not field.text:
+                c.fail("stuck", state, f"A on the on-screen keyboard typed nothing ({family}: no physical keyboard)")
         except (Exception, SystemExit) as exc:
             c.fail_exc(state, exc)
 
@@ -3364,7 +3397,7 @@ def s_login(c):
             c.fail_exc("free mode button", exc)
     gg.game_mode = gg.GAME_MODE_FREE
     c.expected = None
-    c.fuzz("login", maker(c, "login", signed_out), steps=15, families=("keyboard", "touch"))
+    c.fuzz("login", maker(c, "login", signed_out), steps=15, families=("keyboard", "touch", "gpio", "gamepad"))
 
 
 # ................................................................ every roster's art
@@ -3563,6 +3596,7 @@ def merge(results, sections, resolutions, quick, elapsed, changed):
         sec["by_res"][row["res"]] = {"visits": row["visits"], "failures": len(row["failures"])}
         sec["failures"] += len(row["failures"])
         sec["state_names"][row["res"]] = row.get("state_names", [])
+        sec.setdefault("explored", {})[row["res"]] = row.get("explored", {})
         for f in row["failures"]:
             report["failures"][f["id"]] = f
         for state, why in row.get("not_covered", {}).items():
@@ -3635,6 +3669,43 @@ def compare(old_path, report):
     return appeared, fixed
 
 
+def shrink_check(report, out_dir, quick):
+    """Each explore walk's distinct screens against the last recorded run
+    (``explore_counts.json`` beside the report, by section, state, family,
+    resolution and run length): fewer than SHRINK_FAIL of them is a failure
+    in the report and the run. The record keeps the counts of walks that
+    did not shrink: a short run never lowers the bar."""
+    path = os.path.join(out_dir, "explore_counts.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        record = {}
+    length = "quick" if quick else "full"
+    lines = []
+    for name, sec in report["sections"].items():
+        for res, walks in sec.get("explored", {}).items():
+            for walk, count in walks.items():
+                key = f"{name}/{walk}/{res}/{length}"
+                before = record.get(key)
+                if before and count < SHRINK_FAIL * before:
+                    detail = (f"explore {walk} reached {count} distinct screens, against {before} in the last "
+                              f"recorded run ({os.path.relpath(path, ROOT)})")
+                    fid = f"{name}/{res}/shrunk/{walk}/explore"
+                    report["failures"][fid] = {"id": fid, "kind": "shrunk", "section": name, "res": res,
+                                               "state": walk, "detail": detail, "count": 1, "where": None,
+                                               "repro": f"python -B tests/release/full_crawl.py --section {name} --res {res}"}
+                    lines.append(f"{key}: {count} < {before}")
+                elif count:
+                    record[key] = count
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=1, sort_keys=True)
+    except OSError:
+        pass
+    return lines
+
+
 def summary(report, opened):
     print("\nSection          visits  failures")
     for name, sec in report["sections"].items():
@@ -3686,14 +3757,17 @@ def main():
     after = snapshot()
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     report, opened = merge(results, sections, resolutions, args.quick, time.time() - t0, changed)
+    shrunk = shrink_check(report, args.out, args.quick)
     with open(os.path.join(args.out, "report.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=1)
     with open(os.path.join(args.out, "assets_opened.json"), "w", encoding="utf-8") as fh:
         json.dump({"files": len(opened), "opened": dict(sorted(opened.items()))}, fh, indent=1)
     summary(report, opened)
+    for line in shrunk:
+        print("SHRUNK: " + line)
     if args.compare:
         compare(args.compare, report)
-    return 1 if any(f["kind"] in ("crash", "hang") for f in report["failures"].values()) else 0
+    return 1 if shrunk or any(f["kind"] in ("crash", "hang") for f in report["failures"].values()) else 0
 
 
 if __name__ == "__main__":

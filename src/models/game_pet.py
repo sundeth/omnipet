@@ -845,11 +845,16 @@ class GamePet:
             step = random.choice([2, 6])
             old_x = self.x
             self.x += (step * (runtime_globals.SCREEN_WIDTH / 240)) * self.direction
+            # A frame wider than the slot (HD art) turns back before its
+            # right edge leaves the screen
+            sprites = runtime_globals.pet_sprites.get(self)
+            wider = (sprites[0].get_width() - runtime_globals.PET_WIDTH) if sprites and sprites[0] is not None else 0
+            right = max(self.x_range[0], self.x_range[1] - max(0, wider))
             if self.x <= self.x_range[0]:
                 self.x = self.x_range[0]
                 self.direction = 1
-            elif self.x >= self.x_range[1]:
-                self.x = self.x_range[1]
+            elif self.x >= right:
+                self.x = right
                 self.direction = -1
             
             # Mark as dirty if position actually changed

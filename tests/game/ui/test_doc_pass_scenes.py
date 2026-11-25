@@ -15,9 +15,10 @@
 Library of 2026-11-20; 32, the Digidex FILTER, went with the old Digidex: the
 new one jumps to a stage instead.)
 36  the Status Evolution Timer reads the evolution clock
-38  Data is "Data"; Next Evolution has a tooltip; a 4-digit trophy count
-    shows 999; the Reliability tooltip gives the value; the wheel moves the
-    Status pet row
+38  Data is "Data"; Next Evolution says whether a route is met; Reliability
+    shows its value; the wheel moves the Status Digimon (since 2026-11-21 the
+    reworked Status board: its rows replace the 1.0 tooltips, and the
+    4-digit trophy count's 999 cap went with the NumericMeter)
 40  no Strength hearts for an iC Digimon; the press that wakes the
     screensaver only wakes it
 48  the healing strip shows the party a dose reaches
@@ -60,6 +61,24 @@ class DocPassScenes(unittest.TestCase):
         pet = GamePet(dict(records[0], module=module))
         pet.hunger = pet.strength = 4
         return pet
+
+    def status(self, pet):
+        """The Status scene showing *pet* (the reworked board, 2026-11-21)."""
+        game = self.env.game("status")
+        self.env.frames(game, 2)
+        board = game.scene.board
+        if pet not in board.pets:
+            board.set_party(self.gg.pet_list)
+        index = board.pets.index(pet)
+        if index != board.index:
+            board.show(index)
+        self.env.frames(game, 2)
+        return game, board
+
+    @staticmethod
+    def rows(board):
+        sheet = board.sheet
+        return {r["key"]: r for r in sheet["care"] + sheet["battle"] + sheet["record"]}
 
     # ------------------------------------------------------------ 7
     def test_a_on_a_claimable_quest_claims_it(self):
@@ -145,85 +164,74 @@ class DocPassScenes(unittest.TestCase):
     # ------------------------------------------------------------ 33
     def test_a_stage_8_digimon_shows_on_status_and_in_the_digidex(self):
         import core.constants as constants
-        from ui.components.stats_panel import StatsPanel
+        from ui.components.library_popups import PetStats
         pet = self.make_pet("DMX", 8)
         self.assertEqual(pet.stage, 8)
         self.assertEqual(constants.stage_name(8), "VIII-Super Ultimate+")
         self.assertEqual(constants.stage_name(42), "42")
         self.gg.pet_list.append(pet)
-        game = self.env.game("status")
-        self.env.frames(game, 2)
-        game.scene.on_pet_selected(pet)
-        self.env.frames(game, 2)
-        StatsPanel(pet)
+        game, board = self.status(pet)
+        self.assertIs(board.pet, pet)
+        self.assertEqual(board.sheet["stage"], "Super Ultimate+")
+        # the Library freezer's numbers (StatsPanel's successor)
+        stats = PetStats(pet)
+        game.scene.ui_manager.add_component(stats)
+        stats.render()
+        game.scene.ui_manager.remove_component(stats)
         self.assertEqual(self.env.error_logs(), [])
 
     # ------------------------------------------------------------ 36
     def test_the_evolution_timer_reads_the_evolution_clock(self):
-        from ui.components.status_carousel import StatusCarousel
-        fmt = StatusCarousel.format_evolution_timer
-        data = {"evolution_timer": 120, "evolution_minutes": 30, "timer": 10 ** 7, "evolve": [{"to": "X"}]}
-        self.assertEqual(fmt(None, data), "01:30")
-        self.assertEqual(fmt(None, dict(data, evolution_minutes=200)), "00:00")
-        self.assertEqual(fmt(None, dict(data, evolve=[])), "")
-        self.assertEqual(fmt(None, dict(data, evolution_timer="00:00")), "")
+        from ui.status_fields import evolution_time_left
+        data = dict(time=120, _evol_minutes=30, timer=10 ** 7, evolve=[{"to": "X"}])
+        self.assertEqual(evolution_time_left(types.SimpleNamespace(**data)), "01:30")
+        self.assertEqual(evolution_time_left(types.SimpleNamespace(**dict(data, _evol_minutes=200))), "00:00")
+        self.assertEqual(evolution_time_left(types.SimpleNamespace(**dict(data, evolve=[]))), "")
+        self.assertEqual(evolution_time_left(types.SimpleNamespace(**dict(data, time="00:00"))), "")
         pet = self.pet("DMC")
         pet.time, pet._evol_minutes, pet.timer = 600, 120, 5
-        game = self.env.game("status")
-        self.env.frames(game, 2)
-        game.scene.on_pet_selected(pet)
-        self.env.frames(game, 1)
-        boxes = {b["id"]: b for b in game.scene.status_carousel.boxes}
-        if "evolution_timer" in boxes:
-            self.assertEqual(boxes["evolution_timer"]["value"], "08:00")
+        game, board = self.status(pet)
+        rows = self.rows(board)
+        if "evo" in rows:
+            self.assertEqual(rows["evo"]["text"], "08:00")
 
     # ------------------------------------------------------------ 38
     def test_status_small_fixes(self):
-        from ui.components.flag_panel import FlagPanel
-        from ui.components.numeric_meter import NumericMeter
-        from ui.components.status_carousel import StatusCarousel
-        panel = FlagPanel.__new__(FlagPanel)
-        panel.flags = []
-        with patch.object(FlagPanel, "_layout_flags", create=True, return_value=[]):
-            try:
-                panel.set_pet_flags(types.SimpleNamespace(attribute="Da"))
-            except Exception:
-                pass
-        self.assertIn(("Da", "Attribute: Data"), panel.flags)
-        self.assertEqual(StatusCarousel.box_tooltip({"id": "next_evolution", "name": "Next Evolution",
-                                                     "value": "", "sprite": None}),
-                         "Next Evolution: no route met yet")
-        self.assertTrue(StatusCarousel.box_tooltip({"id": "next_evolution", "name": "Next Evolution",
-                                                    "value": "", "sprite": object()}).endswith("heading for"))
-        meter = NumericMeter(0, 0, 47, 24, "Trophies", 1234, max_digits=3)
-        self.assertEqual(meter.display_text(), "999")
-        meter.set_value(42)
-        self.assertEqual(meter.display_text(), "42")
+        from ui import status_fields
+        self.assertEqual(status_fields.ATTRIBUTES["Da"], "Data")
+        pet = self.pet("IC")
+        pet.attribute = "Da"
+        game, board = self.status(pet)
+        self.assertEqual(board.sheet["attr_word"], "Data")
+        rows = status_fields._record(pet, None, ["Next Evolution"], None)
+        self.assertEqual(rows[0]["desc"], "Next Evolution: no route met")
+        rows = status_fields._record(pet, None, ["Next Evolution"], object())
+        self.assertEqual(rows[0]["more"], "The shape of the form it is heading for")
 
-    def test_the_reliability_tooltip_gives_the_value(self):
+    def test_reliability_shows_its_value(self):
+        import core.constants as constants
         pet = self.pet("IC")
         pet.reliability = 12
-        game = self.env.game("status")
-        self.env.frames(game, 2)
-        game.scene.on_pet_selected(pet)
-        self.env.frames(game, 1)
-        meter = game.scene.reliability_meter
-        self.assertTrue(meter.visible)
-        self.assertTrue(meter.tooltip_text.startswith("Reliability 12/31"), meter.tooltip_text)
+        game, board = self.status(pet)
+        rel = self.rows(board)["rel"]
+        self.assertEqual((rel["kind"], rel["value"], rel["lo"], rel["hi"]),
+                         ("gauge", 12, constants.RELIABILITY_MIN, constants.RELIABILITY_MAX))
 
-    def test_the_wheel_moves_the_status_pet_row(self):
+    def test_the_wheel_moves_the_status_pet(self):
         self.env.reset(input_mode=self.rg.MOUSE_MODE)
         game = self.env.game("status")
         self.env.frames(game, 2)
-        from ui.components.pet_list import PetList
-        lists = [c for c in game.scene.ui_manager.components if isinstance(c, PetList)]
-        self.assertTrue(lists, "the Status scene has a pet row")
-        row = lists[0]
-        before = row.selected_index
-        self.assertTrue(row.handle_scroll(("SCROLL", {"direction": "DOWN", "amount": 1})))
-        self.assertNotEqual(row.selected_index, before)
-        self.assertTrue(row.handle_scroll(("SCROLL", {"direction": "UP", "amount": 1})))
-        self.assertEqual(row.selected_index, before)
+        board = game.scene.board
+        self.assertGreater(len(board.pets), 1, "the Status scene has Digimon to step through")
+        m = game.scene.ui_manager
+        inside = (m.ui_offset_x + int(120 * m.ui_scale), m.ui_offset_y + int(120 * m.ui_scale))
+        self.rg.game_input.mouse_position = inside
+        before = board.index
+        self.assertTrue(board.handle_scroll(("SCROLL", {"direction": "DOWN", "amount": 1})))
+        self.assertNotEqual(board.index, before)
+        board._busy_until = 0
+        self.assertTrue(board.handle_scroll(("SCROLL", {"direction": "UP", "amount": 1})))
+        self.assertEqual(board.index, before)
 
     # ------------------------------------------------------------ 40
     def test_no_strength_hearts_for_an_ic_digimon(self):
@@ -231,7 +239,7 @@ class DocPassScenes(unittest.TestCase):
         self.env.frames(game, 1)
         scene = game.scene
         calls = []
-        with patch.object(type(scene), "draw_hearts", lambda self, *a: calls.append(a)):
+        with patch.object(type(scene), "draw_hearts", lambda self, *a, **k: calls.append(a)):
             scene.draw_pet(self.rg.render_surface, self.pet("IC"), 0, set(), True)
             ic_rows = len(calls)
             del calls[:]

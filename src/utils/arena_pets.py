@@ -253,11 +253,6 @@ def apply_season_results(teams) -> list:
     return applied
 
 
-def upload_size(pet) -> int:
-    """Bytes of *pet*'s JSON copy (the server refuses very large ones)."""
-    return len(json.dumps(pet_snapshot(pet)))
-
-
 def _seen_path():
     return os.path.join(game_globals.get_save_dir(), "arena_seen.json")
 

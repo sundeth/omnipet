@@ -285,36 +285,6 @@ class LabelTests(unittest.TestCase):
                 # DigimonBasic's 8-pixel digits at three times its grid.
                 self.assertLessEqual(abs(ink.height / scale - 24), 1, (width, count))
 
-    def test_the_layout_numbers_are_the_sprite_s_own(self):
-        """The brackets on `CountMatch2.png` are where the layout says.
-
-        Measured off the sprite rather than written down twice: the left
-        bracket's last inked column and the right one's first bound the gap,
-        and the row of marks they sit in bounds it vertically.
-        """
-        from ui.minigames.count_bar import (LABEL_CENTER_X, LABEL_CENTER_Y,
-                                            RESULT_PATH)
-        sprite = pygame.image.load(RESULT_PATH)
-        band = range(56, 98)
-        inked = [x for x in range(240)
-                 if any(sprite.get_at((x, y))[3] for y in band)]
-        # The gap is the one run of blank columns inside the marks.
-        gaps = []
-        for x in range(inked[0], inked[-1]):
-            if x not in inked:
-                if gaps and gaps[-1][-1] == x - 1:
-                    gaps[-1].append(x)
-                else:
-                    gaps.append([x])
-        widest = max(gaps, key=len)
-        self.assertGreater(len(widest), 40, "the brackets' opening")
-        self.assertLessEqual(
-            abs((widest[0] + widest[-1] + 1) / 2 - LABEL_CENTER_X), 1)
-        rows = [y for y in band
-                if any(sprite.get_at((x, y))[3] for x in range(240))]
-        self.assertLessEqual(
-            abs((rows[0] + rows[-1] + 1) / 2 - LABEL_CENTER_Y), 1)
-
     def test_no_number_while_the_pressing_is_on(self):
         """**Step one shows the bars, not a total.** The counter was on
         screen the whole time while this charge borrowed the iC's RPM

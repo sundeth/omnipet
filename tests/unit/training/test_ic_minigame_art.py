@@ -1,6 +1,11 @@
 """The iC minigames' art in assets/ (owner, 2026-10-06): every file there at
 its size, its black original kept in utilities/IC/originals/<game>/
-(utilities/IC/make_*_sprites.py), and the coloured ones coloured."""
+(utilities/IC/make_*_sprites.py), and the coloured ones coloured.
+
+Since the 2026-11-21 asset folders a game's art is assets/minigames/<game>/
+(ic_minigame.picture), the "P GET!" panel's assets/minigames/ic/, and the
+full screens assets/ui/combat/<name>.png (Combat_<Name>); the cursors
+(shuffle_cursor, digi_whack_cursor, building_cursor) are drawn in code."""
 
 import os
 import unittest
@@ -12,23 +17,42 @@ REPO_ROOT = os.path.abspath(
 ASSETS = os.path.join(REPO_ROOT, "assets")
 ORIGINALS = os.path.join(REPO_ROOT, "utilities", "IC", "originals")
 
+#: The games' art is at 2x since the minigame rework (93ab0fb9: the owner's
+#: "iC game art at 2x"); the panel's at its 3 px a dot
 SIZES = {
-    "poop_dodge_sukamon.png": (96, 96),
-    "poop_dodge_sukamon_throw.png": (96, 96),
-    "poop_dodge_player.png": (21, 24),
-    "shuffle_chuumon.png": (48, 48),
-    "shuffle_bucket.png": (45, 48),
-    "shuffle_cursor.png": (21, 21),
-    "ic_get.png": (96, 96),
-    "ic_digits.png": (129, 15),
+    "poop_dodge_sukamon.png": (192, 192),
+    "poop_dodge_sukamon_throw.png": (192, 192),
+    "poop_dodge_player.png": (42, 48),
+    "shuffle_chuumon.png": (96, 96),
+    "shuffle_bucket.png": (90, 96),
+    os.path.join("minigames", "ic", "get.png"): (96, 96),
+    os.path.join("minigames", "ic", "digits.png"): (129, 15),
 }
+#: A game's art folder by its files' prefix (assets/minigames/<game>/)
+GAMES = ("poop_dodge", "shuffle", "building", "digi_whack", "digi_mash", "gotcha")
+#: The full screens: Combat_<Name> -> assets/ui/combat/<file>
+SCREENS = {"ShuffleTitle1": "shuffle_title1", "ShuffleTitle2": "shuffle_title2",
+           "ShuffleSelect1": "shuffle_select1", "ShuffleSelect2": "shuffle_select2",
+           "IC20Ready": "ic20_ready", "IC20Start": "ic20_start", "IC20Clear": "ic20_clear"}
+
+
+def art(name):
+    """assets/<path> of an iC minigame file named as its original is."""
+    if os.sep in name:
+        return os.path.join(ASSETS, name)
+    game = next(g for g in GAMES if name.startswith(g))
+    return os.path.join(ASSETS, "minigames", "building_smash" if game == "building" else game, name)
+
+
+def screen(name):
+    return os.path.join(ASSETS, "ui", "combat", SCREENS[name] + ".png")
 
 
 class ArtTests(unittest.TestCase):
     def test_every_file_is_there_at_its_size(self):
         for name, size in SIZES.items():
             with self.subTest(name=name):
-                self.assertEqual(Image.open(os.path.join(ASSETS, name)).size, size)
+                self.assertEqual(Image.open(art(name)).size, size)
 
     def test_the_new_games_keep_their_originals(self):
         for name in SIZES:
@@ -39,24 +63,23 @@ class ArtTests(unittest.TestCase):
                     self.assertTrue(os.path.exists(os.path.join(ORIGINALS, game, name)))
 
     def test_the_shuffle_art_is_coloured(self):
-        screens = [os.path.join("ui", f"Combat_{n}_1.png")
-                   for n in ("ShuffleTitle1", "ShuffleTitle2", "ShuffleSelect1", "ShuffleSelect2")]
-        for name in ["shuffle_chuumon.png", "shuffle_bucket.png"] + screens:
-            with self.subTest(name=name):
-                image = Image.open(os.path.join(ASSETS, name)).convert("RGBA")
+        screens = [screen(n) for n in ("ShuffleTitle1", "ShuffleTitle2", "ShuffleSelect1", "ShuffleSelect2")]
+        for path in [art("shuffle_chuumon.png"), art("shuffle_bucket.png")] + screens:
+            with self.subTest(name=path):
+                image = Image.open(path).convert("RGBA")
                 used = {c for _, c in image.getcolors(100000) if c[3]}
                 self.assertGreater(len(used), 2)
                 self.assertNotEqual(used, {(0, 0, 0, 255)})
 
     def test_the_screens_live_in_ui_only(self):
-        """The full-screen screens are the animated sprite's (assets/ui),
-        not loose art in assets/."""
+        """The full-screen screens are the animated sprite's (assets/ui/combat),
+        not loose art in assets/ or a minigame's folder."""
         for name in ("shuffle_title_1", "shuffle_title_2", "shuffle_select_1", "shuffle_select_2",
                      "ic20_ready", "ic20_start", "ic20_clear"):
             self.assertFalse(os.path.exists(os.path.join(ASSETS, f"{name}.png")), name)
-        for name in ("ShuffleTitle1", "ShuffleTitle2", "ShuffleSelect1", "ShuffleSelect2",
-                     "IC20Ready", "IC20Start", "IC20Clear"):
-            image = Image.open(os.path.join(ASSETS, "ui", f"Combat_{name}_1.png"))
+            self.assertFalse(os.path.exists(os.path.join(ASSETS, "minigames", "shuffle", f"{name}.png")), name)
+        for name in SCREENS:
+            image = Image.open(screen(name))
             self.assertEqual(image.size, (240, 240), name)
 
     def test_my_colours_are_the_games(self):
@@ -67,21 +90,21 @@ class ArtTests(unittest.TestCase):
         names = ["shuffle_bucket.png", "poop_dodge_sukamon.png", "poop_dodge_sukamon_throw.png",
                  "building_1.png", "building_2.png", "building_3.png", "building_explosion_1.png",
                  "building_explosion_2.png", "digi_whack_hole.png", "digi_whack_peek.png",
-                 "digi_whack_out.png", "digi_whack_hit.png", "digi_whack_cursor.png",
+                 "digi_whack_out.png", "digi_whack_hit.png",
                  "digi_mash_digits.png", "digi_mash_puwamon.png", "digi_mash_falcomon.png",
                  "digi_mash_peckmon.png", "digi_mash_chirinmon.png", "digi_mash_metalgarurumon.png",
                  "gotcha_chuumon.png", "gotcha_trap.png", "gotcha_arrow.png"]
-        names += [os.path.join("ui", f"Combat_{n}_1.png") for n in
-                  ("ShuffleTitle1", "ShuffleTitle2", "ShuffleSelect1", "ShuffleSelect2",
-                   "IC20Ready", "IC20Start", "IC20Clear")]
-        for name in names:
+        paths = [art(name) for name in names] + [screen(n) for n in SCREENS]
+        for path in paths:
+            name = os.path.relpath(path, ASSETS)
             with self.subTest(name=name):
-                image = Image.open(os.path.join(ASSETS, name)).convert("RGBA")
+                image = Image.open(path).convert("RGBA")
                 colours = {"#%02x%02x%02x" % c[:3] for _, c in image.getcolors(100000) if c[3]}
                 game_palette.check(colours, name)
 
     def test_the_peeking_chuumon_is_an_original_only(self):
         self.assertFalse(os.path.exists(os.path.join(ASSETS, "shuffle_bucket_chuumon.png")))
+        self.assertFalse(os.path.exists(art("shuffle_bucket_chuumon.png")))
         self.assertTrue(os.path.exists(os.path.join(ORIGINALS, "shuffle", "shuffle_bucket_chuumon.png")))
 
     def test_the_ic_sounds_are_registered(self):

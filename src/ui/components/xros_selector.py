@@ -29,7 +29,7 @@ from core import game_globals, runtime_globals
 from models.animation import PetFrame
 from ui import library_kit as kit
 from ui import pixel_art
-from ui.components.button import Button
+from ui.components.frame_button import FrameButton
 from utils.asset_utils import image_load, resolve_path
 from utils.module_utils import get_module
 from utils.pygame_utils import blit_with_cache, get_font
@@ -153,29 +153,19 @@ class XrosSelector:
                                           arrow_w + edge, ah * 4),
             })
 
-        # Confirm: the game's own Button, so it matches every other button
-        # rather than being a hand-drawn rectangle. Registered with the battle
-        # UI manager purely to get the theme and scaling it needs — the
-        # selector draws it itself, since the battle never draws that manager.
-        btn_w, btn_h = 74, 22
-        self.confirm_button = Button(
-            0, 0, btn_w, btn_h, "CONFIRM",
-            cut_corners={'tl': True, 'tr': False, 'bl': False, 'br': True},
-        )
-        # Attached to the manager for its theme and scale, but not registered
-        # with it: the battle never draws that manager, and registering would
-        # put the button into its focus list. Scaled here instead, the same way
-        # the battle's own result labels are.
+        # CONFIRM: a FrameButton, as in every reworked scene. Attached to the
+        # manager for its theme and scale, but not registered with it: the
+        # battle never draws that manager, and registering would put the
+        # button into its focus list. The selector places and draws it.
         ui_scale = self.ui_manager.ui_scale if self.ui_manager else 1
+        btn_w = 74
+        self.confirm_button = FrameButton(0, 0, btn_w, "CONFIRM")
+        self.confirm_button.centered = True
         self.confirm_button.manager = self.ui_manager
-        self.confirm_button.base_rect = pygame.Rect(0, 0, btn_w, btn_h)
+        self.confirm_button.base_rect = pygame.Rect(0, 0, btn_w, FrameButton.HEIGHT)
         self.confirm_button.rect = pygame.Rect(
-            0, box_y + box_h + int(14 * scale), btn_w * ui_scale, btn_h * ui_scale)
+            0, box_y + box_h + int(14 * scale), btn_w * ui_scale, FrameButton.HEIGHT * ui_scale)
         self.confirm_button.rect.centerx = sw // 2
-        try:
-            self.confirm_button.on_manager_set()
-        except Exception:
-            pass
         self.confirm_rect = self.confirm_button.rect
 
     @staticmethod
@@ -275,9 +265,6 @@ class XrosSelector:
     def get_selections(self):
         """[(pet, temp_evo_or_None), ...] in party order."""
         return [(e["pet"], e["options"][e["index"]]) for e in self.entries]
-
-    def has_any_selection(self) -> bool:
-        return any(e["index"] > 0 for e in self.entries)
 
     def _cycle(self, entry, step=1):
         entry["index"] = (entry["index"] + step) % len(entry["options"])
@@ -389,8 +376,7 @@ class XrosSelector:
                 blit_with_cache(surface, left, (rect.x - left.get_width(), y))
                 blit_with_cache(surface, right, (rect.right, y))
 
-        # Confirm: the game's own Button, drawn in its focused state so it
-        # matches the buttons in every other scene.
+        # CONFIRM, lit while focused
         self.confirm_button.focused = (self.focus == len(self.entries))
         try:
             blit_with_cache(surface, self.confirm_button.render(),

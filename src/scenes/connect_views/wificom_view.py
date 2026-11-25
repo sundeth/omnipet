@@ -489,7 +489,7 @@ class WiFiComView:
         event_type, _ = event
 
         if self.phase == "minigame" and self.minigame:
-            if event_type == "ESC":
+            if event_type == "B":  # B cancels (no input sends "ESC"); X commits the charge
                 self._on_minigame_cancel()
                 return True
             return self.minigame.handle_event(event)

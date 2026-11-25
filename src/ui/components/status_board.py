@@ -28,14 +28,13 @@ while it moves. Icons, bars, text and the pets' art are cached.
 JogressButton is the distinct button in the frame's BACK slot.
 """
 import math
-from types import SimpleNamespace
 
 import pygame
 
 from core import constants, game_globals, runtime_globals
 from models.animation import PetFrame
 from ui import library_kit as kit
-from ui import lcd_font, pixel_art, press, scene_backdrop, status_fields as fields
+from ui import hearts, lcd_font, pixel_art, press, scene_backdrop, status_fields as fields
 from ui.components.component import UIComponent
 from ui.scene_palette import scene_palette, theme_colors
 from ui.ui_constants import BORDER_SIZES
@@ -47,7 +46,10 @@ ICON_SCALE = 2
 #: A field's icon (assets/ui/status_icons/<name>.png)
 ICONS = {"age": "Age", "weight": "Weight", "hunger": "Hunger", "strength": "Vitamin", "effort": "Effort",
          "cond": "Condition", "rel": "Reliability", "cp": "Connect Points", "gcells": "GCell", "trophies": "Trophies",
-         "vital": "Vital Values", "injuries": "Injuries", "sick": "Sicknesses"}
+         "vital": "Vital Values", "injuries": "Injuries", "sick": "Sicknesses",
+         # 2026-11-24, from the game's own art (utilities/claude/ui_rework/build_status_icons.py)
+         "disturb": "Sleep Disturbances", "overfeed": "Overfeed", "virus": "Virus", "evo": "Evolution Timer",
+         "sleeps": "Sleeps", "wakes": "Wakes", "poop": "Poop Time", "feed": "Feed Time", "level": "Level"}
 #: The game's own art that is already 8x8 (at 3x in its file): a field -> Status_<name>
 GAME_ICONS = {"mistakes": "Mistakes"}
 #: Fields with no 8x8 icon yet keep a text tag: an entry in ICONS takes its place
@@ -139,17 +141,22 @@ def heart(kind):
     return _cached(("heart", kind), lambda: x2(raw_icon("Heart_Full" if kind == "full" else "Heart_Empty")))
 
 
-def draw_hearts(canvas, x, y, meter, pitch=16):
+def draw_hearts(canvas, x, y, meter, pitch=16, layered=False):
     """The owner's hearts at 2x, *pitch* apart; a half heart is the filled
-    one's left half over the empty one."""
+    one's left half over the empty one. *layered*: a stomach shown as a
+    number (the iC) fills them again past the last, a round a colour
+    (ui.hearts)."""
     value, count, factor = meter
-    for k, kind in enumerate(fields.pet_stats.heart_fill(value, count, factor)):
+    stats = fields.pet_stats
+    fill = stats.layered_heart_fill(value, count, factor) if layered else stats.heart_fill(value, count, factor)
+    for k, kind in enumerate(fill):
         hx = x + k * pitch
         if kind == "half":
             canvas.blit(heart("empty"), (hx, y))
             canvas.blit(heart("full"), (hx, y), (0, 0, 8, 16))
         else:
-            canvas.blit(heart(kind), (hx, y))
+            base, layer = hearts.split(kind)
+            canvas.blit(hearts.layered(heart(base), layer), (hx, y))
 
 
 def device_bar(fill, frame):
@@ -177,8 +184,8 @@ def dp_fill(pet, color):
 
 
 def gcell_fill(pet):
-    from ui.components.gcell_bar import GCellBar
-    cells = GCellBar.get_display_cells(SimpleNamespace(pet=pet))
+    from ui.components.gcell_bar import display_cells
+    cells = display_cells(pet)
     return [GCELL_COLORS.get(c) for c in (list(cells) + ["empty"] * 14)[:14]]
 
 
@@ -234,6 +241,33 @@ def soul_art(name):
 
 def flag_art(name):
     return pixel_art.base_sprite(f"Status_{name}")
+
+
+def art_ink(art):
+    """The colour a picture is drawn in: its commonest clearly coloured pixel
+    (saturated and not dark; outlines and greys skipped), or None. A value
+    written beside its icon takes it (owner, 2026-11-24: "The Free text color
+    is different than the free icon")."""
+    def make():
+        counts = {}
+        for y in range(art.get_height()):
+            for x in range(art.get_width()):
+                c = art.get_at((x, y))
+                if c.a < 128:
+                    continue
+                _h, sat, val, _a = c.hsva
+                if sat >= 20 and val >= 45:
+                    key = (c.r, c.g, c.b)
+                    counts[key] = counts.get(key, 0) + 1
+        return max(counts, key=counts.get) if counts else None
+    return _cached(("ink", id(art)), make)
+
+
+def attr_ink(s):
+    """The Attribute's word in its badge's colour (Status_Va, _Da, _Vi,
+    _Free), the sheet's colour when the badge is missing."""
+    badge = flag_art(s["attr"] if s["attr"] in ("Va", "Da", "Vi") else "Free")
+    return (art_ink(badge) if badge is not None else None) or s["attr_color"]
 
 
 def text_pic(text, ink):
@@ -533,7 +567,7 @@ class StatusBoard(UIComponent):
             rect, rows, _ = self.groups[n]
             press.then(self, rect, lambda: None, wait=False)
             runtime_globals.game_sound.play("menu")
-            self.line = " ".join(r["more"] for r in rows if r) or self.groups[n][2]
+            self.line = "; ".join(r["more"] for r in rows if r) or self.groups[n][2]
             self.needs_redraw = True
 
     def handle_mouse_click(self, mouse_pos, action="LCLICK"):
@@ -760,9 +794,9 @@ class StatusBoard(UIComponent):
         room = bx - 3 - x
         self._draw_name(canvas, s["name"], x, r.y + 5, P["title"], room)
         F(canvas, s["stage"], x, r.y + 17, P["soft"], maxw=room)
-        F(canvas, s["attr_word"], x, r.y + 29, s["attr_color"], maxw=room)
+        F(canvas, s["attr_word"], x, r.y + 29, attr_ink(s), maxw=room)
         F(canvas, f"{s['module']} Ver.{s['version']}", x, r.y + 41, P["dim"], maxw=room)
-        line = ", ".join([f"{s['name']}: {s['module']} Ver.{s['version']}"] +
+        line = "; ".join([f"{s['name']}: its Evolution Stage, Attribute and device"] +
                          [care[key]["desc"] for key in ("age", "weight") if key in care])
         extra = [t for _name, t in s["flags"]]
         rows_ = [care[key] for key in ("age", "weight") if key in care]
@@ -818,9 +852,9 @@ class StatusBoard(UIComponent):
                 canvas.blit(art, (x + icon_dx, y))
             meter = r["meter"] if kind == "hearts" else (r["value"], r["hi"], 1)
             if w < 80:
-                draw_hearts(canvas, x + 16, y, meter, 15)
+                draw_hearts(canvas, x + 16, y, meter, 15, r.get("layered", False))
             else:
-                draw_hearts(canvas, x + 18, y, meter, 16)
+                draw_hearts(canvas, x + 18, y, meter, 16, r.get("layered", False))
         elif kind == "stomach":
             F(canvas, "FOOD", x, y, P["text"])
             F(canvas, r["text"], end, y, P["soft"], "r")
@@ -842,7 +876,8 @@ class StatusBoard(UIComponent):
             if art is not None:
                 canvas.blit(art, (x + icon_dx, y))
                 lead = art.get_width()
-            F(canvas, r["text"], end, y + 10, P["soft"], "r", maxw=w - lead - 4)
+            F(canvas, r["text"], end, y + 10, (art_ink(art) if art is not None else None) or P["soft"], "r",
+              maxw=w - lead - 4)
         elif kind == "shadow":
             shadow = r.get("shadow")
             if big_next:
@@ -895,13 +930,15 @@ class StatusBoard(UIComponent):
             value = r.get("text") if kind == "hearts" else None
             ay = rect.y + (h - 16) // 2
             if tall:
-                F(canvas, label, lx, rect.y, P["text"], maxw=end - lx - (kit.twidth(value) + 3 if value else 0))
+                room = end - lx - (kit.twidth(value) + 3 if value else 0)
+                # a wide value (the iC's 10/15) keeps its label's first letters whole, as a row does
+                F(canvas, label if kit.twidth(label) <= room else label[:3], lx, rect.y, P["text"], maxw=room)
                 if value:
                     F(canvas, value, end, rect.y, P["soft"], "r")
                 ay = rect.y + 9                  # close under the label, clear of the card's lower edge
             if kind in ("hearts", "cond"):
                 meter = r["meter"] if kind == "hearts" else (r["value"], r["hi"], 1)
-                draw_hearts(canvas, lx, ay, meter, 16)
+                draw_hearts(canvas, lx, ay, meter, 16, r.get("layered", False))
             else:
                 canvas.blit(self._bar_of(r, P), (lx, ay))
         elif kind == "exp":
@@ -981,7 +1018,7 @@ class StatusBoard(UIComponent):
             self._draw_column(canvas, c1, main, heights, ys, bottom,
                               lambda r, x, y, cw, h: self._draw_cell(canvas, r, x, y, cw, h, P, icon_dx=-1),
                               self.col_arrive(0), P)
-        self.groups.append((c1.inflate(2, 2), told, ", ".join(r["desc"] for r in told)))
+        self.groups.append((c1.inflate(2, 2), told, "; ".join(r["desc"] for r in told)))
         canvas.fill(P["panel_shadow"], (c1.right, inner.y + 1, COL_GAP, inner.h - 2))
 
         # ---- 2 battle: one text size, the words in full where they fit
@@ -996,7 +1033,7 @@ class StatusBoard(UIComponent):
         self._draw_column(canvas, view, fight, heights, ys, bottom,
                           lambda r, x, y, cw, h: self._draw_cell(canvas, r, x, y, cw, h, P, words=words),
                           self.col_arrive(1), P)
-        self.groups.append((c2.inflate(2, 2), fight, ", ".join(r["desc"] for r in fight)))
+        self.groups.append((c2.inflate(2, 2), fight, "; ".join(r["desc"] for r in fight)))
 
         # ---- 3 everything else; Next Evolution large when there is room
         if rest:
@@ -1008,7 +1045,7 @@ class StatusBoard(UIComponent):
             self._draw_column(canvas, view, rest, heights, ys, bottom,
                               lambda r, x, y, cw, h: self._draw_cell(canvas, r, x, y, cw, h, P, big_next=big),
                               self.col_arrive(2), P)
-            self.groups.append((c3.inflate(2, 2), rest, ", ".join(r["desc"] for r in rest)))
+            self.groups.append((c3.inflate(2, 2), rest, "; ".join(r["desc"] for r in rest)))
 
     # ---- the jogress
     @staticmethod

@@ -31,7 +31,7 @@ import pygame
 
 from core import game_globals, runtime_globals
 from scenes.base_scene import BaseScene
-from scenes.battle_views.battle_tabs_view import TabStrip
+from ui.components.tab_strip import TabStrip
 from services.omninet_service import omninet_service, TIMED_OUT, LOGIN_UNCONFIRMED
 from ui import frame_fields, library_kit as kit, pixel_art, press
 from ui.components.button import Button

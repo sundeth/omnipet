@@ -4,7 +4,7 @@ Inherits from SceneMainGame and overrides input handling for tutorial control.
 """
 
 from scenes.scene_maingame import SceneMainGame
-from core import runtime_globals, game_globals
+from core import runtime_globals
 
 
 class TutorialMainGame(SceneMainGame):
@@ -40,10 +40,6 @@ class TutorialMainGame(SceneMainGame):
         self.allow_menu_selection = allow
         self.allowed_menu_index = allowed_index
         self.on_menu_selected_callback = callback
-    
-    def set_allow_navigation(self, allow: bool):
-        """Set whether menu navigation is allowed."""
-        self.allow_navigation = allow
     
     def set_on_cleaning_complete(self, callback):
         """Set callback for when cleaning animation completes."""
@@ -113,59 +109,3 @@ class TutorialMainGame(SceneMainGame):
             if self.on_cleaning_complete_callback:
                 runtime_globals.game_console.log("[TutorialMainGame] Cleaning complete, notifying tutorial")
                 self.on_cleaning_complete_callback()
-    
-    def get_menu_top_y(self):
-        """Get the Y position of the top menu row in base 240 coordinates."""
-        return 20 if game_globals.showClock else 5
-    
-    def get_menu_bottom_y(self):
-        """Get the Y position of the bottom menu row in base 240 coordinates."""
-        return 182  # 240 - 48 - 10
-    
-    def get_menu_icon_rect(self, index: int):
-        """
-        Get the bounds of a menu icon in base 240 coordinates.
-        
-        Args:
-            index: Menu index 0-9
-            
-        Returns:
-            Tuple (x, y, width, height)
-        """
-        # Icons are 48x48 at base resolution
-        # Top row: indices 0-4 at y = get_menu_top_y()
-        # Bottom row: indices 5-9 at y = 182
-        icon_size = 48
-        
-        if index < 5:
-            x = index * icon_size
-            y = self.get_menu_top_y()
-        else:
-            x = (index - 5) * icon_size
-            y = self.get_menu_bottom_y()
-        
-        return (x, y, icon_size, icon_size)
-    
-    def get_status_menu_rect(self):
-        """Get Status menu icon bounds (index 0)."""
-        return self.get_menu_icon_rect(0)
-    
-    def get_inventory_menu_rect(self):
-        """Get Inventory menu icon bounds (index 1)."""
-        return self.get_menu_icon_rect(1)
-    
-    def get_training_menu_rect(self):
-        """Get Training menu icon bounds (index 2)."""
-        return self.get_menu_icon_rect(2)
-    
-    def get_battle_menu_rect(self):
-        """Get Battle menu icon bounds (index 3)."""
-        return self.get_menu_icon_rect(3)
-    
-    def get_connect_menu_rect(self):
-        """Get Connect menu icon bounds (index 8)."""
-        return self.get_menu_icon_rect(8)
-    
-    def get_call_sign_rect(self):
-        """Get Call Sign icon bounds (index 9)."""
-        return self.get_menu_icon_rect(9)

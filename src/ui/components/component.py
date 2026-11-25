@@ -21,8 +21,6 @@ class UIComponent:
         self.focusable = False
         self.visible = True
         self.on_click_callback = None
-        self.tooltip_text = None
-        self.tooltip_active = False
         
         # Shadow configuration for this component
         # "disabled": No shadows
@@ -66,18 +64,6 @@ class UIComponent:
             self.rect.height = height
         self.needs_redraw = True
         
-    def set_shadow_mode(self, mode):
-        """Set shadow mode for this component
-        
-        Args:
-            mode: "disabled", "component", or "full"
-        """
-        if mode in ["disabled", "component", "full"]:
-            self.shadow_mode = mode
-            self.needs_redraw = True
-        else:
-            runtime_globals.game_console.log(f"[{self.__class__.__name__}] Invalid shadow mode: {mode}")
-    
     def set_screen_coordinates(self, use_screen_coords=True, screen_x=None, screen_y=None):
         """Enable screen-wide positioning for this component
         
@@ -179,49 +165,23 @@ class UIComponent:
                     
         return False
         
-    def set_tooltip(self, text):
-        """Set tooltip text for this component"""
-        self.tooltip_text = text
-        if text:
-            self.focusable = True  # Make focusable if it has tooltip
-        
-    def show_tooltip(self):
-        """Show tooltip if available"""
-        if self.tooltip_text and self.manager:
-            self.manager.show_tooltip(self.tooltip_text)
-            self.tooltip_active = True
-            
-    def hide_tooltip(self):
-        """Hide tooltip"""
-        if self.tooltip_active and self.manager:
-            self.manager.hide_tooltip()
-            self.tooltip_active = False
-        
     def on_focus_gained(self):
         """Called when component gains focus"""
-        # Tooltips are now only shown on explicit activation (A key or click)
         pass
-        
+
     def on_focus_lost(self):
         """Called when component loses focus"""
-        pass #self.hide_tooltip()
-        
+        pass
+
     def activate(self):
         """Called when component is activated (A button or click)"""
-        if self.tooltip_text:
-            self.show_tooltip()
-            return True
         return False
-        
+
     def on_click(self):
         self.clicked = True
         self.click_time = pygame.time.get_ticks()
         self.needs_redraw = True
-        
-        # Show tooltip on click if available
-        if self.tooltip_text:
-            self.show_tooltip()
-        
+
         if self.on_click_callback:
             self.on_click_callback()
     

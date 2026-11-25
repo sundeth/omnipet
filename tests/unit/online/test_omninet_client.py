@@ -442,5 +442,26 @@ class RewardOutboxTests(unittest.TestCase):
         self.assertEqual(meta["outbox"], [])
 
 
+class ArenaTimeoutTest(unittest.TestCase):
+    """BUG arena-timeout-tuple (2026-11-24): create_team and find_battle
+    passed max(TIMEOUT, ARENA_TIMEOUT), an int compared with the (connect,
+    read) pair: a TypeError before any request, so the arena's BATTLE never
+    found an opponent with the real client (the tests' fake uses one number)."""
+
+    def test_the_pair_keeps_its_connect_wait_and_raises_the_answer_wait(self):
+        from services import omninet_service as om
+        svc = om.OmninetService()
+        saved = svc._timeout
+        self.addCleanup(setattr, svc, "_timeout", saved)
+        svc._timeout = om.TIMEOUT
+        connect, read = svc._arena_timeout()
+        self.assertEqual(connect, om.TIMEOUT[0])
+        self.assertEqual(read, max(om.TIMEOUT[1], svc.ARENA_TIMEOUT))
+        svc._timeout = (3, 5)
+        self.assertEqual(svc._arena_timeout(), (3, svc.ARENA_TIMEOUT))
+        svc._timeout = 0.5
+        self.assertEqual(svc._arena_timeout(), svc.ARENA_TIMEOUT)
+
+
 if __name__ == "__main__":
     unittest.main()

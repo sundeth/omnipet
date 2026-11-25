@@ -203,10 +203,12 @@ class WallAttackTests(unittest.TestCase):
         self.assertEqual(training.wall_state, 1)
 
     def test_in_turns_one_digimon_throws_each_attack(self):
+        """Tag Training: the first view's attack is every Digimon's (owner,
+        2026-11-24), the wall's five come in turns."""
         training = self.training
         training.prepare_wall_attack([5, 3, 4, 4, 5], 3, turns=True)
-        self.assertEqual(len(training.attack_positions), 1)
-        self.assertEqual(training.acting_pets, [self.pets[0]])
+        self.assertEqual(len(training.attack_positions), 2)
+        self.assertIsNone(training.acting_pets)
         self.assertEqual([[lane for _s, lane in wave] for wave in training.wall_waves],
                          [[0], [1], [0], [1], [0]])
         self.play(training)

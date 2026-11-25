@@ -41,11 +41,6 @@ def set_position(journey, area_, round_number):
     game_globals.battle_round[journey.key] = round_number
 
 
-def set_round(journey, round_number):
-    game_globals.battle_area.setdefault(journey.key, position(journey)[0])
-    game_globals.battle_round[journey.key] = round_number
-
-
 def _order(journey, area_):
     """*area_*'s place in the journey (areas are in the journey's order)."""
     numbers = journey.area_numbers()

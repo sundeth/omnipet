@@ -93,6 +93,15 @@ class GameSound:
             # the owner's recording: utilities/claude/device_sound_extract.py).
             54: "ic_charge",
             55: "ic_get",
+            # The Twin's Event Communication: ACCESS and each outcome, lifted
+            # from the owner's video of 2026-11-06 (device_sound_extract.py).
+            56: "twin_event_access",
+            57: "twin_event_meat",
+            58: "twin_event_sandbag",
+            59: "twin_event_eat",
+            60: "twin_event_clockmon",
+            61: "twin_event_bomb",
+            62: "twin_event_egg",
         }
 
         # Initialize pygame mixer with a small buffer to minimise playback latency.

@@ -288,10 +288,8 @@ class VirtualPetGame:
         # every player input passes through, whatever the scene.
         # (guarded on sounds_loaded so the first press doesn't trigger the
         # lazy load just to ask whether anything is playing)
-        if input_event and runtime_globals.game_sound.sounds_loaded:
-            for _call in ("need_attention", "alarm"):
-                if runtime_globals.game_sound.is_playing(_call):
-                    runtime_globals.game_sound.stop(_call)
+        if input_event:
+            self._answer_calls()
 
         # Pass the input event tuple to the scene if we got one
         if input_event:
@@ -312,14 +310,25 @@ class VirtualPetGame:
             except Exception:
                 pass
         
-        if not runtime_globals.IS_ANDROID:
-            # Handle analog joystick inputs (they come through get_just_pressed_joystick)
-            for action in runtime_globals.game_input.get_just_pressed_joystick():
-                # Convert analog actions to directional events
-                if action in ("ANALOG_UP", "ANALOG_DOWN", "ANALOG_LEFT", "ANALOG_RIGHT"):
-                    from input.input_event import create_simple_event
-                    directional = action.replace("ANALOG_", "")
-                    self.dispatch_input(create_simple_event(directional))
+        # A gamepad's D-pad (a hat), its left stick and its triggers return no
+        # action of their own (one hat event can press two directions): what
+        # they pressed is handed on here, once each. Joystick buttons are not
+        # queued (process_event returned their action above). On Android the
+        # axes never press anything (input_manager ignores them there).
+        pressed = runtime_globals.game_input.get_just_pressed_joystick()
+        if pressed:
+            from input.input_event import create_simple_event
+            self._answer_calls()
+            for action in pressed:
+                self.dispatch_input(create_simple_event(action))
+
+    def _answer_calls(self):
+        """A player input stops the attention sounds (guarded on
+        sounds_loaded so the first press doesn't load them to ask)."""
+        if runtime_globals.game_sound.sounds_loaded:
+            for _call in ("need_attention", "alarm"):
+                if runtime_globals.game_sound.is_playing(_call):
+                    runtime_globals.game_sound.stop(_call)
 
     #: Presses and taps that must answer with a sound (owner rule, 2026-10-13):
     #: "menu" when something was selected or switched, "cancel" when nothing
@@ -397,8 +406,7 @@ class VirtualPetGame:
             menu = getattr(manager, "active_menu", None)
             parts += [getattr(manager, "focused_index", None),
                       id(menu) if menu is not None and getattr(menu, "visible", False) else None,
-                      getattr(menu, "selected_index", None) if menu is not None else None,
-                      getattr(manager, "active_tooltip", None) is not None]
+                      getattr(menu, "selected_index", None) if menu is not None else None]
             focusables = getattr(manager, "focusable_components", [])
             index = getattr(manager, "focused_index", -1)
             if 0 <= index < len(focusables):

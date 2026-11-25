@@ -21,7 +21,11 @@ utilities/minigames/video/dm20_dummy_*.mp4, 1:06-1:13):
 There is no impact screen (owner, 2026-11-10: "removal of the hit animation
 and animate the wall being attack in the wall step"). Each Digimon has a wall
 on its own lane (one Digimon: the device's screen); in the Dummy every Digimon
-throws every attack, in Tag Training they take turns (``turns``).
+throws every attack, in Tag Training they take turns in the wall step
+(``turns``), while the pet step's first attack is thrown by all of them
+together (owner, 2026-11-24: "its weird to have only 1 pet to attack in the
+first view, make all attack together, then the waves on the second view can
+work as they do now").
 
 The attacks are the Ver.20th's (``dm20_shot``): 1 a weak shot, 2 a strong one,
 3 two weak, 4 two strong (which sprite is the weak one is the module's:
@@ -121,8 +125,9 @@ class WallAttack:
 
     def prepare_wall_attack(self, pattern, grade, turns=False):
         """Queue the attack for the charge's *pattern* (five values) and its
-        0-3 *grade* (what is left of the wall). *turns*: the Digimon take
-        turns (Tag Training) rather than each throwing every attack."""
+        0-3 *grade* (what is left of the wall). *turns*: in the wall step the
+        Digimon take turns (Tag Training) rather than each throwing every
+        attack; the pet step's first attack is every Digimon's either way."""
         s = runtime_globals.UI_SCALE
         pattern = [int(v) for v in list(pattern)[:5]] or [1]
         self.wall_pattern = pattern
@@ -131,12 +136,12 @@ class WallAttack:
         count = max(1, len(pets))
         #: Who throws each of the five: every Digimon, or one in turn
         throwers = [([j % count] if turns else list(range(count))) for j in range(len(pattern))]
-        self.acting_pets = [pets[i] for i in throwers[0] if i < len(pets)] if turns else None
-        # The pet step: the first attack, from whoever throws it
+        self.acting_pets = None
+        # The pet step: the first attack, every Digimon together
         self.attack_waves = []
         self.attack_positions = []
         x = runtime_globals.SCREEN_WIDTH - int(48 * s) - int(70 * s)
-        for i in throwers[0]:
+        for i in range(count):
             if i >= len(pets):
                 continue
             sprite = self.dm20_shot(pets[i], pattern[0])

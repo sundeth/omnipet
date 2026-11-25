@@ -144,18 +144,6 @@ class BaseList(UIComponent):
         self.cached_surface = None
         self.needs_redraw = True
         
-    def set_background_color(self, color):
-        """Set custom background color (None to use theme default)"""
-        self.background_color = color
-        self.cached_surface = None
-        self.needs_redraw = True
-        
-    def set_border_color(self, color):
-        """Set custom border color (None to use theme default)"""
-        self.border_color = color
-        self.cached_surface = None
-        self.needs_redraw = True
-                    
     def set_manager(self, manager):
         """Set the UI manager for this component"""
         self.manager = manager
@@ -587,62 +575,6 @@ class BaseList(UIComponent):
                 self.dragging = False
                 return True
         
-        return False
-        
-    def _handle_mouse_click(self, mouse_pos):
-        """Handle mouse click events"""
-        local_pos = (mouse_pos[0] - self.rect.x, mouse_pos[1] - self.rect.y)
-        
-        # Check arrow clicks
-        if self.prev_arrow_rect and self.prev_arrow_rect.collidepoint(local_pos):
-            if self.orientation == "horizontal":
-                self.select_previous()
-            else:
-                self.scroll_by_items(-1)
-            runtime_globals.game_sound.play("menu")
-            return True
-            
-        elif self.next_arrow_rect and self.next_arrow_rect.collidepoint(local_pos):
-            if self.orientation == "horizontal":
-                self.select_next()
-            else:
-                self.scroll_by_items(1)
-            runtime_globals.game_sound.play("menu")
-            return True
-            
-        elif self.items_rect and self.items_rect.collidepoint(local_pos):
-            # Calculate which item was clicked
-            if self.orientation == "horizontal":
-                item_pos = local_pos[0] - self.items_rect.x + self.scroll_offset
-            else:
-                item_pos = local_pos[1] - self.items_rect.y + self.scroll_offset
-                
-            item_index = int(item_pos // (self.item_size + self.item_spacing))
-            
-            if 0 <= item_index < len(self.items):
-                # Check if clicking on already selected item
-                was_already_selected = (self.selected_index == item_index)
-                
-                # Mouse click sets SELECTION (active_index) and NAVIGATION (selected_index)
-                old_active = self.active_index
-                self.active_index = item_index  # Set selection state (persistent)
-                self.selected_index = item_index  # Set navigation state (for keyboard)
-                self.last_mouse_click_time = pygame.time.get_ticks()  # Record mouse click time
-                
-                # Notify subclasses of selection change
-                if old_active != self.active_index:
-                    self._on_selection_changed(old_active, self.active_index)
-                    
-                # Notify subclasses of click with the selection state
-                self._on_item_clicked(item_index, was_already_selected)
-                runtime_globals.game_sound.play("menu")
-                self.needs_redraw = True
-                return True
-            else:
-                # Click on empty space within items area - just consume the event
-                self.last_mouse_click_time = pygame.time.get_ticks()  # Record to prevent spurious A actions
-                return True
-                
         return False
         
     def _handle_drag_motion(self, mouse_pos):

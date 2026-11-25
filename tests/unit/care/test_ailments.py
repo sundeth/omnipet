@@ -288,8 +288,9 @@ class ModuleData(unittest.TestCase):
               "PENX": (30, 30), "PENPROG": (0, 0),
               # DMM's, the Mini it reshells (utilities/XWM/build_xwm.py).
               "XWM": (30, 30)}
+    #: "tutorial": assets/tutorial/ (lower case since the 2026-11-21 asset folders)
     SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMVR", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
-                  "Tutorial"}
+                  "tutorial"}
 
     def test_every_module_names_both(self):
         for path in _module_files():

@@ -884,6 +884,20 @@ class OmninetService:
             return False, "Not logged in"
         return self._make_request('GET', '/api/v1/teams/current')
 
+    def _arena_timeout(self):
+        """The usual timeout with its answer wait raised to ARENA_TIMEOUT.
+
+        ``self._timeout`` is a (connect, read) pair (``TIMEOUT``) or, in the
+        tests' fake service, one number: ``max`` on the pair and an int
+        raised a TypeError, so creating a team and finding a battle failed
+        before any request (2026-11-24).
+        """
+        timeout = self._timeout
+        if isinstance(timeout, (tuple, list)) and len(timeout) == 2:
+            connect, read = timeout
+            return (connect, max(read or 0, self.ARENA_TIMEOUT))
+        return max(timeout or 0, self.ARENA_TIMEOUT)
+
     def create_team(self, pets: list, team_name: Optional[str] = None) -> Tuple[bool, Any]:
         """
         Create an arena team.
@@ -903,7 +917,7 @@ class OmninetService:
         return self._make_request('POST', '/api/v1/teams', {
             'name': team_name,
             'pets': pets,
-        }, timeout=max(self._timeout, self.ARENA_TIMEOUT))
+        }, timeout=self._arena_timeout())
 
     def deactivate_team(self, team_id: str) -> Tuple[bool, Any]:
         """Soft-delete (deactivate) an arena team."""
@@ -946,7 +960,7 @@ class OmninetService:
             return False, "Not logged in"
         # The server fights the whole battle before answering.
         return self._make_request('POST', f'/api/v1/battles/find/{team_id}',
-                                  timeout=max(self._timeout, self.ARENA_TIMEOUT))
+                                  timeout=self._arena_timeout())
 
     def get_season_standings(self, season_id: str, limit: int = 50) -> Tuple[bool, Any]:
         """A season's table (live while it runs, final once closed); the

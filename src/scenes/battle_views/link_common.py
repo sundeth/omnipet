@@ -34,8 +34,9 @@ import os
 import pygame
 
 from core import game_globals, runtime_globals
-from scenes.battle_views.battle_tabs_view import (GOLD, SHADOW, WHITE, _fonts, _mix, _picture, _plate_colors,
-                                                  _sprite_crop, _text, _title)
+from ui.battle_kit import (GOLD, SHADOW, WHITE, fonts as _fonts, mix as _mix, picture as _picture,
+                           plate_colors as _plate_colors, sprite_crop as _sprite_crop, text as _text,
+                           title as _title)
 from ui import pixel_art
 from ui.components.minigame_grid import Card, MinigameGrid
 from ui.components.pet_selector import PetSelector

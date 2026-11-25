@@ -31,12 +31,13 @@ import time
 import pygame
 
 from core import runtime_globals
-from scenes.battle_views.battle_tabs_view import _sprite_crop
-from scenes.battle_views.link_common import (BLUE, GOLD, GREEN, GRID_TALL, RED, WHITE, Card, FramedScreen,
-                                             LinePick, PickStrip, _fonts, _mix, _picture, _plate_colors, _text,
-                                             _title, arrows, battle_reason, device_art, gold_plate, idle_frame,
-                                             lamp, own_line, pet_art, plain_plate, wrap)
+from scenes.battle_views.link_common import (BLUE, GREEN, GRID_TALL, RED, Card, FramedScreen, LinePick, PickStrip,
+                                             arrows, battle_reason, device_art, gold_plate, idle_frame, lamp,
+                                             own_line, pet_art, plain_plate, wrap)
 from scenes.battle_views.link_core import CoreScreen, enabled, shown, text_of
+from ui.battle_kit import (GOLD, WHITE, clip as _clip, fonts as _fonts, mix as _mix, picture as _picture,
+                           plate_colors as _plate_colors, sprite_crop as _sprite_crop, text as _text,
+                           title as _title)
 from ui import pixel_art
 
 HEAD = pygame.Rect(0, 0, 232, 56)
@@ -599,7 +600,8 @@ class WiFiComOnlineView(_CoreItems, CoreScreen):
         _title(canvas, "ONLINE" if online else "CONNECTING", (right + 12, head.y + 4), GREEN if online else GOLD)
         line = "A DigiROM is waiting!" if core.pending is not None else (
             "Waiting for a DigiROM" + "." * ((ms // 400) % 4) if online else text_of(core.status_label))
-        canvas.blit(_text(line[:34], GOLD if core.pending is not None else palette["text"]), (head.x + 8, head.y + 26))
+        canvas.blit(_text(_clip(line, head.w - 16), GOLD if core.pending is not None else palette["text"]),
+                    (head.x + 8, head.y + 26))
         pet = core.pet
         if pet is not None:
             small = pet_art(pet, idle_frame(ms), 16)
@@ -611,10 +613,24 @@ class WiFiComOnlineView(_CoreItems, CoreScreen):
         log = self.LOG.move(x, 0)
         canvas.blit(_panel(self, log.size, dark=False), log)
         canvas.blit(_text("WHAT HAPPENED", palette["highlight"]), (log.x + 8, log.y + 4))
-        for i, (stamp, text) in enumerate(self.log[:4]):
-            y = log.y + 20 + i * 15
+        # Newest first, each line wrapped by the room it has (it was cut at
+        # 28 letters, mid-word); what does not fit the panel is left out,
+        # its last line ending in ".."
+        room, bottom, y = log.right - 6 - (log.x + 50), log.bottom - 3, log.y + 20
+        for stamp, text in self.log[:4]:
+            if y + 11 > bottom:
+                break
             canvas.blit(_text(stamp, palette["line"]), (log.x + 8, y))
-            canvas.blit(_text(text[:28], palette["text"]), (log.x + 50, y))
+            lines = wrap(text, room) or [""]
+            for j, line in enumerate(lines):
+                last = y + 12 + 11 > bottom
+                if last and j < len(lines) - 1:
+                    line = _clip(line + " ..", room)
+                canvas.blit(_text(line, palette["text"]), (log.x + 50, y))
+                y += 12
+                if last:
+                    break
+            y += 3
 
 
 def _panel(view, size, dark=True):

@@ -497,7 +497,7 @@ def apply_card_effects(module_name, effects, pet=None):
     to it alone.
 
     Returns an outcome dict for the caller (the Collection scene) to act on:
-        rewards:   list of reward dicts for RewardPopupUI
+        rewards:   list of reward dicts for the Library's RewardBanner
         unlock:    "done" (at least one new unlock), "already" (all were
                    unlocked before) or None (no unlock effects)
         encounter: (module_name, area, round) for a special encounter, or None

@@ -29,10 +29,6 @@ class TutorialStatus(SceneStatus):
         if allow:
             self.ui_manager.set_focused_component(self.exit_button)  # the button the box lights
 
-    def set_allow_pet_selection(self, allow: bool):
-        """Set whether pet selection is allowed."""
-        self.allow_pet_selection = allow
-
     def on_exit(self):
         """EXIT and B: the tutorial changes the scene itself."""
         if self.allow_exit:

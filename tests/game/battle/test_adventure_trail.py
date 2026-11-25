@@ -302,6 +302,29 @@ class AdventureTrail(unittest.TestCase):
             go_on.assert_called_once()
         fight.draw(self.env.rg.render_surface)
 
+    def test_the_prompt_is_a_grid_its_buttons_take_taps(self):
+        """The prompt's buttons are a MinigameGrid's tiles (2026-11-24): the
+        standard cursor, and a tap on one acts at once."""
+        from ui.components.minigame_grid import MinigameGrid
+        game, fight, _pet = self._fight("DMC")
+        encounter = fight.battle_encounter
+        with mock.patch.object(encounter, "do_retire") as retire, \
+                mock.patch.object(encounter, "do_continue_battle") as go_on:
+            encounter.phase = "retire_check"
+            fight.update()
+            self.assertIsInstance(fight._grid, MinigameGrid)
+            self.assertIs(game.scene.ui_manager, fight._grid.manager)
+            self.assertEqual([c.key for c in fight._grid.cards], ["retire", "continue"])
+            self.assertEqual(fight._grid.current().key, "continue", "the cursor on the way on")
+            self.env.frames(game, 12)
+            fight.draw(self.env.rg.render_surface)
+            rect = fight._grid.card_rect(0)
+            self.assertIsNotNone(rect)
+            self.env.tap(game, rect.center)
+            retire.assert_called_once()
+            go_on.assert_not_called()
+        self.assertIsNone(fight._grid, "the prompt's grid left with it")
+
     def test_round_items_take_one_weapon(self):
         from utils import battle_items
         module = bf.installed("IC")

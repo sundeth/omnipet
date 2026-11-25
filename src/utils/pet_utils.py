@@ -20,24 +20,19 @@ def get_selected_pets():
     source = selected if selected else party
     return [pet for pet in source if pet.state != "dead" and pet.stage > 0]
 
-def training_pays_strength(pet):
-    """Whether *pet*'s module's training gives Strength (its per-grade
-    `training_strength_gain` table; the old training_strengh_gain_win field no
-    longer exists on modules)."""
-    module = runtime_globals.game_modules.get(pet.module)
-    return any((g or 0) > 0 for g in (getattr(module, "training_strength_gain", None) or []))
-
-
 def _visible_stats(pet):
     from core import pet_stats
     module = runtime_globals.game_modules.get(getattr(pet, "module", None))
     return pet_stats.parse_visible_stats(getattr(module, "visible_stats", []) if module else [])
 
 
-def stat_hearts(pet, stat):
+def stat_hearts(pet, stat, layered=False):
     """The hearts the status screen shows for *stat* ("hunger", "strength",
     "effort") of *pet* (["full", "half", "empty", ...]), or None when it has
-    none: an egg, a dead pet, a module that shows no such meter."""
+    none: an egg, a dead pet, a module that shows no such meter. *layered*:
+    a hunger that passes its hearts on a module showing its stomach (the
+    iC) fills them again in new colours ("full+1"...: pet_stats.
+    layered_heart_fill; drawn by ui.hearts)."""
     from core import pet_stats
     if not stat or getattr(pet, "stage", 0) <= 0 or getattr(pet, "state", "") == "dead":
         return None
@@ -48,6 +43,8 @@ def stat_hearts(pet, stat):
         getattr(module, "strength_max", 0) if module else 0)
     if not meter or not meter[1]:
         return None
+    if layered and stat == "hunger" and pet_stats.shows_stomach(_visible_stats(pet)):
+        return pet_stats.layered_heart_fill(*meter)
     return pet_stats.heart_fill(*meter)
 
 
@@ -176,12 +173,6 @@ def get_battle_continue_targets():
     """
     return _fielded([pet for pet in get_selected_pets() if pet.can_continue_battle()])
 
-def get_battle_pvp_targets():
-    """
-    Returns pets eligible for battle.
-    """
-    return [pet for pet in get_selected_pets() if pet.can_battle_pvp()]
-
 def can_battle_wificom(pet):
     """Whether *pet* can be put on the wire as a WiFiCom.
 
@@ -194,12 +185,6 @@ def can_battle_wificom(pet):
     off the WiFiCom and left no line to choose.
     """
     return pet.can_battle_pvp()
-
-def get_wificom_battle_targets():
-    """
-    Returns pets eligible for a WiFiCom battle.
-    """
-    return [pet for pet in get_selected_pets() if can_battle_wificom(pet)]
 
 def pets_need_care():
     """
@@ -284,7 +269,7 @@ def refresh_pet_sizes():
     # the save is read, so a no-argument call here would replace that with the
     # config's value and shrink the whole game into a corner of the screen.
     rg.update_resolution_constants(rg.SCREEN_WIDTH, rg.SCREEN_HEIGHT)
-    if (rg.PET_WIDTH, rg.PET_HEIGHT) == previous:
+    if (rg.PET_WIDTH, rg.PET_HEIGHT) == previous and not _sprites_off_size():
         return
 
     rg.pet_sprites = {}
@@ -302,6 +287,23 @@ def refresh_pet_sizes():
         if hasattr(pet, "begin_position"):
             pet.begin_position()
     distribute_pets_evenly()
+
+
+def _sprites_off_size():
+    """Whether a living pet's art was loaded at another height than the
+    slot's: the size constants were recomputed elsewhere (a display change
+    calls update_resolution_constants directly), so the slot moved without
+    the art. Its pets stood at the new size's height with the old size's art
+    (2026-11-24: 32 px Digimon placed for 48 px stood 16 px high)."""
+    from core import runtime_globals as rg
+    for pet in game_globals.pet_list:
+        if getattr(pet, "state", None) == "dead":
+            continue
+        frames = rg.pet_sprites.get(pet)
+        first = frames[0] if frames else None
+        if first is not None and first.get_height() != rg.PET_HEIGHT:
+            return True
+    return False
 
 
 def set_field_scene(scene):
@@ -328,24 +330,55 @@ def distribute_pets_evenly():
     the full width on square screens (unchanged behavior), the central
     SCREEN_HEIGHT-wide region on wide ones — widened as needed so many
     pets still get at least 1.5x their sprite width per section.
+
+    Every pet stays on the screen with its outline (EDGE): a party of eight
+    at 32 px has sections narrower than a pet, and the first stood at x -1
+    with its outline at -3 (bounds audit 2026-11-24); a frame wider than the
+    slot (HD art) keeps its right edge on the screen too.
     """
     pet_list = [pet for pet in game_globals.pet_list if pet.state != "dead"]
+    for pet, x in zip(pet_list, row_positions(pet_list)):
+        pet.x = x
+        pet.subpixel_x = float(pet.x)
+
+
+def row_positions(pet_list):
+    """The x of each of *pet_list* side by side (distribute_pets_evenly)."""
     count = len(pet_list)
     if count == 0:
-        return
+        return []
     if count == 1:
-        pet_list[0].x = (runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH) // 2
-        pet_list[0].subpixel_x = float(pet_list[0].x)
-        return
+        return [(runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH) // 2]
     span = min(runtime_globals.SCREEN_WIDTH,
                max(runtime_globals.SCREEN_HEIGHT,
                    count * runtime_globals.PET_WIDTH * 1.5))
     left = (runtime_globals.SCREEN_WIDTH - span) / 2
     section_width = span / count
     center_positions = [(left + section_width * i + section_width / 2) for i in range(count)]
-    for i, pet in enumerate(pet_list):
-        pet.x = int(center_positions[i] - runtime_globals.PET_WIDTH / 2)
-        pet.subpixel_x = float(pet.x)
+    xs = [int(center - runtime_globals.PET_WIDTH / 2) for center in center_positions]
+    edge = EDGE * max(1, int(runtime_globals.UI_SCALE))
+    lo = edge
+    hi = runtime_globals.SCREEN_WIDTH - edge - _frame_width(pet_list[-1])
+    if hi > lo and (xs[0] < lo or xs[-1] > hi):
+        # Too tight for the even sections: the row from edge to edge
+        step = (hi - lo) / (count - 1)
+        xs = [int(round(lo + step * i)) for i in range(count)]
+    return xs
+
+
+#: Pixels (1x) kept between a pet's frame and the screen's edge: the outline
+#: (draw_pet_outline) reaches 2 px past the frame
+EDGE = 2
+
+
+def _frame_width(pet):
+    """The width *pet* is drawn at: its art's, which an HD frame makes wider
+    than the slot (PET_WIDTH)."""
+    frames = runtime_globals.pet_sprites.get(pet)
+    first = frames[0] if frames else None
+    width = first.get_width() if first is not None else 0
+    return max(runtime_globals.PET_WIDTH, width)
+
 
 def reposition_for_resolution(old_w=None, old_h=None):
     """Refresh pet and poop on-screen positions after a render/window

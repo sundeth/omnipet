@@ -59,10 +59,6 @@ class UIManager:
         self.mouse_over_component = None
         self.mouse_over_sub_rect = None
         
-        # Tooltip system
-        self.active_tooltip = None
-        self.menu_blockers_input = False
-        
         # Modal component system (menu, stats panel, etc.)
         self.active_menu = None
         self.active_stats_panel = None
@@ -140,20 +136,6 @@ class UIManager:
             runtime_globals.game_console.log(f"[UIManager] scale_rect: {base_rect} -> {scaled_rect}")
         return scaled_rect
     
-    def unscale_position(self, screen_x, screen_y):
-        """Convert screen position back to base UI coordinates"""
-        base_x = (screen_x - self.ui_offset_x) // self.ui_scale
-        base_y = (screen_y - self.ui_offset_y) // self.ui_scale
-        return (base_x, base_y)
-    
-    def screen_to_ui_pos(self, screen_pos):
-        """Convert screen position to UI coordinates (base coordinates)"""
-        if not screen_pos:
-            return None
-        ui_x = (screen_pos[0] - self.ui_offset_x) / self.ui_scale
-        ui_y = (screen_pos[1] - self.ui_offset_y) / self.ui_scale
-        return (ui_x, ui_y)
-    
     def ui_to_screen_rect(self, ui_rect):
         """Convert UI rect (base coordinates) to screen rect"""
         if not ui_rect:
@@ -178,10 +160,6 @@ class UIManager:
             runtime_globals.game_console.log(f"[UIManager] get_text_font_size: {font_size} (scale: {self.ui_scale})")
         return font_size
         
-    def get_spacing_value(self):
-        """Get spacing value for current UI scale"""
-        return SPACING_VALUES.get(self.ui_scale, 1)
-    
     def get_sprite_scale(self):
         """Get the sprite scale index for current UI scale"""
         sprite_scale = SPRITE_SCALE_MAP.get(self.ui_scale, 1)
@@ -356,19 +334,6 @@ class UIManager:
             return {"bg": LIME_DARK, "fg": LIME, "highlight": LIME_LIGHT, "black": BLACK, "grey": GREY}
         return {"bg": BLACK, "fg": GREY, "highlight": GREY, "black": BLACK, "grey": GREY}
 
-    def set_global_shadow_mode(self, mode):
-        """Set the global shadow mode for all components
-        
-        Args:
-            mode: None (use component settings), "disabled" (no shadows), 
-                  "component" (shadows on backgrounds/borders only), 
-                  "full" (shadows on everything)
-        """
-        self.global_shadow_mode = mode
-        # Mark all components for redraw
-        for component in self.components:
-            component.needs_redraw = True
-    
     def get_shadow_mode_for_component(self, component):
         """Get the effective shadow mode for a specific component
         
@@ -608,7 +573,7 @@ class UIManager:
         # All events are now tuples: (event_type, event_data)
         event_type, event_data = event
 
-        # Modal components have highest priority (like tooltips)
+        # Modal components have highest priority
         # Stats panel blocks all events while visible.  Mouse-wise it only
         # closes on an actual click (LCLICK) — hover/motion, scroll and drags
         # are swallowed without closing.  Keyboard / joystick buttons keep the
@@ -627,17 +592,6 @@ class UIManager:
             runtime_globals.game_console.log(f"[UIManager] Menu is visible, handling event")
             self.active_menu.handle_event(event)
             return True  # Always block events when menu is visible
-
-        # Tooltips dismiss on a deliberate press — a button, or a click of
-        # either mouse button. Passive pointer traffic (hover, wheel, a drag
-        # in progress) is swallowed without closing, so simply moving the
-        # mouse no longer snatches the tooltip away before it can be read.
-        if self.active_tooltip:
-            if event_type in ("MOUSE_MOTION", "SCROLL",
-                              "DRAG_START", "DRAG_MOTION", "DRAG_END"):
-                return True  # Block, but keep the tooltip open
-            self.hide_tooltip()
-            return True
 
 
         # Handle mouse motion for focus updates
@@ -761,25 +715,6 @@ class UIManager:
             (rect.x + rect.width, rect.y + rect.height),  # bottom-right
             (rect.x, rect.y + rect.height)  # bottom-left
         ]
-    
-    def _normalize_polygon_points(self, poly1, poly2):
-        """Ensure both polygons have the same number of points for smooth interpolation
-        
-        If they have different point counts, the polygon with fewer points will be 
-        subdivided by adding intermediate points along its edges.
-        """
-        len1, len2 = len(poly1), len(poly2)
-        
-        if len1 == len2:
-            return poly1, poly2
-        
-        # Determine which polygon needs more points
-        if len1 < len2:
-            poly1 = self._subdivide_polygon(poly1, len2)
-        else:
-            poly2 = self._subdivide_polygon(poly2, len1)
-            
-        return poly1, poly2
     
     def _subdivide_polygon(self, polygon, target_points):
         """Subdivide a polygon to have the target number of points"""
@@ -1209,17 +1144,6 @@ class UIManager:
         if focused_component is not None and not getattr(focused_component, "visible", True):
             focused_component = None
 
-        # Handle tooltip activation for keyboard A button
-        if event_type == "A":
-            if focused_component is not None:
-                if hasattr(focused_component, 'tooltip_text') and focused_component.tooltip_text:
-                    # Toggle tooltip - hide if showing, show if hidden
-                    if self.active_tooltip:
-                        self.hide_tooltip()
-                    else:
-                        self.show_tooltip(focused_component.tooltip_text)
-                    return True
-            
         # First, let the focused component handle the event
         if focused_component is not None:
             if hasattr(focused_component, 'handle_event'):
@@ -1323,14 +1247,6 @@ class UIManager:
             if not getattr(focused_component, "visible", True):
                 return False
 
-            # Hide any existing tooltip first
-            self.hide_tooltip()
-            
-            # Check if component has a tooltip and show it
-            if hasattr(focused_component, 'tooltip_text') and focused_component.tooltip_text:
-                self.show_tooltip(focused_component.tooltip_text)
-                return True
-            
             # Try the activate method first, then fall back to handle_event
             if hasattr(focused_component, 'activate'):
                 return focused_component.activate()
@@ -1344,32 +1260,6 @@ class UIManager:
         """Set the input manager reference for mouse handling"""
         self._input_manager = input_manager
         
-    def show_tooltip(self, text):
-        """Show a tooltip with the given text (only if activated)"""
-        if not text:
-            return
-            
-        try:
-            from ui.components.simple_tooltip import Tooltip
-            # Create tooltip component
-            screen_size = (runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT)
-            self.active_tooltip = Tooltip(text, screen_size[0], screen_size[1])
-            self.active_tooltip.set_manager(self)  # Use set_manager to trigger scaling
-            self.menu_blockers_input = True
-            # Play activation sound if available
-            runtime_globals.game_sound.play("menu")
-        except ImportError as e:
-            if DEBUG_SCALE:
-                runtime_globals.game_console.log(f"[UIManager] Error importing Tooltip: {e}")
-            self.active_tooltip = None
-            self.menu_blockers_input = False
-        
-    def hide_tooltip(self):
-        """Hide the current tooltip"""
-        if self.active_tooltip:
-            runtime_globals.game_sound.play("cancel")
-        self.active_tooltip = None
-    
     def set_active_menu(self, menu):
         """Set the active menu (modal component)"""
         self.active_menu = menu
@@ -1392,10 +1282,6 @@ class UIManager:
         """Update all components (animations, etc)"""
         # Update color animation
         self.update_color_animation()
-        
-        # Update tooltip animation
-        if self.active_tooltip:
-            self.active_tooltip.update()
         
         # Track if any STATIC components need redraw (dynamic components don't affect master cache)
         static_needs_redraw = False
@@ -1465,14 +1351,10 @@ class UIManager:
                                 self.ui_width + 2 * border_size, self.ui_height + 2 * border_size)
             pygame.draw.rect(surface, border_color, ui_rect, width=border_size)
             
-        # Draw modal components on top (menu first, then tooltip on top of everything)
+        # Draw the modal menu on top
         if self.active_menu and self.active_menu.visible:
             menu_surface = self.active_menu.render()
             blit_with_cache(surface, menu_surface, (self.active_menu.rect.x, self.active_menu.rect.y))
-        
-        # Draw tooltip at scaled position (on top of everything including menu)
-        if self.active_tooltip:
-            self.active_tooltip.draw(surface)
     
     #: Rebuilds on this many frames in a row turn the overlay's RLE off: SDL
     #: would encode it again every frame, which cost the Pi Zero 2W more than
@@ -1637,197 +1519,9 @@ class UIManager:
                 runtime_globals.game_console.log(f"[UIManager] Failed to load sprite {filepath}: {e}")
             return None
     
-    def load_sprite_non_integer_scaling(self, base_path, scale_factor=None):
-        """
-        Load a sprite that uses non-integer scaling for pets, flags, and other elements.
-        
-        Loads the base sprite and scales it by the provided scale factor or current UI scale.
-        Used for sprites that don't have pre-scaled versions on disk.
-        
-        Args:
-            base_path (str): Path to the base sprite file (e.g., "assets/pets/agumon.png")
-            scale_factor (float, optional): Custom scale factor. If None, uses current UI scale
-            
-        Returns:
-            pygame.Surface: Scaled sprite surface, or None if file not found
-        """
-        if scale_factor is None:
-            scale_factor = self.ui_scale
-            
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] Loading non-integer scaled sprite: {base_path} with scale {scale_factor}")
-        
-        try:
-            # Load base sprite
-            base_sprite = image_load(base_path)
-            
-            # If scale is 1.0, return original
-            if scale_factor == 1.0:
-                if DEBUG_SCALE:
-                    runtime_globals.game_console.log(f"[UIManager] Returning original sprite (scale 1.0): {base_path}")
-                return base_sprite
-            
-            # Scale the sprite
-            original_size = base_sprite.get_size()
-            new_size = (int(original_size[0] * scale_factor), int(original_size[1] * scale_factor))
-            scaled_sprite = pygame.transform.scale(base_sprite, new_size)
-            
-            if DEBUG_SCALE:
-                runtime_globals.game_console.log(f"[UIManager] Successfully scaled sprite from {original_size} to {new_size}: {base_path}")
-            return scaled_sprite
-            
-        except pygame.error as e:
-            if DEBUG_SCALE:
-                runtime_globals.game_console.log(f"[UIManager] Failed to load sprite {base_path}: {e}")
-            return None
-    
     # ========================================
     # Centralized Shape Drawing Methods
     # ========================================
-    
-    def draw_rounded_rectangle(self, surface, color, rect, border_color=None, border_width=None, border_radius=None):
-        """
-        Draw a rounded rectangle with optional border using scaled values.
-        
-        Args:
-            surface: Pygame surface to draw on
-            color: Fill color (RGB tuple)
-            rect: Rectangle (x, y, width, height) in base coordinates
-            border_color: Border color (RGB tuple), optional
-            border_width: Border width in base pixels, optional (auto-scaled)
-            border_radius: Border radius in base pixels, optional (auto-scaled)
-        """
-        # Scale the rectangle
-        scaled_rect = self.scale_rect(pygame.Rect(rect))
-        
-        # Set defaults if not provided
-        if border_radius is None:
-            border_radius = self.get_border_size()
-        else:
-            border_radius = self.scale_value(border_radius)
-            
-        if border_width is None:
-            border_width = self.get_border_size()
-        else:
-            border_width = self.scale_value(border_width)
-        
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] Drawing rounded rectangle: rect={scaled_rect}, radius={border_radius}, border_width={border_width}")
-        
-        # Draw border if specified
-        if border_color and border_width > 0:
-            pygame.draw.rect(surface, border_color, scaled_rect, width=border_width, border_radius=border_radius)
-        
-        # Draw filled rectangle
-        if border_width > 0 and border_color:
-            # Inset the fill rectangle by border width
-            fill_rect = scaled_rect.inflate(-border_width * 2, -border_width * 2)
-            fill_radius = max(0, border_radius - border_width)
-        else:
-            fill_rect = scaled_rect
-            fill_radius = border_radius
-            
-        pygame.draw.rect(surface, color, fill_rect, border_radius=fill_radius)
-    
-    def draw_cut_corner_polygon(self, surface, color, rect, border_color=None, border_width=None, cut_corners=None, cut_size=None):
-        """
-        Draw a polygon with cut corners (like buttons) using scaled values.
-        
-        Args:
-            surface: Pygame surface to draw on
-            color: Fill color (RGB tuple)
-            rect: Rectangle (x, y, width, height) in base coordinates
-            border_color: Border color (RGB tuple), optional
-            border_width: Border width in base pixels, optional (auto-scaled)
-            cut_corners: Dict with keys 'tl', 'tr', 'bl', 'br' indicating which corners to cut
-            cut_size: Cut size in base pixels, optional (auto-scaled)
-        """
-        # Scale the rectangle
-        scaled_rect = self.scale_rect(pygame.Rect(rect))
-        
-        # Set defaults
-        if cut_corners is None:
-            cut_corners = {'tl': False, 'tr': False, 'bl': False, 'br': False}
-        if cut_size is None:
-            cut_size = self.scale_value(8)  # 8px base cut size
-        else:
-            cut_size = self.scale_value(cut_size)
-        if border_width is None:
-            border_width = self.get_border_size()
-        else:
-            border_width = self.scale_value(border_width)
-        
-        x, y, w, h = scaled_rect.x, scaled_rect.y, scaled_rect.width, scaled_rect.height
-        
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] Drawing cut corner polygon: rect={scaled_rect}, cut_size={cut_size}, corners={cut_corners}")
-        
-        # Build polygon points for border
-        border_points = []
-        
-        # Top-left corner
-        if cut_corners.get('tl'):
-            border_points.extend([(x + cut_size, y), (x, y + cut_size)])
-        else:
-            border_points.append((x, y))
-        
-        # Bottom-left corner
-        if cut_corners.get('bl'):
-            border_points.extend([(x, y + h - cut_size), (x + cut_size, y + h)])
-        else:
-            border_points.append((x, y + h))
-        
-        # Bottom-right corner
-        if cut_corners.get('br'):
-            border_points.extend([(x + w - cut_size, y + h), (x + w, y + h - cut_size)])
-        else:
-            border_points.append((x + w, y + h))
-        
-        # Top-right corner
-        if cut_corners.get('tr'):
-            border_points.extend([(x + w, y + cut_size), (x + w - cut_size, y)])
-        else:
-            border_points.append((x + w, y))
-        
-        # Draw border polygon if specified
-        if border_color and border_width > 0 and len(border_points) >= 3:
-            pygame.draw.polygon(surface, border_color, border_points)
-        
-        # Build inset points for fill
-        if border_width > 0 and border_color:
-            inset = border_width
-            fill_points = []
-            
-            # Top-left corner
-            if cut_corners.get('tl'):
-                fill_points.extend([(x + cut_size, y + inset), (x + inset, y + cut_size)])
-            else:
-                fill_points.append((x + inset, y + inset))
-            
-            # Bottom-left corner
-            if cut_corners.get('bl'):
-                fill_points.extend([(x + inset, y + h - cut_size - inset), (x + cut_size, y + h - inset)])
-            else:
-                fill_points.append((x + inset, y + h - inset))
-            
-            # Bottom-right corner
-            if cut_corners.get('br'):
-                fill_points.extend([(x + w - cut_size - inset, y + h - inset), (x + w - inset, y + h - cut_size - inset)])
-            else:
-                fill_points.append((x + w - inset, y + h - inset))
-            
-            # Top-right corner
-            if cut_corners.get('tr'):
-                fill_points.extend([(x + w - inset, y + cut_size), (x + w - cut_size - inset, y + inset)])
-            else:
-                fill_points.append((x + w - inset, y + inset))
-            
-            if len(fill_points) >= 3:
-                pygame.draw.polygon(surface, color, fill_points)
-        else:
-            # No border, just draw the main polygon
-            if len(border_points) >= 3:
-                pygame.draw.polygon(surface, color, border_points)
     
     def draw_hexagon(self, surface, color, center, radius, border_color=None, border_width=None):
         """
@@ -1869,118 +1563,3 @@ class UIManager:
         if border_color and border_width > 0 and len(points) >= 3:
             pygame.draw.polygon(surface, border_color, points, border_width)
     
-    def draw_hexagon_highlight(self, surface, color, center, radius, border_width=None):
-        """
-        Draw a hexagon highlight (outline only) using scaled values.
-        
-        Args:
-            surface: Pygame surface to draw on
-            color: Outline color (RGB tuple)
-            center: Center point (x, y) in base coordinates
-            radius: Hexagon radius in base pixels (auto-scaled)
-            border_width: Border width in base pixels, optional (auto-scaled)
-        """
-        # Scale center and radius
-        scaled_center = self.scale_position(center[0], center[1])
-        scaled_radius = self.scale_value(radius)
-        
-        if border_width is None:
-            border_width = self.get_border_size()
-        else:
-            border_width = self.scale_value(border_width)
-        
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] Drawing hexagon highlight: center={scaled_center}, radius={scaled_radius}, border_width={border_width}")
-        
-        # Calculate hexagon points
-        points = []
-        for i in range(6):
-            angle = (math.pi / 3 * i) + (math.pi / 6)  # 60 degrees * i + 30 degrees rotation
-            x = scaled_center[0] + scaled_radius * math.cos(angle)
-            y = scaled_center[1] + scaled_radius * math.sin(angle)
-            points.append((int(x), int(y)))
-        
-        # Draw outline only
-        if len(points) >= 3:
-            pygame.draw.polygon(surface, color, points, border_width)
-    
-    def draw_arrow_polygon(self, surface, color, rect, direction="right", border_color=None, border_width=None):
-        """
-        Draw an arrow polygon using scaled values.
-        
-        Args:
-            surface: Pygame surface to draw on
-            color: Fill color (RGB tuple)
-            rect: Rectangle (x, y, width, height) in base coordinates defining arrow bounds
-            direction: Arrow direction ("up", "down", "left", "right")
-            border_color: Border color (RGB tuple), optional
-            border_width: Border width in base pixels, optional (auto-scaled)
-        """
-        # Scale the rectangle
-        scaled_rect = self.scale_rect(pygame.Rect(rect))
-        
-        if border_width is None:
-            border_width = self.get_border_size()
-        else:
-            border_width = self.scale_value(border_width)
-        
-        x, y, w, h = scaled_rect.x, scaled_rect.y, scaled_rect.width, scaled_rect.height
-        
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] Drawing arrow polygon: rect={scaled_rect}, direction={direction}")
-        
-        # Calculate arrow points based on direction
-        if direction == "right":
-            points = [(x, y), (x + w * 0.7, y), (x + w, y + h // 2), (x + w * 0.7, y + h), (x, y + h)]
-        elif direction == "left":
-            points = [(x + w, y), (x + w * 0.3, y), (x, y + h // 2), (x + w * 0.3, y + h), (x + w, y + h)]
-        elif direction == "up":
-            points = [(x, y + h), (x, y + h * 0.3), (x + w // 2, y), (x + w, y + h * 0.3), (x + w, y + h)]
-        elif direction == "down":
-            points = [(x, y), (x, y + h * 0.7), (x + w // 2, y + h), (x + w, y + h * 0.7), (x + w, y)]
-        else:
-            # Default to right arrow
-            points = [(x, y), (x + w * 0.7, y), (x + w, y + h // 2), (x + w * 0.7, y + h), (x, y + h)]
-        
-        # Draw filled arrow
-        if len(points) >= 3:
-            pygame.draw.polygon(surface, color, points)
-        
-        # Draw border if specified
-        if border_color and border_width > 0 and len(points) >= 3:
-            pygame.draw.polygon(surface, border_color, points, border_width)
-    
-    def draw_simple_rectangle(self, surface, color, rect, border_color=None, border_width=None):
-        """
-        Draw a simple rectangle (no rounded corners) using scaled values.
-        
-        Args:
-            surface: Pygame surface to draw on
-            color: Fill color (RGB tuple)
-            rect: Rectangle (x, y, width, height) in base coordinates
-            border_color: Border color (RGB tuple), optional
-            border_width: Border width in base pixels, optional (auto-scaled)
-        """
-        # Scale the rectangle
-        scaled_rect = self.scale_rect(pygame.Rect(rect))
-        
-        if border_width is None:
-            border_width = self.get_border_size()
-        else:
-            border_width = self.scale_value(border_width)
-        
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] Drawing simple rectangle: rect={scaled_rect}, border_width={border_width}")
-        
-        # Draw border if specified
-        if border_color and border_width > 0:
-            pygame.draw.rect(surface, border_color, scaled_rect, width=border_width)
-        
-        # Draw filled rectangle
-        if border_width > 0 and border_color:
-            # Inset the fill rectangle by border width
-            fill_rect = scaled_rect.inflate(-border_width * 2, -border_width * 2)
-        else:
-            fill_rect = scaled_rect
-            
-        pygame.draw.rect(surface, color, fill_rect)

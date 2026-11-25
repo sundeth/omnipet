@@ -23,26 +23,12 @@ class Background(UIComponent):
         self.image_alpha = max(0, min(255, int(alpha)))
         self.needs_redraw = True
 
-    def clear_image(self):
-        self.image = None
-        self.needs_redraw = True
-
     def set_regions(self, regions):
         """
         Set background regions. Each region is a tuple of (y_start, y_end, color_type)
         color_type can be: "bg", "black", "dark_bg", "highlight", "fg", etc.
         """
         self.regions = regions
-        self.needs_redraw = True
-        
-    def add_region(self, y_start, y_end, color_type):
-        """Add a single region to the background"""
-        self.regions.append((y_start, y_end, color_type))
-        self.needs_redraw = True
-        
-    def clear_regions(self):
-        """Clear all regions"""
-        self.regions = []
         self.needs_redraw = True
         
     def render(self):

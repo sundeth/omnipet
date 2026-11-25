@@ -442,8 +442,9 @@ class WiFiComFake(unittest.TestCase):
         self.assertFalse(self.ws.wificom_service.is_running, "connected before the line was chosen")
 
     def test_backing_out_of_the_charge_returns_to_the_wificom_screen(self):
-        """ESC in the charge: back to the WIFICOM screen (the old pet
-        selection's place), the service never started."""
+        """B in the charge: back to the WIFICOM screen (the old pet
+        selection's place), the service never started. (The cores listened
+        for an "ESC" no input sends; 2026-11-24.)"""
         if bf.installed("DMC") is None:
             self.skipTest("DMC not installed")
         self.fresh()
@@ -451,8 +452,25 @@ class WiFiComFake(unittest.TestCase):
         self.assertTrue(self.pump(game, lambda: view.minigame is not None, frames=30))
         from harness import quiet
         with quiet():
-            game.scene.handle_event(("ESC", None))
-        self.env.frames(game, 2)
+            game.dispatch_input(("B", None))
+            self.pump(game, lambda: game.scene.current_view_name != "wificom_online", frames=30)
+        self.assertEqual(game.scene.current_view_name, "wificom")
+        self.assertFalse(self.ws.wificom_service.is_running)
+
+    def test_a_tap_on_back_in_the_charge_cancels_it(self):
+        """The frame's BACK takes a tap while the charge runs (the charge
+        took every tap before)."""
+        if bf.installed("DMC") is None:
+            self.skipTest("DMC not installed")
+        self.fresh()
+        game, view = self.open_wificom(bf.battle_pet("DMC"), "DM20")
+        self.assertTrue(self.pump(game, lambda: view.minigame is not None, frames=30))
+        back = game.scene.back_button
+        self.assertTrue(back is not None and back.visible)
+        from harness import quiet
+        with quiet():
+            self.env.tap(game, back.rect.center)
+            self.pump(game, lambda: game.scene.current_view_name != "wificom_online", frames=30)
         self.assertEqual(game.scene.current_view_name, "wificom")
         self.assertFalse(self.ws.wificom_service.is_running)
 

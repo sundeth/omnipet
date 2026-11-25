@@ -20,8 +20,7 @@ from ui.minigames.xai_bar import XaiBar
 from ui.ui_manager import UIManager
 from ui.battle_banners import BattleBanners, device_for
 from ui.components.hp_bar import HPBar
-from ui.components.label import Label
-from ui.components.label_value import LabelValue
+from ui import battle_kit
 
 from ui import ui_constants
 from core import game_globals, runtime_globals
@@ -3819,14 +3818,30 @@ class BattleEncounter:
                 self._play_banner("WIN", 1.0)
             self.animated_sprite.draw(surface)
 
+    @staticmethod
+    def _result_text(text, color, size=1, big=False, room=None):
+        """A line of the result screen: the battle views' text (ui.battle_kit:
+        the font at 1x, its dark drop shadow) scaled whole, *size* times the
+        UI's scale; cut with ".." to *room* screen pixels."""
+        scale = max(1, int(runtime_globals.UI_SCALE)) * size
+        if room is not None:
+            text = battle_kit.clip(text, max(8, room // scale - 1), big)
+        word = battle_kit.text(text, color, big)
+        canvas = pygame.Surface((word.get_width() + 1, word.get_height() + 1), pygame.SRCALPHA)
+        battle_kit.title(canvas, text, (0, 0), color, big)
+        return pygame.transform.scale(canvas, (canvas.get_width() * scale, canvas.get_height() * scale))
+
     def draw_result(self, surface):
         """
-        Upgraded result screen using new UI elements:
-        - Title label (WIN/LOSE) at top in theme colors
-        - Animated pet sprites (not UI components)
-        - Per-pet reward labels below each pet based on module's visible_stats
-        - Prize label at bottom using LabelValue
-        All labels use global screen positions scaled to any screen size.
+        The result screen:
+        - the title (WIN/DRAW/LOSE) at the top
+        - the animated pet sprites
+        - per-pet rewards under each pet, by the module's visible_stats
+        - the prize and the currency paid at the bottom
+        The texts are the reworked battle views' (ui.battle_kit: the game's
+        fonts at 1x with their dark drop shadow, scaled whole; they were old
+        Label components until 2026-11-24). Positions are the screen's,
+        scaled to any screen size.
         """
         # Start result animation once at the beginning
         if not self.result_animation_started:
@@ -3892,9 +3907,8 @@ class BattleEncounter:
                 title_color = {"Victory": win_color, "Draw": yellow_color}.get(self.victory_status, lose_color)
                 title_y = int(20 * height_scale)
                 
-                # Create title label (will be centered after rendering)
-                self.result_title_label = Label(0, title_y, title_text, is_title=True, color_override=title_color)
-                self.result_title_label.manager = self.ui_manager
+                # The title, centred when it is drawn
+                self.result_title_label = (self._result_text(title_text, title_color, 2, big=True), title_y)
                 
                 # Determine pets to display
                 if self.pvp_mode and hasattr(self, 'show_team2_in_result') and self.show_team2_in_result:
@@ -3958,8 +3972,8 @@ class BattleEncounter:
 
                         if gcell_points != 0:
                             # Use title font for doubled size
-                            gcell_label = Label(0, current_y, f"GC {gcell_points:+d}", is_title=False, color_override=win_color if gcell_points > 0 else white_color, shadow_mode="full", custom_size=int(16*runtime_globals.UI_SCALE))
-                            gcell_label.manager = self.ui_manager
+                            gcell_label = (self._result_text(f"GC {gcell_points:+d}",
+                                                             win_color if gcell_points > 0 else white_color), current_y)
                             pet_labels.append((gcell_label, pet_center_x))
                             current_y += int(28 * height_scale)  # More spacing for larger font
                     
@@ -3977,8 +3991,7 @@ class BattleEncounter:
                                 level_color = win_color
                         
                         # Use title font for doubled size
-                        level_label = Label(0, current_y, f"Lv {level}{level_up_indicator}", is_title=False, color_override=level_color, shadow_mode="full", custom_size=int(16*runtime_globals.UI_SCALE))
-                        level_label.manager = self.ui_manager
+                        level_label = (self._result_text(f"Lv {level}{level_up_indicator}", level_color), current_y)
                         pet_labels.append((level_label, pet_center_x))
                         current_y += int(28 * height_scale)  # More spacing for larger font
                         
@@ -3997,14 +4010,14 @@ class BattleEncounter:
                                 exp_gained = 0
                         
                         # Use title font for doubled size
-                        exp_label = Label(0, current_y, f"Exp +{exp_gained}", is_title=False, color_override=win_color if exp_gained > 0 else white_color, shadow_mode="full", custom_size=int(16*runtime_globals.UI_SCALE))
-                        exp_label.manager = self.ui_manager
+                        exp_label = (self._result_text(f"Exp +{exp_gained}",
+                                                       win_color if exp_gained > 0 else white_color), current_y)
                         pet_labels.append((exp_label, pet_center_x))
                         current_y += int(28 * height_scale)  # More spacing for larger font
                     
                     self.result_pet_labels.append(pet_labels)
                 
-                # Create prize labels at bottom (using Label components for doubled font size)
+                # The prize row at the bottom (the text at twice the size)
                 prize_y = runtime_globals.SCREEN_HEIGHT - int(35 * height_scale)
                 prize_label_x = int(20 * width_scale)
                 
@@ -4014,13 +4027,12 @@ class BattleEncounter:
                 prize_name = (getattr(self, "prize_item", None) and self.prize_item.name
                               or (getattr(self, "prize_pack", None) or {}).get("name"))
                 if self.victory_status == "Victory" and prize_name:
-                    self.result_prize_label_text = Label(prize_label_x, prize_y, "Prize:", is_title=False, color_override=white_color, shadow_mode="full", custom_size=int(32*runtime_globals.UI_SCALE))
-                    self.result_prize_label_text.manager = self.ui_manager
-
-                    # Create the prize value label once and cache it
-                    prize_value_x = prize_label_x + int(8 * width_scale)  # Will be adjusted after rendering "Prize:" text
-                    self.result_prize_value_label = Label(prize_value_x, prize_y, prize_name, is_title=False, color_override=ui_constants.GREEN, shadow_mode="full", custom_size=int(32*runtime_globals.UI_SCALE))
-                    self.result_prize_value_label.manager = self.ui_manager
+                    self.result_prize_label_text = (self._result_text("Prize:", white_color, 2),
+                                                    (prize_label_x, prize_y))
+                    # The prize's name after "Prize:", cut with ".." to the screen
+                    room = runtime_globals.SCREEN_WIDTH - prize_label_x * 2 \
+                        - self.result_prize_label_text[0].get_width() - int(8 * width_scale)
+                    self.result_prize_value_label = self._result_text(prize_name, ui_constants.GREEN, 2, room=room)
                 else:
                     self.result_prize_label_text = None
                     self.result_prize_value_label = None
@@ -4034,11 +4046,11 @@ class BattleEncounter:
                     unit = currency_utils.currency_unit(self.module.name, currency)
                     text = f"{currency}: +{paid}{unit}" if unit else f"{currency}: +{paid}"
                     currency_y = prize_y - (int(25 * height_scale) if self.result_prize_label_text else 0)
-                    # The prize row's size, shrunk to fit the screen; bright
-                    # yellow, as a shadowed Label draws ui_constants.YELLOW as
-                    # a solid block.
-                    self.result_currency_label = Label(prize_label_x, currency_y, text, is_title=False, color_override=ui_constants.YELLOW_BRIGHT, shadow_mode="full", custom_size=int(32*runtime_globals.UI_SCALE), max_width=200)
-                    self.result_currency_label.manager = self.ui_manager
+                    # The prize row's size, cut with ".." to the screen
+                    self.result_currency_label = (
+                        self._result_text(text, ui_constants.YELLOW_BRIGHT, 2,
+                                          room=runtime_globals.SCREEN_WIDTH - prize_label_x * 2),
+                        (prize_label_x, currency_y))
                 
                 # Pre-cache scaled pet sprites to avoid per-frame scaling
                 self.result_pet_sprites_cache = {}
@@ -4076,35 +4088,29 @@ class BattleEncounter:
                 self.result_static_text_surface = pygame.Surface((runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT), pygame.SRCALPHA)
                 self.result_static_text_surface.fill((0, 0, 0, 0))  # Transparent
                 
-                # Render title label (centered at top)
-                title_surface = self.result_title_label.render()
+                # The title, centred at the top
+                title_surface, title_y = self.result_title_label
                 title_x = (runtime_globals.SCREEN_WIDTH - title_surface.get_width()) // 2
-                self.result_static_text_surface.blit(title_surface, (title_x, self.result_title_label.rect.y))
-                
-                # Render the currency paid (absent when the win paid none)
+                self.result_static_text_surface.blit(title_surface, (title_x, title_y))
+
+                # The currency paid (absent when the win paid none)
                 if getattr(self, "result_currency_label", None):
-                    currency_surface = self.result_currency_label.render()
-                    self.result_static_text_surface.blit(currency_surface, (self.result_currency_label.rect.x, self.result_currency_label.rect.y))
+                    currency_surface, currency_at = self.result_currency_label
+                    self.result_static_text_surface.blit(currency_surface, currency_at)
 
-                # Render prize labels at bottom (absent when there is no prize)
+                # The prize at the bottom (absent when there is none)
                 if self.result_prize_label_text and self.result_prize_value_label:
-                    prize_label_surface = self.result_prize_label_text.render()
-                    self.result_static_text_surface.blit(prize_label_surface, (self.result_prize_label_text.rect.x, self.result_prize_label_text.rect.y))
-
-                    # Render prize value to the right of label
+                    prize_label_surface, (prize_x, prize_row_y) = self.result_prize_label_text
+                    self.result_static_text_surface.blit(prize_label_surface, (prize_x, prize_row_y))
                     width_scale = runtime_globals.SCREEN_WIDTH / 240
-                    prize_value_x = self.result_prize_label_text.rect.x + prize_label_surface.get_width() + int(8 * width_scale)
-                    self.result_prize_value_label.rect.x = prize_value_x
-                    prize_value_surface = self.result_prize_value_label.render()
-                    self.result_static_text_surface.blit(prize_value_surface, (prize_value_x, self.result_prize_label_text.rect.y))
-                
-                # Render all per-pet labels to the static surface
+                    prize_value_x = prize_x + prize_label_surface.get_width() + int(8 * width_scale)
+                    self.result_static_text_surface.blit(self.result_prize_value_label, (prize_value_x, prize_row_y))
+
+                # Each pet's rewards under it
                 for i, pet_labels in enumerate(self.result_pet_labels):
-                    pet_center_x = offset_x + (i * (sprite_width + gap_between_pets)) + sprite_width // 2
-                    for label, label_center_x in pet_labels:
-                        label_surface = label.render()
+                    for (label_surface, label_y), label_center_x in pet_labels:
                         label_x = label_center_x - label_surface.get_width() // 2
-                        self.result_static_text_surface.blit(label_surface, (label_x, label.rect.y))
+                        self.result_static_text_surface.blit(label_surface, (label_x, label_y))
                 
                 # Mark cache as built
                 self.result_surface_cache = True

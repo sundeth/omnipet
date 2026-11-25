@@ -22,6 +22,10 @@ class GameConfiguration:
         "START": "K_BACKSPACE",
         "X": "K_LCTRL",
         "Y": "K_SPACE",
+        # L: a key that types nothing (a letter would be lost to a text
+        # field), that no window switch presses (Alt-Tab) and that is not
+        # R's mirror (Right Shift)
+        "L": "K_PAGEUP",
         "R": "K_LSHIFT",
         "B": "K_ESCAPE",
         "SELECT": "K_TAB",
@@ -49,6 +53,11 @@ class GameConfiguration:
     # Valid GPIO pins for input detection
     VALID_GPIO_PINS = [16, 13, 5, 6, 21, 20, 15, 12, 23, 14, 26, 19]
     
+    #: Raw button index -> action, in the numbering SDL gives a PlayStation
+    #: pad (and its GameController layout). A pad SDL knows by another
+    #: layout (an Xbox-style one) gets its own while this map is unchanged
+    #: (input_manager.InputManager.pad_default_map). Keys "axis:<n>+" /
+    #: "axis:<n>-" name an axis pushed that way (a trigger) as a button.
     DEFAULT_JOYSTICK_MAP = {
         0: "A",
         1: "B",
@@ -359,9 +368,20 @@ class GameConfiguration:
                 if key == "gpio_map" and isinstance(value, dict):
                     self.gpio_map = {int(k): v for k, v in value.items()}
                 elif key == "joystick_map" and isinstance(value, dict):
-                    self.joystick_map = {int(k): v for k, v in value.items()}
+                    # a button's index, or an axis ("axis:5+")
+                    self.joystick_map = {(int(k) if str(k).lstrip("-").isdigit() else str(k)): v
+                                         for k, v in value.items()}
                 else:
                     setattr(self, key, value)
+
+        # A default key added since the map was saved (L, 1.1) joins it when
+        # its key is free: the player's own keys stay as they were
+        if isinstance(data.get("keyboard_map"), dict):
+            used = set(self.keyboard_map.values())
+            for action, key_str in self.DEFAULT_KEYBOARD_MAP.items():
+                if action not in self.keyboard_map and key_str not in used:
+                    self.keyboard_map[action] = key_str
+                    used.add(key_str)
 
         # Max Pets went up to 10 before the party limit (1.1).
         from core import constants
@@ -385,8 +405,11 @@ class GameConfiguration:
         import pygame
         key_map = {}
         for action, key_str in self.keyboard_map.items():
-            if key_str.startswith("K_"):
-                key_map[getattr(pygame, key_str)] = action
+            # a name pygame does not know (a map saved by an older setup as
+            # "K_PAGE_UP") is left out rather than stopping the game
+            key = getattr(pygame, key_str, None) if str(key_str).startswith("K_") else None
+            if key is not None:
+                key_map[key] = action
         return key_map
     
     def get_reverse_keyboard_map(self) -> dict:
@@ -396,8 +419,9 @@ class GameConfiguration:
         import pygame
         reverse_map = {}
         for action, key_str in self.keyboard_map.items():
-            if key_str.startswith("K_"):
-                reverse_map[action] = getattr(pygame, key_str)
+            key = getattr(pygame, key_str, None) if str(key_str).startswith("K_") else None
+            if key is not None:
+                reverse_map[action] = key
         return reverse_map
     
     def reset_input_mappings(self, input_type: str = None):

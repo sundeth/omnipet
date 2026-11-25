@@ -16,7 +16,6 @@ goes to the real UI manager, so the minigame's own touch buttons work. Its
 ``change_view`` calls are routed by the Battle scene (scene_battle:
 the old names land on the reworked screens).
 """
-import pygame
 
 from core import runtime_globals
 from scenes.battle_views.link_common import FramedScreen
@@ -147,12 +146,32 @@ class CoreScreen(FramedScreen):
         if self._minigame_running():
             if not isinstance(event, tuple) or len(event) != 2:
                 return False
+            # B and the frame's BACK / EXIT cancel the link mid-charge, as
+            # everywhere in the scene: the scene presses BACK, whose on_back
+            # stops the charge (the cores listened for an "ESC" no input
+            # sends, and the charge took every key and tap; 2026-11-24).
+            # X still commits the charge at what it has reached.
+            if event[0] == "B" or self._on_frame_button(event):
+                return False
             handled = self.core.handle_event(event)
             # The minigame's own touch buttons are on the real UI manager
             if event[0] in ("LCLICK", "MOUSE_MOTION", "LCLICK_UP", "DRAG_START", "DRAG_MOTION", "DRAG_END"):
                 return bool(handled)
             return True
         return super().handle_event(event)
+
+    def _on_frame_button(self, event):
+        """Whether a click or tap lands on the title bar's BACK or EXIT."""
+        event_type, data = event
+        if event_type not in ("LCLICK", "LCLICK_UP"):
+            return False
+        pos = data.get("pos") if isinstance(data, dict) else None
+        if pos is None:
+            return False
+        for button in (getattr(self.scene, "back_button", None), getattr(self.scene, "exit_button", None)):
+            if button is not None and button.visible and button.rect.collidepoint(pos):
+                return True
+        return False
 
     def cleanup(self):
         try:
@@ -168,6 +187,3 @@ class CoreScreen(FramedScreen):
     def moving(self, ms):
         return True
 
-
-def rows_rect(top, count, height, gap=2, width=232):
-    return [pygame.Rect(0, top + i * (height + gap), width, height) for i in range(count)]

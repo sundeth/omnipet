@@ -130,6 +130,13 @@ class ItemList(BaseList):
     BAR_W, BAR_GAP = 3, 2
     #: The USE chip's width
     USE_W = 32
+    #: The chip at a unit of 1 (240x240, 320x240): (width, height) in units,
+    #: bigger for a finger or a mouse there (owner, 2026-11-24: "Use button
+    #: should be a little bigger on smaller resolutions"); taller by repeating
+    #: the frame's plain rows, so the art stays whole. Its tap reaches a few
+    #: pixels round it (USE_REACH)
+    USE_BIG = {1: (40, 29)}
+    USE_REACH = 3
     #: The art's left margin in the item block, and art to name
     ART_X = 3
     NAME_GAP = 5
@@ -371,11 +378,36 @@ class ItemList(BaseList):
         y = i * self._pitch() - int(round(self.scroll))
         return pygame.Rect(self._rows_x(), y, self._rows_w(), self._row_h())
 
+    def _use_size(self):
+        """The USE chip's (width, height) in units at this screen's unit."""
+        return self.USE_BIG.get(self._unit(), (self.USE_W, frame_button.HEIGHT))
+
     def _use_rect(self, row):
         """The USE chip on *row* (a row rect)."""
-        x = row.right - 3 - self.USE_W
-        y = row.y + (row.height - frame_button.HEIGHT) // 2
-        return pygame.Rect(x, y, self.USE_W, frame_button.HEIGHT)
+        w, h = self._use_size()
+        x = row.right - 3 - w
+        y = row.y + (row.height - h) // 2
+        return pygame.Rect(x, y, w, h)
+
+    @staticmethod
+    def _tall(picture, height):
+        """The frame button's *picture* made *height* high: its plain rows
+        above and below the label repeated (whole pixels)."""
+        h = picture.get_height()
+        extra = height - h
+        if extra <= 0:
+            return picture
+        w = picture.get_width()
+        top, bottom = extra // 2, extra - extra // 2
+        out = pygame.Surface((w, height), pygame.SRCALPHA)
+        out.blit(picture, (0, 0), (0, 0, w, 5))
+        for k in range(top):
+            out.blit(picture, (0, 5 + k), (0, 4, w, 1))
+        out.blit(picture, (0, 5 + top), (0, 5, w, h - 10))
+        for k in range(bottom):
+            out.blit(picture, (0, h - 5 + top + k), (0, h - 6, w, 1))
+        out.blit(picture, (0, height - 5), (0, h - 5, w, 5))
+        return out
 
     def _shows_chip(self, index):
         """Whether row *index* shows USE: the chosen row of an item that can
@@ -416,7 +448,9 @@ class ItemList(BaseList):
         if self._rows_x() <= lx < self._bar_x() - self.BAR_GAP:
             i = int((ly + round(self.scroll)) // self._pitch())
             if 0 <= i < len(self.items) and self._row_rect(i).collidepoint(lx, ly):
-                if self._shows_chip(i) and self._use_rect(self._row_rect(i)).collidepoint(lx, ly):
+                row = self._row_rect(i)
+                reach = self._use_rect(row).inflate(2 * self.USE_REACH, 2 * self.USE_REACH).clip(row)
+                if self._shows_chip(i) and reach.collidepoint(lx, ly):
                     return ("use", i)
                 return ("row", i)
         return None
@@ -487,8 +521,22 @@ class ItemList(BaseList):
         return True
 
     # ------------------------------------------------------------ input
+    def _wheel_elsewhere(self):
+        """The pointer is over another component that scrolls (the Digimon
+        strip under the list): the wheel is that one's."""
+        try:
+            pos = runtime_globals.game_input.get_mouse_position()
+        except AttributeError:
+            return False
+        if not pos or self.rect.collidepoint(pos) or not self.manager:
+            return False
+        return any(c is not self and getattr(c, "visible", False) and hasattr(c, "handle_scroll")
+                   and c.rect.collidepoint(pos) for c in self.manager.components)
+
     def handle_scroll(self, event):
         if not self.items or not isinstance(event, tuple) or len(event) != 2:
+            return False
+        if self._wheel_elsewhere():
             return False
         event_type, data = event
         if event_type != "SCROLL" or not data:
@@ -802,7 +850,7 @@ class ItemList(BaseList):
         width = self._rows_w() - self._amount_w() - self.BLOCK_GAP - self.ART_X - self._box() \
             - self.NAME_GAP - 4
         if self._shows_chip(index):
-            width -= self.USE_W + 2
+            width -= self._use_size()[0] + 2
         return max(8, width)
 
     def _name_layout(self, name, width):
@@ -1000,6 +1048,7 @@ class ItemList(BaseList):
                 palette, chip.width, self.use_label, label_role="title",
                 lit=self.hover_use or self._pressed(), enabled=usable, centered=True)
             if picture is not None:
+                picture = self._tall(picture, chip.height)
                 canvas.blit(picture, (chip.x + self._chip_dx(), chip.y))
 
     def _draw_tabs(self, canvas, palette):

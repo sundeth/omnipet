@@ -1428,7 +1428,7 @@ class DComView:
         event_type, _ = event
 
         if self.phase == "minigame" and self.minigame:
-            if event_type == "ESC":
+            if event_type == "B":  # B cancels (no input sends "ESC"); X commits the charge
                 runtime_globals.game_console.log("[DComView] Minigame cancelled")
                 self._on_minigame_cancel()
                 return True

@@ -126,9 +126,4 @@ class ReliabilityMeter(UIComponent):
             max(1, 2 * padding),
         )
 
-        if (self.focused and self.tooltip_text and
-                runtime_globals.INPUT_MODE != runtime_globals.TOUCH_MODE):
-            pygame.draw.rect(surface, colors.get("highlight", label_color),
-                             surface.get_rect(), width=max(1, border))
-
         return surface

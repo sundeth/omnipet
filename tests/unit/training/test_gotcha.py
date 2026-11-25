@@ -400,16 +400,18 @@ class GotchaTests(unittest.TestCase):
 
 
 class ArtTests(unittest.TestCase):
+    #: The originals' sizes; the game's copies (assets/minigames/gotcha/) are
+    #: at 2x since the minigame rework (the owner's "iC game art at 2x")
     SIZES = {"chuumon": (48, 48), "trap": (48, 42), "arrow": (9, 15)}
 
     def test_every_sprite_is_in_the_game_and_kept_as_an_original(self):
         from PIL import Image
-        for name, size in self.SIZES.items():
+        for name, (w, h) in self.SIZES.items():
             with self.subTest(name=name):
-                art = os.path.join(ASSETS, f"gotcha_{name}.png")
+                art = os.path.join(ASSETS, "minigames", "gotcha", f"gotcha_{name}.png")
                 original = os.path.join(ORIGINALS, "gotcha", f"gotcha_{name}.png")
-                self.assertEqual(Image.open(art).size, size)
-                self.assertEqual(Image.open(original).size, size)
+                self.assertEqual(Image.open(art).size, (w * 2, h * 2))
+                self.assertEqual(Image.open(original).size, (w, h))
 
     def test_the_bonus_list_plays_it(self):
         from training.training_modes import BONUS_MODES

@@ -29,8 +29,9 @@ class TagTraining(WallAttack, Training):
 
     Ours: READY (the Ver.20th's set), the meter (ui.minigames.tag_meter; it
     stops itself after METER_MS), the Dummy's bar beside it, then the
-    Dummy's attack (training.dm20_wall): the first attack thrown, then all
-    five into the wall, the Digimon taking turns.
+    Dummy's attack (training.dm20_wall): the first attack thrown by every
+    Digimon together (owner, 2026-11-24), then all five into the wall, the
+    Digimon taking turns.
 
     The grade (ours: the device grades a battle, not a training) is the
     Dummy's for the presses (10 or fewer a loss, 11-12 GOOD, 13 GREAT, 14

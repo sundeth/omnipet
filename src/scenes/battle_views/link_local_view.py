@@ -22,9 +22,9 @@ format: protocol_constants.versus_protocol).
 import pygame
 
 from core import runtime_globals
-from scenes.battle_views.link_common import (BLUE, GOLD, WHITE, FramedScreen, LinePick, PickStrip, _mix,
-                                             _plate_colors, _title, battle_reason, idle_frame, own_line, pet_art,
-                                             swords)
+from scenes.battle_views.link_common import (BLUE, FramedScreen, LinePick, PickStrip, battle_reason, idle_frame,
+                                             own_line, pet_art, swords)
+from ui.battle_kit import GOLD, WHITE, mix as _mix, plate_colors as _plate_colors, title as _title
 from ui import pixel_art
 from ui.scene_palette import scene_palette, theme_colors
 

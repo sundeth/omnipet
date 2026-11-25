@@ -155,7 +155,7 @@ def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_m
     ``care_fixed_4_hearts``, otherwise one heart per 2 of stomach (1-4) of 2
     points each, and none for a Digimon without a stomach; a capped Strength
     (``strength_max``) lights its share of the cap in four hearts. Effort:
-    four hearts of 4 points. (scene_status draws the same with HeartMeter.)
+    four hearts of 4 points. (The Status board draws the same.)
     """
     shown = {str(s).strip().lower() for s in visible_stats or []}
     value = value or 0
@@ -174,7 +174,7 @@ def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_m
 
 def heart_fill(value, hearts, factor) -> list:
     """Each heart of a meter as "full", "half" or "empty", the value rounded
-    up to the next half heart as the status screen's HeartMeter does."""
+    up to the next half heart as the Status board does."""
     step = factor * 0.5
     shown = -(-value // step) * step if step > 0 else value
     fill = []
@@ -182,6 +182,36 @@ def heart_fill(value, hearts, factor) -> list:
         part = shown / factor - i if factor else 0
         fill.append("full" if part >= 1.0 else "half" if part >= 0.5 else "empty")
     return fill
+
+
+#: Hearts past the last one: a stomach shown as a number (the iC, 4-15 behind
+#: four hearts) fills the hearts again, a round in a new colour (owner,
+#: 2026-11-24: "at 5 hunger, the first heart goes yellow and they fill in as
+#: yellow, at 8 all will be yellow, at 9 the first go blue and so on").
+#: A layered heart is "full+N" (N = 1, 2, ...: ui.hearts colours it)
+LAYER_MARK = "full+"
+
+
+def shows_stomach(visible_stats) -> bool:
+    """Whether a device shows its stomach as a number ("Stomach" in
+    visible_stats): its hunger may pass the hearts."""
+    return shows_stat(visible_stats, "Stomach")
+
+
+def layered_heart_fill(value, hearts, factor) -> list:
+    """heart_fill for a meter that may pass its hearts (``shows_stomach``):
+    up to the hearts it is heart_fill; past them each heart *i* is filled as
+    often as the value has gone round to it, "full" the first time, then
+    "full+1", "full+2"... Only for whole points a heart (factor 1); any
+    other meter is heart_fill's."""
+    if hearts <= 0 or factor != 1 or value <= hearts:
+        return heart_fill(value, hearts, factor)
+    v = int(value)
+    out = []
+    for i in range(hearts):
+        rounds = (v - i - 1) // hearts + 1 if v > i else 0
+        out.append("empty" if rounds <= 0 else "full" if rounds == 1 else f"{LAYER_MARK}{rounds - 1}")
+    return out
 
 
 def parse_visible_stats(raw) -> list:

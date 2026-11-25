@@ -133,11 +133,13 @@ class ResultFlowFixes(unittest.TestCase):
     def test_the_result_exp_includes_the_bonus(self):
         import battle.battle_encounter as encounter_module
         texts = []
-        real_label = encounter_module.Label
+        # The result's lines are drawn by _result_text (ui.battle_kit) since
+        # 2026-11-24 (they were Label components)
+        real_text = encounter_module.BattleEncounter._result_text
 
-        def label(*args, **kwargs):
-            texts.append(args[2] if len(args) > 2 else kwargs.get("text"))
-            return real_label(*args, **kwargs)
+        def label(text, *args, **kwargs):
+            texts.append(text)
+            return real_text(text, *args, **kwargs)
         from utils.module_utils import get_module
         # A DMX pet shows Level and Exp on the result. In another module's
         # adventure (no `experience` of its own) the formula pays, with the
@@ -145,7 +147,7 @@ class ResultFlowFixes(unittest.TestCase):
         last_area = max(get_module("DMC").get_area_round_counts())
         enc, pet = self.encounter("DMC", last_area, 1, pet=bf.ensure_battle_record(bf.battle_pet("DMX")))
         pet.level = 1
-        with patch.object(encounter_module, "Label", label):
+        with patch.object(encounter_module.BattleEncounter, "_result_text", staticmethod(label)):
             result = bf.run_round(self.env, enc, win=True, skip_battle=True)
         snap = result["snapshot"]
         self.assertGreater(snap["bonus"], 0, "every pet alive earns the bonus")

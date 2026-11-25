@@ -4,7 +4,6 @@ import pygame
 from battle.battle_encounter import BattleEncounter, GameBattle
 from battle.sim.battle_simulator import BattleSimulator, BattleProtocol
 from models.animation import PetFrame, frame_or_fallback
-from utils.sprite_utils import get_right_sprite
 from battle.sim.models import Digimon
 from battle.sim.dcom_battle_simulator import pet_to_digimon
 from battle.sim import protocol_constants
@@ -12,9 +11,7 @@ import core.constants as constants
 from utils.scene_utils import change_scene
 from core import game_globals, runtime_globals
 import ui.ui_constants as ui_constants
-from ui.components.image import Image
-from ui.components.label import Label
-from ui.components.component import UIComponent
+from ui.components.versus_intro import VersusIntro
 
 class BattleEncounterVersus(BattleEncounter):
     def __init__(self, pet1, pet2, protocol: BattleProtocol, battle_format: str = None):
@@ -83,11 +80,7 @@ class BattleEncounterVersus(BattleEncounter):
             self.battle_player.team1_max_total_hp = team1hp
             self.battle_player.team2_max_total_hp = team2hp
 
-        self.alert_sprite = self.ui_manager.load_sprite_integer_scaling("Battle", "VersusFrame", "")
-
-        # Setup persistent UI components for the alert phase (image + labels)
-        # These components are added to the UI manager so the manager will
-        # handle scaling and drawing automatically.
+        # The VS screen for the alert phase, on the UI manager
         self.setup_alert_components()
 
         # Initialize the BattleSimulator with the given protocol
@@ -130,58 +123,15 @@ class BattleEncounterVersus(BattleEncounter):
         runtime_globals.game_console.log(f"[BattleEncounterVersus] Loaded protocol turns for {len(self.global_battle_log.battle_log)} turns")
 
     def setup_alert_components(self):
-        """
-        Create persistent UI components for the alert phase and register them
-        with the UI manager so the UI system handles scaling/drawing.
-
-        Components created:
-        - self.alert_image : Image(0,0,240,240) using self.alert_sprite
-        - self.left_label  : Label(27,186) left-aligned, fixed_width=170, font size 48
-        - self.right_label : Label(280,245) right-aligned, fixed_width=170, font size 48
-        """
-        # Create alert image component (base UI coords covering the UI area)
-        self.alert_image = Image(0, 0, 240, 240, image_surface=self.alert_sprite)
-        # Add to UI manager so it gets scaled and drawn automatically
-        self.ui_manager.add_component(self.alert_image)
-
-        # Pet portrait images: left (above name) and right (below name)
-        # Use IDLE1 frame by default. We swap which pet is shown on each side
-        # so left will show pet2 (flipped to face right) and right will show pet1.
-        left_sprite = None
-        right_sprite = None
-        # Left side shows pet2 (flip so it faces toward the center)
-        left_sprite = (get_right_sprite(self.pet2, PetFrame.IDLE1.value)
-                       if hasattr(self.pet2, 'get_sprite') else None)
-
-        # Right side shows pet1 (no flip)
-        right_sprite = self.pet1.get_sprite(PetFrame.IDLE1.value) if hasattr(self.pet1, 'get_sprite') else None
-
-        # Create Image components for pet portraits (base coords)
-        # Left portrait above the left label
-        # Position: center of top-left quadrant on 240x240 base -> center (60,60)
-        # With size 70x70, top-left = (60-35, 60-35) = (25,25)
-        self.left_pet_image = Image(25, 15, 70, 70, image_surface=left_sprite)
-        self.ui_manager.add_component(self.left_pet_image)
-
-        # Right portrait below the right label
-        # Position: center of bottom-right quadrant on 240x240 base -> center (180,180)
-        # With size 70x70, top-left = (180-35, 180-35) = (145,145)
-        self.right_pet_image = Image(145, 155, 70, 70, image_surface=right_sprite)
-        self.ui_manager.add_component(self.right_pet_image)
-
-        # Left label (left aligned) - now shows pet2's name
-        self.left_label = Label(13, 99, text=getattr(self.pet2, 'name', ''), is_title=False, align_right=False, fixed_width=85, color_override=ui_constants.ANIM_BLACK)
-        # Force a fixed size for this label instance regardless of manager
-        # defaults; scaled with the screen so it does not shrink away on a
-        # large display.
-        _versus_label_size = int(24 * runtime_globals.UI_SCALE)
-        self.left_label.get_font = lambda font_type, custom_size=None: UIComponent.get_font(self.left_label, font_type, custom_size=_versus_label_size)
-        self.ui_manager.add_component(self.left_label)
-
-        # Right label (right aligned) - now shows pet1's name
-        self.right_label = Label(140, 130, text=getattr(self.pet1, 'name', ''), is_title=False, align_right=True, fixed_width=85, color_override=ui_constants.ANIM_BLACK)
-        self.right_label.get_font = lambda font_type, custom_size=None: UIComponent.get_font(self.right_label, font_type, custom_size=_versus_label_size)
-        self.ui_manager.add_component(self.right_label)
+        """The VS screen for the alert phase (ui.components.versus_intro:
+        the VersusFrame bands, each pet's name on its band, pet2 on the left
+        facing right, pet1 on the right), on the UI manager, which scales
+        and draws it. It was an Image and Labels until 2026-11-24."""
+        self.alert_intro = VersusIntro(
+            "Battle_VersusFrame",
+            (getattr(self.pet2, 'name', ''), [self.pet2], True),
+            (getattr(self.pet1, 'name', ''), [self.pet1], False))
+        self.ui_manager.add_component(self.alert_intro)
 
     #: The device line each versus protocol builds its packets for. The
     #: packets are the real ones, so the payload has to be built the same way

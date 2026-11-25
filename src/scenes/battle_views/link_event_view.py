@@ -7,71 +7,65 @@ its BACK comes back here).
 
     stage   the two sides facing each other (utils.event_communication
             .sides: the first Digimon's device on the left, the other on the
-            right), and between them what the Event can give, turning
-            slowly (owner: "add something in the space between the pets"):
-            the module's own outcomes (Giant Meat, Sandbag, Random Feed,
-            the special Digitama, nothing), the link running to it from
-            both sides
+            right), and between them an animated "?" (owner, 2026-11-24:
+            what the Event gives is a surprise), the link running to it
+            from both sides
     START   one Event for the group: every Digimon of the module that can
             link takes part (events.mode LOCAL)
     a Twin  with a serial adapter connected (events.mode SERIAL) the strip
             picks the one Digimon that links with a real Twin, shown on the
             right as its device; START opens the D-Com link (event_link)
-"""
-import os
 
+EVENT LINK (``EventLinkView``, the Battle scene's ``event_link``; code_audit
+Q2, 2026-11-24): the Event with a real Twin over the D-Com adapter, on the
+frame as the D-COM link is (link_device_views.DComLinkView). The exchange
+is still DComView's (``event_module``), its core (link_core): the stage shows
+our Digimon and the Twin, the wait ("PICK EVENT ON THE TWIN"), the data
+going across and the seconds left; the tiles are START (we start the Event)
+and CANCEL, the adapters to pick from when several are plugged in, RETRY
+when none answered, TRY AGAIN when the wait ran out.
+"""
 import pygame
 
 from core import game_globals, runtime_globals
-from scenes.battle_views.link_common import (BLUE, GOLD, GRID, GRID_TALL, Card, FramedScreen, PickStrip, _mix,
-                                             _picture, _plate_colors, _text, _title, arrows, device_art,
-                                             gold_plate, idle_frame, pet_art)
+from scenes.battle_views.link_common import (BLUE, GRID, GRID_TALL, Card, FramedScreen, PickStrip, arrows,
+                                             device_art, gold_plate, idle_frame, pet_art, wrap)
+from scenes.battle_views.link_core import CoreScreen, enabled, shown, text_of
+from ui.battle_kit import (GOLD, fonts as _fonts, mix as _mix, picture as _picture, plate_colors as _plate_colors,
+                           text as _text, title as _title)
 from ui import pixel_art
 from utils import event_communication as events
 from utils.module_utils import get_module
 
-#: What each outcome is called on the screen
-NAMES = {"fill_hunger": "GIANT MEAT", "fill_strength": "SANDBAG", "item": "RANDOM FEED",
-         "egg": "SPECIAL EGG", "nothing": "NOTHING"}
+#: The mystery between the two sides (owner, 2026-11-24: "show just an
+#: animated '?', the icons used are not correct"): a dot glyph as the
+#: devices' screens draw, gold on a dark outline, 1x, shown at 2x. It bobs a
+#: dot up and down, QUESTION_MS a state (test_flash_safety: 0.2 s or more).
+QUESTION = (".#####.",
+            "##...##",
+            "##...##",
+            ".....##",
+            "....##.",
+            "...##..",
+            "..##...",
+            "..##...",
+            ".......",
+            "..##...",
+            "..##...")
+QUESTION_MS = 500
 
 
-def prize_art(outcome):
-    """An outcome's picture (16x16 at 1x, outlined), shown at 2x: the Giant
-    Meat is the game's own Food."""
-    key = ("prize", outcome)
-    if key in _prizes:
-        return _prizes[key]
+def question_art():
+    """The "?" (16x16 at 1x, outlined) at 2x. Cached."""
+    if "question" in _art:
+        return _art["question"]
     c = pygame.Surface((16, 16), pygame.SRCALPHA)
-    if outcome == "fill_hunger":
-        food = pixel_art.base_sprite("Protein") if hasattr(pixel_art, "base_sprite") else None
-        meat = None
-        try:
-            from utils.asset_utils import image_load
-            meat = pixel_art.native_pixels(image_load(os.path.join("assets", "items", "protein.png")).convert_alpha())
-            box = meat.get_bounding_rect()
-            meat = meat.subsurface(box).copy() if box.w else meat
-        except Exception:
-            meat = food
-        if meat is not None:
-            c.blit(meat, (8 - meat.get_width() // 2, 8 - meat.get_height() // 2))
-        else:
-            pygame.draw.ellipse(c, (176, 84, 52), (2, 3, 11, 9))
-    elif outcome == "fill_strength":
-        pygame.draw.ellipse(c, (206, 176, 120), (3, 3, 10, 12))
-        c.fill((150, 110, 70), (7, 0, 2, 4))
-        c.fill((150, 110, 70), (4, 7, 8, 1))
-    elif outcome == "item":
-        c.fill((220, 50, 60), (2, 6, 12, 9))
-        c.fill(GOLD, (7, 6, 2, 9))
-        c.fill(GOLD, (2, 9, 12, 2))
-        pygame.draw.polygon(c, GOLD, [(8, 6), (4, 2), (5, 6)])
-        pygame.draw.polygon(c, GOLD, [(8, 6), (12, 2), (11, 6)])
-    elif outcome == "egg":
-        pygame.draw.ellipse(c, (244, 236, 206), (3, 1, 10, 14))
-        for x, y in ((6, 5), (9, 8), (6, 11), (10, 4)):
-            c.fill((120, 90, 200), (x, y, 2, 2))
-    else:
-        c.blit(_text("?", (255, 255, 255), True), (5, 0))
+    left = (16 - len(QUESTION[0])) // 2
+    top = (16 - len(QUESTION)) // 2
+    for y, row in enumerate(QUESTION):
+        for x, dot in enumerate(row):
+            if dot == "#":
+                c.set_at((left + x, top + y), GOLD if y < 8 else _mix(GOLD, (255, 255, 255), 0.25))
     out = c.copy()
     for y in range(16):
         for x in range(16):
@@ -80,11 +74,11 @@ def prize_art(outcome):
             if any(0 <= x + dx < 16 and 0 <= y + dy < 16 and c.get_at((x + dx, y + dy)).a > 0
                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 out.set_at((x, y), (24, 10, 18))
-    _prizes[key] = pygame.transform.scale(out, (32, 32))
-    return _prizes[key]
+    _art["question"] = pygame.transform.scale(out, (32, 32))
+    return _art["question"]
 
 
-_prizes = {}
+_art = {}
 
 
 class EventView(FramedScreen):
@@ -113,12 +107,6 @@ class EventView(FramedScreen):
             self.GRID_RECT = GRID_TALL
             self.stage = pygame.Rect(0, 0, 232, 150)
             self.go = pygame.Rect(0, 154, 232, 40)
-        kinds = []
-        for row in getattr(self.module, "event_communication_outcomes", None) or []:
-            kind = row.get("outcome") if isinstance(row, dict) else None
-            if kind in events.OUTCOMES and kind not in kinds:
-                kinds.append(kind)
-        self.kinds = kinds or list(events.OUTCOMES)
 
     def screen_text(self):
         if self.mode == events.SERIAL:
@@ -212,23 +200,27 @@ class EventView(FramedScreen):
                 px = stage.x + 14 if side == 0 else stage.right - 14 - art.get_width()
                 canvas.blit(art, (px, top + row * step))
         if self.mode == events.SERIAL:
+            # The real Twin at the top of its side (owner, 2026-11-24: "the
+            # icon needs to be positioned higher"), named under it, clear of
+            # the footer
             twin = device_art("TWIN", 3)
-            canvas.blit(twin, (stage.right - 16 - twin.get_width(), top + 2))
+            tx = stage.right - 16 - twin.get_width()
+            canvas.blit(twin, (tx, stage.y + 6))
             label = _text("A REAL TWIN", palette["line"])
-            canvas.blit(label, (stage.right - 12 - label.get_width(), top + twin.get_height() + 6))
-        # between them: what the Event can give, turning (0.8 s a prize)
+            canvas.blit(label, (min(stage.right - 8 - label.get_width(),
+                                    tx + twin.get_width() // 2 - label.get_width() // 2),
+                                stage.y + 8 + twin.get_height()))
+        # between them: the "?", bobbing a dot every QUESTION_MS
         slot = pygame.Rect(stage.centerx - 24, stage.y + (18 if stage.h > 120 else 8), 48, 46)
         canvas.blit(self._cache["slot"], slot)
-        kind = self.kinds[(ms // 800) % len(self.kinds)]
-        prize = prize_art(kind)
-        canvas.blit(prize, (slot.centerx - prize.get_width() // 2, slot.centery - prize.get_height() // 2))
+        mark = question_art()
+        bob = 0 if (ms // QUESTION_MS) % 2 == 0 else 2
+        canvas.blit(mark, (slot.centerx - mark.get_width() // 2, slot.centery - mark.get_height() // 2 - 1 + bob))
         for side in (-1, 1):                     # the link, each side to it
             for n in range(3):
                 phase = ((ms / 1000 * 0.9) + n / 3) % 1.0
                 lx = int(slot.centerx + side * (64 - 36 * phase))
                 canvas.fill(GOLD if side < 0 else BLUE, (lx, slot.centery + 2, 2, 1))
-        name = _text(NAMES.get(kind, kind.upper()), palette["text"])
-        canvas.blit(name, (slot.centerx - name.get_width() // 2, slot.bottom + 4))
         foot = (f"{self.module_name}  Event Communication" if self.mode != events.SERIAL
                 else "Through the D-Com adapter")
         text = _text(foot, palette["line"])
@@ -239,3 +231,183 @@ def _star():
     """The EVENT tile's gold star (the LINK tab's)."""
     from scenes.battle_views.battle_tabs_view import BattleTabsView
     return BattleTabsView._star()
+
+
+# ---------------------------------------------------------------- EVENT LINK
+class EventLinkView(CoreScreen):
+    """The Event with a real Twin through the adapter (see the module doc)."""
+
+    TITLE = "EVENT"
+    STAGE = pygame.Rect(0, 0, 232, 150)
+
+    def setup(self, **kwargs):
+        self.GRID_RECT = GRID_TALL
+        super().setup(**kwargs)
+
+    def make_core(self, proxy, change_view, selected_pets=None, event_module=None, **_ignored):
+        from scenes.connect_views import dcom_view
+        self.module_name = event_module
+        return dcom_view.DComView(proxy, change_view, selected_pets=selected_pets, event_module=event_module)
+
+    # what the old view's tests and the scene browser reach
+    @property
+    def selected_pets(self):
+        return self.core.selected_pets
+
+    def _on_start(self, card=None):
+        """The grid's START (a tile pressed), or a direct call: we start the
+        Event."""
+        if card is not None:
+            return super()._on_start(card)
+        return self.core._on_start()
+
+    # ------------------------------------------------------------ the core's state
+    def _adapters(self):
+        """The adapters to pick from (the core's menu is open), else []."""
+        if self.core.device_menu is None:
+            return []
+        return [desc for _port, desc in self.core.discovered_devices][:4]
+
+    def _state(self):
+        core = self.core
+        if core.communicating:
+            return "waiting"
+        if self._adapters():
+            return "adapters"
+        if core.phase == "device_list":
+            return "no_adapter"
+        return "over"
+
+    def shape(self):
+        core = self.core
+        return (self._state(), enabled(core.start_button), shown(core.start_button), text_of(core.start_button),
+                len(self._adapters()))
+
+    def screen_text(self):
+        return text_of(self.core.status_label) or "Event with a real Twin"
+
+    # ------------------------------------------------------------ tiles
+    def layout(self):
+        state = self._state()
+        if state == "adapters":
+            rows = [(f"adapter:{i}", pygame.Rect(0, i * 34, 232, 32)) for i in range(len(self._adapters()))]
+            return rows + [("cancel", pygame.Rect(0, 154, 232, 40))]
+        if state == "waiting" and shown(self.core.start_button):
+            return [("start", pygame.Rect(0, 154, 114, 40)), ("cancel", pygame.Rect(118, 154, 114, 40))]
+        if state in ("no_adapter", "over"):
+            return [("retry", pygame.Rect(0, 154, 114, 40)), ("cancel", pygame.Rect(118, 154, 114, 40))]
+        return [("cancel", pygame.Rect(0, 154, 232, 40))]
+
+    def start_focus(self):
+        keys = [k for k, _r in self.layout()]
+        return "start" if "start" in keys else keys[0]
+
+    def _word_card(self, key, size, word, description, gold=False, off=None):
+        palette = self.palette
+
+        def paint(lit):
+            def draw(s):
+                if gold:
+                    _title(s, word, (size[0] // 2 - _fonts()[0].size(word)[0] // 2, size[1] // 2 - 9),
+                           (130, 120, 125) if off else (GOLD if lit else palette["text"]))
+                else:
+                    text = _text(word, palette["highlight"] if lit else palette["text"])
+                    s.blit(text, (size[0] // 2 - text.get_width() // 2, size[1] // 2 - text.get_height() // 2))
+            return _picture(size, draw)
+        if gold:
+            card = Card(key, word, paint(False), paint(True), off or description,
+                        plate=gold_plate(palette, disabled=bool(off)), art_box=True)
+        else:
+            card = Card(key, word, paint(False), paint(True), off or description, art_box=True)
+        card.refusal = off
+        return card
+
+    def card(self, key, size):
+        core = self.core
+        if key == "start":
+            word = text_of(core.start_button) or "START"
+            off = None if enabled(core.start_button) else "The Twin is answering..."
+            return self._word_card(key, size, word, "We start the Event: then the Twin answers", gold=True,
+                                   off=off)
+        if key == "retry":
+            word = "RETRY" if self._state() == "no_adapter" else "TRY AGAIN"
+            return self._word_card(key, size, word, "Look for the adapter again" if word == "RETRY"
+                                   else "Open the link once more", gold=True)
+        if key.startswith("adapter:"):
+            desc = self._adapters()[int(key.split(":")[1])]
+            return self._word_card(key, size, desc[:28], f"{desc}: A links through it")
+        word = "CANCEL" if core.communicating else "BACK"
+        return self._word_card(key, size, word, "Stops the link (nothing happens)" if word == "CANCEL"
+                               else "Back to EVENT")
+
+    def act(self, key):
+        core = self.core
+        if key == "start":
+            core._on_start()
+        elif key == "cancel":
+            core._on_cancel()
+        elif key == "retry":
+            runtime_globals.game_sound.play("menu")
+            if self._state() == "no_adapter":
+                core._start_dcom_scan()
+            else:
+                self.change_view("event_link", selected_pets=list(core.selected_pets),
+                                 event_module=self.module_name)
+        elif key.startswith("adapter:"):
+            runtime_globals.game_sound.play("menu")
+            core._on_device_select(int(key.split(":")[1]))
+
+    def on_back(self):
+        self.core._on_cancel()
+        return True
+
+    # ------------------------------------------------------------ the stage
+    def decor(self, canvas, x, ms):
+        core = self.core
+        palette = self.palette
+        state = self._state()
+        if state == "adapters":
+            return
+        r = self.STAGE.move(x, 0)
+        key = ("stage", r.size)
+        if key not in self._cache:
+            colors = _plate_colors(palette, fill=_mix(palette["panel_shadow"], (0, 0, 0), 0.25))
+            self._cache[key] = pixel_art.bevel_shape(r.w, r.h, colors, left="point", right="point", cut=6)
+        canvas.blit(self._cache[key], r)
+        waiting = core.communicating
+        if waiting:
+            lines = ("PICK EVENT", "ON THE TWIN")
+        else:
+            lines = {"no_adapter": ("NO ADAPTER",), "over": ("NO ANSWER",)}.get(state, ())
+        for i, line in enumerate(lines):
+            width = _fonts()[0].size(line)[0]
+            _title(canvas, line, (r.centerx - width // 2, r.y + 6 + i * 17), GOLD)
+        pet = core.pet
+        art = pet_art(pet, idle_frame(ms), 48, flip=True) if pet is not None else None
+        if art is not None:
+            canvas.blit(art, (r.x + 14, r.y + 46))
+        # The real Twin, as high as our Digimon stands (owner, 2026-11-24)
+        twin = device_art("TWIN", 3)
+        tx, ty = r.right - 20 - twin.get_width(), r.y + 46
+        canvas.blit(twin, (tx, ty))
+        if waiting:
+            # the data: a packet at a time, across and back (slow, single dots)
+            period = 1200
+            n = (ms // period) % 8
+            k = (ms % period) / period
+            going = n % 2 == 0
+            x0, x1 = r.x + 70, tx - 10
+            px = int(x0 + (x1 - x0) * (k if going else 1 - k))
+            for i in range(4):
+                canvas.fill(GOLD if going else BLUE, (px - i * 4 * (1 if going else -1), r.y + 70, 2, 2))
+            from scenes.connect_views import dcom_view
+            left = max(0, int(dcom_view.COMM_TIMEOUT_SECONDS - (dcom_view.time.time() - core.comm_start_time)))
+            seconds = _text(f"{left}s", palette["highlight"])
+            canvas.blit(seconds, (r.centerx - seconds.get_width() // 2, r.y + 100))
+            bar = pygame.Rect(r.x + 30, r.y + 114, r.w - 60, 3)
+            canvas.fill(palette["panel"], bar)
+            canvas.fill(GOLD, (bar.x, bar.y, int(bar.w * left / dcom_view.COMM_TIMEOUT_SECONDS), 3))
+        status = text_of(core.status_label)
+        for i, line in enumerate(wrap(status, r.w - 16)[:2]):
+            text = _text(line, palette["text"])
+            canvas.blit(text, (r.centerx - text.get_width() // 2, r.bottom - 28 + i * 12))

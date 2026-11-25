@@ -2,16 +2,16 @@
 Skip Overlay
 =============
 
-Tiny touch-only "SKIP" pill that scenes can draw in the top-right
-corner without standing up a full UIManager.  Used by SceneBoot and
-SceneTutorial so touchscreen players have an obvious way to advance
-past the splash / step-by-step lesson.
+Tiny "SKIP" pill that scenes can draw in the top-right corner without
+standing up a full UIManager.  Used by SceneTutorial so every player has an
+obvious way past the step-by-step lesson.
 
-The overlay is positioned below the main-game menu icon strip so it
-doesn't cover up tutorial highlights that live near the top of the
-screen, and it is only visible / clickable when
-``runtime_globals.INPUT_MODE == TOUCH_MODE`` (or IS_ANDROID) — on
-keyboard / mouse / GPIO setups it draws nothing and consumes nothing.
+The pill sits inside the 240 square (centred on wide screens like the UI)
+below the frame's title bar and the main game's top icon row, so it covers
+neither the frame (title, BACK, EXIT) nor the tutorial's highlights near
+the top of the screen. It shows in every input mode: in mouse and touch
+mode it reads "SKIP" and a click or tap on it skips; with buttons
+(keyboard, gamepad, GPIO) it names the button, "START: SKIP".
 
 Usage:
 
@@ -32,58 +32,79 @@ import pygame
 from core import runtime_globals
 
 
-# Base position in 240x240 coordinates — top-right but well below the
-# main-game top icon row (~y=10..25) so it doesn't overlap.
-_BASE_X = 200
+# Base place in the 240 square: the right edge, and below the main game's
+# top icon row (~y=10..25) and the frame's title bar (0-20).
+_BASE_RIGHT = 236
 _BASE_Y = 40
 _BASE_W = 36
 _BASE_H = 18
+#: Room left and right of the label (1x)
+_PAD = 5
 
 
 class SkipOverlay:
-    def __init__(self, on_skip, label: str = "SKIP"):
+    def __init__(self, on_skip, label: str = "SKIP", button: str = "START"):
         self.on_skip = on_skip
         self.label = label
+        #: The button that skips, named on the pill when buttons play
+        self.button = button
 
     @staticmethod
-    def _is_touch() -> bool:
+    def _is_pointer() -> bool:
         return (
             runtime_globals.IS_ANDROID
-            or runtime_globals.INPUT_MODE == runtime_globals.TOUCH_MODE
+            or runtime_globals.INPUT_MODE in (runtime_globals.TOUCH_MODE, runtime_globals.MOUSE_MODE)
         )
+
+    def shown(self) -> bool:
+        """Whether the pill is on screen: in every input mode."""
+        return True
+
+    def text(self) -> str:
+        """What the pill reads: the button that skips when buttons play."""
+        if self._is_pointer() or not self.button:
+            return self.label
+        return f"{self.button}: {self.label}"
+
+    @staticmethod
+    def _square():
+        """(scale, x, y) of the UI's 240 square on the screen (integer
+        scale, centred: as UIManager places the frame)."""
+        w, h = runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT
+        scale = max(1, min(w, h) // 240)
+        return scale, (w - 240 * scale) // 2, (h - 240 * scale) // 2
+
+    def _font(self):
+        from utils.asset_utils import font_load
+        scale = self._square()[0]
+        return font_load(None, max(10, int(11 * scale)))
 
     def _rect(self):
-        scale = runtime_globals.UI_SCALE or 1
-        return pygame.Rect(
-            int(_BASE_X * scale),
-            int(_BASE_Y * scale),
-            int(_BASE_W * scale),
-            int(_BASE_H * scale),
-        )
+        scale, x0, y0 = self._square()
+        width = max(_BASE_W * scale, self._font().size(self.text())[0] + 2 * _PAD * scale)
+        right = x0 + _BASE_RIGHT * scale
+        return pygame.Rect(right - width, y0 + _BASE_Y * scale, width, _BASE_H * scale)
 
     def draw(self, surface: pygame.Surface) -> None:
-        if not self._is_touch():
+        if not self.shown():
             return
         rect = self._rect()
+        scale = self._square()[0]
         # Translucent pill so it sits over any backdrop without dominating
         pill = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
         pygame.draw.rect(pill, (0, 0, 0, 170), pill.get_rect(),
                          border_radius=int(rect.height // 2))
         pygame.draw.rect(pill, (240, 240, 240, 220), pill.get_rect(),
-                         width=max(1, int(runtime_globals.UI_SCALE)),
-                         border_radius=int(rect.height // 2))
+                         width=scale, border_radius=int(rect.height // 2))
         surface.blit(pill, rect.topleft)
 
-        font_size = max(10, int(11 * runtime_globals.UI_SCALE))
-        from utils.asset_utils import font_load
-        font = font_load(None, font_size)
-        text = font.render(self.label, True, (240, 240, 240))
+        text = self._font().render(self.text(), True, (240, 240, 240))
         text_rect = text.get_rect(center=rect.center)
         surface.blit(text, text_rect)
 
     def handle_event(self, event) -> bool:
         """Consume an LCLICK / TAP inside the pill; return True if so."""
-        if not self._is_touch():
+        if not self.shown():
             return False
         if not isinstance(event, tuple) or len(event) != 2:
             return False

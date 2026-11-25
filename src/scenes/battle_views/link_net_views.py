@@ -19,12 +19,13 @@ handshake: lan_battle.Session).
 import pygame
 
 from core import game_globals, runtime_globals
-from scenes.battle_views.link_common import (BLUE, GOLD, GREEN, GRID, GRID_TALL, RED, Card, PickStrip, _fonts, _mix,
-                                             _picture, _plate_colors, _text, _title, arrows, battle_reason,
-                                             device_art, glyph, gold_plate, idle_frame, lamp, pet_art, radar,
-                                             wrap)
+from scenes.battle_views.link_common import (BLUE, GREEN, GRID, GRID_TALL, RED, Card, PickStrip, arrows,
+                                             battle_reason, device_art, glyph, gold_plate, idle_frame, lamp, pet_art,
+                                             radar, wrap)
 from scenes.battle_views.link_core import CoreScreen, enabled, shown, text_of
 from scenes.battle_views.link_device_views import _panel, _swords, link_art
+from ui.battle_kit import (GOLD, fonts as _fonts, mix as _mix, picture as _picture, plate_colors as _plate_colors,
+                           text as _text, title as _title)
 from ui import pixel_art
 
 

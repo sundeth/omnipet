@@ -164,24 +164,12 @@ class SceneTraining(BaseScene):
         gameplay_id = TRAINING_GAMEPLAY_IDS.get(key)
         return bool(gameplay_id) and game_globals.purchases.owns_gameplay(gameplay_id)
 
-    def _art(self, decorators, label, lit):
-        """A card's art (MinigameGrid.ART square): its decorators' sprites in
-        layers (lit: the _Highlight ones), or its label when they are not drawn."""
-        layers = []
-        for name in decorators:
-            sprite = pixel_art.base_sprite(f"Training_{name}_Highlight" if lit else f"Training_{name}")
-            if sprite is None and lit:
-                sprite = pixel_art.base_sprite(f"Training_{name}")
-            if sprite is None:
-                layers = []
-                break
-            layers.append(sprite)
+    def _art(self, label, lit):
+        """A card's art (MinigameGrid.ART square) when its minigame has no
+        icon strip: its label. Every minigame has a strip (``_animate``); the
+        old static tiles (assets/ui/training/) are gone (2026-11-24)."""
         size = MinigameGrid.ART
         out = pygame.Surface((size, size), pygame.SRCALPHA)
-        if layers:
-            for sprite in layers:
-                out.blit(sprite, ((size - sprite.get_width()) // 2, (size - sprite.get_height()) // 2))
-            return out
         palette = scene_palette(self.THEME, self.ui_manager.get_theme_colors())
         color = palette["highlight"] if lit else palette["title"]
         font = base_font(TEXT_FONT, 16)
@@ -219,10 +207,9 @@ class SceneTraining(BaseScene):
         cards, rest = [], []
         for key in ordered:
             spec = TRAINING_MODES[key]
-            decorators = list(spec["decorators"]) + (["Xai_%d" % game_globals.xai] if key == "excite" else [])
             pets = players(spec)
-            card = Card(key, spec["name"], self._art(decorators, spec.get("label"), False),
-                        self._art(decorators, spec.get("label"), True), CARD_TEXT.get(key, ""),
+            card = Card(key, spec["name"], self._art(spec.get("label"), False),
+                        self._art(spec.get("label"), True), CARD_TEXT.get(key, ""),
                         featured=bool(pets), pets=pets)
             (cards if pets else rest).append(card)
         ic_party = [pet for pet in party if is_ic_native(pet)]
@@ -231,8 +218,8 @@ class SceneTraining(BaseScene):
             for key, spec in BONUS_MODES.items():
                 if spec["cls"] is None:
                     continue
-                cards.append(Card(key, spec["name"], self._art(spec["decorators"], spec.get("label"), False),
-                                  self._art(spec["decorators"], spec.get("label"), True),
+                cards.append(Card(key, spec["name"], self._art(spec.get("label"), False),
+                                  self._art(spec.get("label"), True),
                                   CARD_TEXT.get(key, ""), featured=True, pets=ic_party))
         random_card = Card("random", "Random", self._random_art(False), self._random_art(True),
                            CARD_TEXT["random"])

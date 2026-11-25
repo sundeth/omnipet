@@ -1,4 +1,3 @@
-import hashlib
 import os
 import pygame
 import time
@@ -9,14 +8,6 @@ from utils.asset_utils import image_load, resolve_path
 from utils.module_utils import get_module
 
 shadow_cache = {}  # {id(surface): shadow_surface} — validated by size on retrieval
-
-def get_surface_hash(surface):
-    """Generate a hash using the surface's memory address (instant, unique per object).
-    
-    Note: This uses object identity rather than content comparison. Since game sprites
-    are loaded once and reused, this is much faster than MD5 hashing pixel data.
-    """
-    return id(surface)
 
 def get_shadow(sprite, shadow_color=(0, 0, 0, 100)):
     """Return a darkened copy of sprite, cached by object identity.
@@ -125,20 +116,6 @@ def sprite_load_percent(path, percent=100, keep_proportion=True, base_on="height
         else:
             new_w = target
             new_h = orig_h
-    return pygame.transform.scale(img, (new_w, new_h))
-
-def sprite_load_percent_wh(path, percent_w=100, percent_h=100, keep_proportion=True):
-    img = image_load(path).convert_alpha()
-    orig_w, orig_h = img.get_size()
-    target_w = int(runtime_globals.SCREEN_WIDTH * (percent_w / 100.0))
-    target_h = int(runtime_globals.SCREEN_HEIGHT * (percent_h / 100.0))
-    if keep_proportion:
-        scale_factor = min(target_w / orig_w, target_h / orig_h)
-        new_w = int(orig_w * scale_factor)
-        new_h = int(orig_h * scale_factor)
-    else:
-        new_w = target_w
-        new_h = target_h
     return pygame.transform.scale(img, (new_w, new_h))
 
 class LazySpriteFolder:

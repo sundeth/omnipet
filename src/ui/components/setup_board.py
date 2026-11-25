@@ -20,7 +20,7 @@ from core import constants
 from ui import frame_fields, library_kit as kit
 from ui import pixel_art, press
 from ui.components.component import UIComponent
-from ui.scene_palette import scene_palette
+from ui.scene_palette import TITLE_COLORS, scene_palette
 from ui.ui_constants import TITLE_FONT
 from utils.asset_utils import base_font, image_load
 
@@ -28,16 +28,20 @@ STEPS = ("WELCOME", "CONTROLS", "SCREEN", "MODE", "ACCOUNT")
 STEP_OF = {"welcome": 0, "input_intro": 1, "input_detect": 1, "input_mapping": 1, "input_complete": 1,
            "graphics_test": 2, "graphics_confirm": 2, "game_mode": 3, "account_select": 4}
 
-LOGO_240 = "assets/brand/omnipet_logo_240.png"
+LOGO_240 = "assets/brand/omnipet_logo_1x.png"
 #: The graphics step's preview: the test's twelve sprites, as hearts at the
 #: art's own 24 px (the test's canvas is hidden and can be any size)
 PREVIEW_HEART = "assets/pet/heart_full.png"
 PREVIEW_COUNT = 12
-#: In the logo's 240 px picture: the word OMNIPET and the rule under it
-WORD_RECT, RULE_RECT = (77, 148, 87, 18), (77, 168, 87, 5)
+#: In the logo's 240 px picture (the owner's drawing of 2026-11-24): the word
+#: OMNIPET and the rule under it, each with its shadow
+WORD_RECT, RULE_RECT = (77, 148, 88, 18), (77, 168, 87, 6)
 
 WHITE = (255, 255, 255)
 DONE = (150, 205, 235)
+#: The game modes' names (owner, 2026-11-24: "more clear"): the frame's bright
+#: yellow, apart from the white text under them on the blue plates
+MODE_NAME = TITLE_COLORS["YELLOW_BRIGHT"]
 SHADE = (10, 52, 92)
 
 MODES = (("PROGRESSION MODE", "Allows access to the Arena and the entire Shop, accumulate Coins by playing the "
@@ -251,7 +255,7 @@ class ModeChooser(UIComponent):
                 r = pygame.Rect(self.PLATES[i]).move(int((1 - grow) * 8), 0)
                 lit = i == self.selected_index
                 kit.plate(canvas, r, P, focused=lit)
-                kit.T(canvas, name, r.x + 6, r.y + 4, P["title"] if lit else P["text"])
+                kit.T(canvas, name, r.x + 6, r.y + 4, MODE_NAME if lit else kit.mix(MODE_NAME, P["panel"], 0.3))
                 for k, line in enumerate(kit.wrap(text, r.w - 12)):
                     kit.T(canvas, line, r.x + 6, r.y + 15 + k * 11, P["text"] if lit else P["dim"])
             dt = 1.0 / max(1, constants.FRAME_RATE)

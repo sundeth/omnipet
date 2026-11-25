@@ -112,10 +112,10 @@ class SceneTutorial:
         # Skip confirmation
         self.skip_requested = False
 
-        # Touch-only SKIP pill — gives finger users a visible way out;
-        # invisible / inert on keyboard / mouse / GPIO devices. It skips as
-        # START does: it used to leave the tutorial's Digimon in the party
-        # and the Tutorial module loaded.
+        # The SKIP pill — a visible way out in every input mode (it names
+        # START when buttons play; a click or a tap on it skips). It skips
+        # as START does: it used to leave the tutorial's Digimon in the
+        # party and the Tutorial module loaded.
         self._skip_overlay = SkipOverlay(on_skip=self.skip_tutorial)
 
         # Build tutorial steps
@@ -834,11 +834,11 @@ class SceneTutorial:
         self.expected_menu_index = 8
 
     def _skip_pill_base(self):
-        """The touch SKIP pill in the embedded scene's base 240 coordinates
+        """The SKIP pill in the embedded scene's base 240 coordinates
         (x, y, right, bottom), or None when it is not shown: a highlight
         stops short of it, or a tap meant for it would skip the tutorial."""
         manager = getattr(self.embedded_scene, "ui_manager", None)
-        if manager is None or not self._skip_overlay._is_touch():
+        if manager is None or not self._skip_overlay.shown():
             return None
         pill = self._skip_overlay._rect()
         scale = manager.ui_scale or 1
@@ -854,7 +854,7 @@ class SceneTutorial:
 
     def _focus_module_shelf(self):
         """Focus on the MODULES shelf inside: the chosen module's card (its
-        GET) and the list under it, below the touch SKIP pill."""
+        GET) and the list under it, below the SKIP pill."""
         pill = self._skip_pill_base()
         below = pill[3] + 6 if pill else None
         self.focus.focus_on(*self._scene_rect("get_goods_rect", below, fallback=(4, 49, 232, 173)))
@@ -893,11 +893,6 @@ class SceneTutorial:
         runtime_globals.game_console.log("[SceneTutorial] Training animation complete!")
         self.notify_action("training_animation_done")
     
-    def _start_training_phase(self):
-        """Start the training phase in embedded scene (legacy callback)."""
-        # This would need integration with the training scene
-        runtime_globals.game_console.log("[SceneTutorial] Starting training phase")
-    
     # =========================================================================
     # EMBEDDED SCENE CONTROL CALLBACKS
     # =========================================================================
@@ -935,11 +930,6 @@ class SceneTutorial:
         """Enable using the second item (vitamin) in inventory scene."""
         if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_use_item'):
             self.embedded_scene.set_allow_use_item(True, callback=self._on_item_used, required_index=1)
-    
-    def _enable_inventory_use_item(self):
-        """Enable using any item in inventory scene (legacy, no index restriction)."""
-        if self.embedded_scene and hasattr(self.embedded_scene, 'set_allow_use_item'):
-            self.embedded_scene.set_allow_use_item(True, callback=self._on_item_used, required_index=None)
     
     def _on_item_used(self):
         """Called when an item is used."""
@@ -1068,12 +1058,6 @@ class SceneTutorial:
         """Mark tutorial as complete and transition to next scene."""
         self.tutorial_complete = True
     
-    def _complete_part1(self):
-        """Complete Part 1 of the tutorial (legacy callback)."""
-        runtime_globals.game_console.log("[SceneTutorial] Part 1 complete")
-        # Continue to Part 2 or end
-        self.tutorial_complete = True
-
     # =========================================================================
     # EMBEDDED SCENE MANAGEMENT
     # =========================================================================
@@ -1326,29 +1310,10 @@ class SceneTutorial:
         # Draw dialog via UI manager (on top)
         self.ui_manager.draw(surface)
         
-        # Draw skip hint (keyboard players see the START hint; touch
-        # players get the SkipOverlay pill below — both are non-blocking).
-        self._draw_skip_hint(surface)
+        # The SKIP pill, in every input mode: "SKIP" to click or tap, "START:
+        # SKIP" with buttons. (A "START to skip tutorial" line drawn by hand
+        # over the title bar and EXIT, from the screen's edge, went before.)
         self._skip_overlay.draw(surface)
-    
-    def _draw_skip_hint(self, surface: pygame.Surface):
-        """Draw the hint to skip the tutorial."""
-        from utils.asset_utils import font_load
-        from ui.ui_constants import TEXT_FONT
-        # The game's own text font at the ordinary size — this used to be
-        # pygame's default face at two thirds of it, and read as noise.
-        # Rendered once per scale, not every frame.
-        cached = getattr(self, "_skip_hint_text", None)
-        if cached is None or cached[0] != self.ui_scale:
-            font = font_load(TEXT_FONT, int(16 * self.ui_scale))
-            cached = (self.ui_scale, font.render("START to skip tutorial", True, (150, 150, 150)))
-            self._skip_hint_text = cached
-        text = cached[1]
-        
-        # Position at top-right
-        x = runtime_globals.SCREEN_WIDTH - text.get_width() - int(5 * self.ui_scale)
-        y = int(2 * self.ui_scale)
-        surface.blit(text, (x, y))
 
     def plays_own_input_sounds(self):
         """A minigame or battle running in the tutorial reads presses as play,
@@ -1358,7 +1323,7 @@ class SceneTutorial:
 
     def handle_event(self, event) -> bool:
         """Handle input events."""
-        # Touch-mode SKIP pill gets first crack at any tap so it can
+        # The SKIP pill gets first crack at any click or tap so it can
         # exit the tutorial without competing with focus / step actions.
         if self._skip_overlay.handle_event(event):
             return True
@@ -1480,13 +1445,6 @@ class SceneTutorial:
         if self.tutorial_module and self.tutorial_module.name in runtime_globals.game_modules:
             del runtime_globals.game_modules[self.tutorial_module.name]
             runtime_globals.game_console.log("[SceneTutorial] Tutorial module removed from game_modules")
-    
-    def _has_user_modules(self) -> bool:
-        """Check if user has any modules installed (excluding Tutorial)."""
-        for module_name in runtime_globals.game_modules:
-            if module_name.lower() != "tutorial":
-                return True
-        return False
     
     def _complete_after_skip(self) -> None:
         """Complete tutorial after skip — route via navigation_utils."""

@@ -55,9 +55,11 @@ import pygame
 from core import constants, game_globals, runtime_globals
 from models import journey as journey_model
 from models.animation import PetFrame
-from scenes.battle_views.battle_tabs_view import (GOLD, KEY, SHADOW, WHITE, AdventureHeader, _mix,
-                                                  _plate_colors, _picture, _sprite_crop, _text, _title, _fonts)
+from scenes.battle_views.battle_tabs_view import AdventureHeader
 from scenes.party_strip import PartyStrip, cost_icon
+from ui.battle_kit import (GOLD, KEY, SHADOW, WHITE, fonts as _fonts, mix as _mix, picture as _picture,
+                           plate_colors as _plate_colors, sprite_crop as _sprite_crop, text as _text,
+                           title as _title)
 from ui import pixel_art
 from ui.components.minigame_grid import Card, MinigameGrid
 from ui.minigame_icons import BATTLE_FOLDER

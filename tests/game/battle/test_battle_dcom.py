@@ -152,7 +152,7 @@ class BattleDCom(unittest.TestCase):
             self.env.tap(game, (rect.centerx, rect.bottom - 6))
             self.assertTrue(self.until(game, lambda: game.scene.current_view_name == "dcom_link"))
             link = game.scene.current_view
-            game.scene.handle_event(("ESC", None)) if link.core.phase == "minigame" else None
+            game.dispatch_input(("B", None)) if link.core.phase == "minigame" else None
             self.until(game, lambda: game.scene.current_view_name != "dcom_link" or link.core.phase == "communicating",
                        60)
             if game.scene.current_view_name == "dcom_link":

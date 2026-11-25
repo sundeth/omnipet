@@ -10,8 +10,12 @@ LEFT/RIGHT change a value, A changes it forward or opens the row (Change
 Mode, Replay Tutorial, Remap Input, Test Graphics leave for their scenes;
 Window Size and Backgrounds open here). B steps back to the sections.
 
-No label is cut (owner, 2026-11-20): the sections' column fits "Backgrounds"
-and a row fits "Evolution Music" beside its value and both arrows.
+No label is cut (owner, 2026-11-20): the sections' column fits "Backgrounds".
+A row whose label and "< value >" do not fit side by side (Evolution Music
+and Flashy Effects with OFF; the audit of 2026-11-24 found the arrow over
+"Evolution Music"'s c) takes two lines: the label, then the value and its
+arrows at the right. A toggle is measured with OFF, its wider value, so it
+does not change height when it is switched.
 """
 import pygame
 
@@ -26,6 +30,23 @@ NOTES = {"background": "The main screen's background",
 
 class SettingsPane(Pane):
     COL = 84                 # the sections' column: the longest name whole
+    ROW_H, TALL_H, ROW_GAP = 19, 31, 3     # a row, a row of two lines, between them
+    ARROW_W = 11
+
+    def _value_w(self, row):
+        """The room a row's value takes: its own, or OFF's for a toggle."""
+        width = kit.twidth(str(row["get"]()))
+        if row.get("type") == "toggle":
+            width = max(width, kit.twidth("OFF"), kit.twidth("ON"))
+        return width
+
+    def _tall(self, row, w):
+        """Whether *row* needs two lines: its label, the value and both
+        arrows do not fit side by side in *w*."""
+        if not row.get("get"):
+            return False
+        need = 5 + kit.twidth(row["label"]) + 3 + self.ARROW_W + 2 + self._value_w(row) + 2 + self.ARROW_W + 2
+        return need > w
 
     def __init__(self, view):
         super().__init__(view)
@@ -281,8 +302,11 @@ class SettingsPane(Pane):
                 kit.T(canvas, line, r.x + 8, r.y + 9 + n * (kit.cap_height() + 4), P["text"])
             b = kit.chip(canvas, P, r.x + 8, r.bottom + 6, "OPEN", width=52, lit=active and self.col == 0)
             self.hit(b, lambda: self.activate(sec["key"]))
+        top = oy
         for n, row in enumerate(sec["rows"]):
-            home = pygame.Rect(x0, oy + n * 22, w, 19)
+            tall = self._tall(row, w)
+            home = pygame.Rect(x0, top, w, self.TALL_H if tall else self.ROW_H)
+            top = home.bottom + self.ROW_GAP
             focused = active and self.col == 1 and n == self.opt
             enabled = row.get("enabled", True)
             r = kit.plate(canvas, home.move(slide + (self.shake() if focused else 0), 0), P, cut=3, dim=not enabled,
@@ -291,13 +315,16 @@ class SettingsPane(Pane):
             if row.get("get"):
                 value = str(row["get"]())
                 # < value >: both arrows always there, each its own button
-                # (owner, 2026-11-20: "no obvious way to decrease")
-                vw = kit.twidth(value)
-                # tight to the edge: "Flashy Effects" keeps its whole label beside < ON >
-                kit.T(canvas, value, r.right - 15, r.y + 6, P["title"], "r")
-                less = kit.arrow_button(canvas, P, pygame.Rect(r.right - 15 - vw - 13, r.y + 3, 11, 13), -1,
+                # (owner, 2026-11-20: "no obvious way to decrease"); the
+                # value's room is the row's widest (a toggle's OFF), so the
+                # arrows stay put when it changes; a tall row has them under
+                # its label
+                vw = self._value_w(row)
+                vy = r.y + (15 if tall else 3)
+                kit.T(canvas, value, r.right - 15 - (vw - kit.twidth(value)) // 2, vy + 3, P["title"], "r")
+                less = kit.arrow_button(canvas, P, pygame.Rect(r.right - 15 - vw - 13, vy, self.ARROW_W, 13), -1,
                                         lit=focused, dim=not enabled)
-                more = kit.arrow_button(canvas, P, pygame.Rect(r.right - 13, r.y + 3, 11, 13), 1,
+                more = kit.arrow_button(canvas, P, pygame.Rect(r.right - 13, vy, self.ARROW_W, 13), 1,
                                         lit=focused, dim=not enabled)
                 self.hit(home, lambda n=n: self.go_row(n), lambda n=n: self.go_row(n), press=False, wait=False)
                 self.hit(pygame.Rect(less.right, home.y, vw // 2 + 2, home.h), lambda: self.change(-1),

@@ -68,6 +68,18 @@ WAIT_ACTION = ("wait", 900, "wait 30 s")
 #: Longest input sequence tried, whatever the screen count.
 MAX_PATH = 16
 SIGNATURE_ATTRS = ("current_view_name", "phase", "mode", "current_phase", "stage_name")
+#: The button families: the six actions, in keyboard mode, in GPIO mode (the
+#: GamePi: text fields show the on-screen keyboard, driven by the arrows)
+#: and from a gamepad (keyboard mode, no physical keyboard to type with)
+BUTTON_MODES = ("keyboard", "gpio", "gamepad")
+MODES = BUTTON_MODES + ("touch",)
+#: A crawl that reaches fewer distinct screens than this share of the last
+#: recorded pass (same fixture, mode and resolution) fails: a settle that
+#: stopped too early, or a menu that stopped opening, looked "complete"
+#: before (2026-11-24: 2 screens against 21).
+SHRINK_FAIL = 0.6
+#: The record of the last passes' screen counts, beside the reports.
+COUNTS_FILE = os.path.join(REPORTS, "menu_crawl_counts.json")
 
 
 # ---------------------------------------------------------------- one crawl
@@ -86,7 +98,7 @@ class Crawler:
         self.fixture = fixture
         rg = self.env.rg
         self.mode = mode
-        self.input_mode = rg.KEYBOARD_MODE if mode == "keyboard" else rg.TOUCH_MODE
+        self.input_mode = input_mode_of(rg, mode)
         self.start, self.depth, self.max_states = start, depth, max_states
         self.deadline = time.time() + time_budget
         self.screens = {}            # signature -> {"path", "label", checks...}
@@ -127,7 +139,7 @@ class Crawler:
         # a battle or minigame in play is a new state each time it moves on
         if game._scene_plays_own_input_sounds():
             sig.append("progress:" + "|".join(progress_marker(game)))
-        if self.mode == "keyboard":
+        if self.mode in BUTTON_MODES:
             focused = [comp_key(c)
                        for c in focusables(scene) if getattr(c, "focused", False)]
             sig.append(",".join(focused))
@@ -139,7 +151,7 @@ class Crawler:
         """Every place worth tapping on this screen (keyboard mode: the six actions)."""
         # A minigame or battle in play moves on by itself: let it run.
         waits = [WAIT_ACTION] if game._scene_plays_own_input_sounds() else []
-        if self.mode == "keyboard":
+        if self.mode in BUTTON_MODES:
             return [("key", k) for k in KEYS] + waits
         from harness import managers
         w, h = self.env.w, self.env.h
@@ -215,6 +227,10 @@ class Crawler:
         return True
 
     def _settle_frames(self, game, first=0):
+        """Frames until the screen stops changing. A press still waiting to
+        act (ui.press: the main menu's icons open their scene 12 frames
+        after the input) is not a still screen: it is waited for first."""
+        from harness import press_pending
         env = self.env
         done = first
         last = self.label(game)
@@ -224,7 +240,7 @@ class Crawler:
             if self.online:
                 time.sleep(ONLINE_WAIT)       # views update from request threads
             now = self.label(game)
-            if now == last and done >= FRAMES_PER_STEP:
+            if now == last and done >= FRAMES_PER_STEP and not press_pending(game.scene):
                 return
             last = now
 
@@ -417,6 +433,50 @@ class Crawler:
                 "unexplored": sorted(set(unexplored)), "findings": self.findings}
 
 
+def input_mode_of(rg, mode):
+    """The game's input mode for a crawl family (harness.GAMEPAD: keyboard
+    mode, the buttons from a gamepad)."""
+    from harness import GAMEPAD
+    return {"keyboard": rg.KEYBOARD_MODE, "gpio": rg.GPIO_MODE, "gamepad": GAMEPAD,
+            "mouse": rg.MOUSE_MODE, "touch": rg.TOUCH_MODE}[mode]
+
+
+def count_key(result):
+    return f"{result.get('fixture', 'default')}/{result['mode']}/{result['res']}"
+
+
+def shrink_check(results, path=COUNTS_FILE):
+    """Compare each crawl's distinct screens with the last recorded pass;
+    a crawl that reaches fewer than SHRINK_FAIL of them gets a "shrunk"
+    finding (and fails the run). The record keeps the count of each crawl
+    that did not shrink: a shrunk pass never lowers the bar."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        record = {}
+    for r in results:
+        key, count = count_key(r), len(r.get("labels", []))
+        before = record.get(key, {}).get("screens")
+        r["screens_before"] = before
+        if before and count < SHRINK_FAIL * before:
+            r["complete"] = False
+            r["findings"].append({"mode": r["mode"], "kind": "shrunk", "screen": "(crawl)", "action": None,
+                                  "detail": f"{count} distinct screens, against {before} in the last recorded pass "
+                                            f"({os.path.relpath(path, ROOT)}); a settle that stops before a press "
+                                            f"acts, or a menu that no longer opens",
+                                  "path": [], "trace": None})
+        elif count:
+            record[key] = {"screens": count, "date": time.strftime("%Y-%m-%d %H:%M")}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=1, sort_keys=True)
+    except OSError:
+        pass
+    return [r for r in results if any(f["kind"] == "shrunk" for f in r["findings"])]
+
+
 def highlighted_in_touch(env, scene):
     """Components that draw a focus or hover highlight in touch mode (UI-02).
 
@@ -595,7 +655,8 @@ def markdown(results):
     for r in results:
         lines.append(f"- **{r['mode']}**, fixture `{r.get('fixture', 'default')}`, from `{r['start']}` at {r['res']}: "
                      f"{len(r['labels'])} distinct screens ({len(r['screens'])} states), {r['replays']} replays, "
-                     f"{'complete' if r['complete'] else 'stopped at the depth/state/time limit'}")
+                     f"{'complete' if r['complete'] else 'stopped at the depth/state/time limit'}"
+                     + (f" (last recorded pass: {r['screens_before']})" if r.get("screens_before") else ""))
     fixtures = list(dict.fromkeys(r.get("fixture", "default") for r in results))
     lines += ["", "## Reachability by input (UI-01)", ""]
     for fx in fixtures:
@@ -621,7 +682,8 @@ def markdown(results):
     timed = sorted({d for r in results for d in r.get("timed_exits", [])})
     if timed:
         lines += ["", "Screens that end on their own or after repeated taps within 60 s (not dead ends): " + ", ".join(timed)]
-    kinds = [("crash", "Crashes (UI-10)"), ("logged", "Exceptions caught and logged (UI-10)"),
+    kinds = [("shrunk", "Far fewer screens than the last recorded pass"),
+             ("crash", "Crashes (UI-10)"), ("logged", "Exceptions caught and logged (UI-10)"),
              ("replay", "Paths that did not replay"), ("harness", "Harness problems"),
              ("paint", "Unpainted canvas (UI-05)"),
              ("bounds", "Off canvas / outside the square (UI-03, UI-07)"),
@@ -657,7 +719,10 @@ def markdown(results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", nargs="*", default=["keyboard", "touch"], choices=["keyboard", "touch"])
+    ap.add_argument("--mode", nargs="*", default=["keyboard", "touch"], choices=list(MODES),
+                    help="input families (gpio: the GamePi's buttons; gamepad: keyboard mode without a keyboard)")
+    ap.add_argument("--no-record", action="store_true",
+                    help="neither compare with nor update the screen counts of the last pass")
     ap.add_argument("--fixture", nargs="*", default=["default"],
                     help="starting states (harness.FIXTURES), or 'all'")
     ap.add_argument("--start", help="start scene; default: the main game, egg selection for 'empty'")
@@ -708,6 +773,7 @@ def main():
                                           "detail": f"crawler process died: exit {p.returncode}", "path": [],
                                           "trace": log[-3000:]}]})
     results.sort(key=lambda r: (fixtures.index(r.get("fixture", "default")), r["mode"]))
+    shrunk = [] if args.no_record else shrink_check(results)
     for r in results:
         counts = collections.Counter(f["kind"] for f in r["findings"])
         print(f"{r.get('fixture', 'default'):8} {r['mode']:8} {len(r['labels']):3} screens, {len(r['screens']):4} states, "
@@ -720,7 +786,9 @@ def main():
         with open(args.md, "w", encoding="utf-8") as fh:
             fh.write(markdown(results))
     bad = sum(1 for r in results for f in r["findings"] if f["kind"] in ("crash", "replay"))
-    sys.exit(1 if bad else 0)
+    for r in shrunk:
+        print(f"SHRUNK: {count_key(r)}: {len(r['labels'])} screens, against {r['screens_before']} last time")
+    sys.exit(1 if bad or shrunk else 0)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ import threading
 
 from ui.windows.window_background import WindowBackground
 from core import game_globals, runtime_globals
-import core.constants as constants
 from utils.data_compat import availability as read_availability
 from utils.module_utils import get_module
 from utils.pet_utils import fix_positions_for_current_resolution
@@ -28,10 +27,12 @@ from utils.pygame_utils import blit_with_cache, rle_accelerate
 from utils.scene_utils import change_scene
 from utils import navigation_utils
 
-#: The logo at the game's base size, each block of the 960 px file its
-#: commonest colour (utilities/claude/build_logo_240_20261121.py): the file is
-#: not on a clean grid, so reducing it directly loses detail or blurs it.
-LOGO_240_PATH = "assets/brand/omnipet_logo_240.png"
+#: The logo at the game's base size, one pixel per dot: the owner's 240 px
+#: drawing (2026-11-24, utilities/claude/ui_rework/module_artwork/omnipet_logo.png,
+#: its few half-transparent edge pixels made whole). Only ever drawn at whole
+#: multiples, so the dots of the face's mouth never touch; the 960 px file is
+#: not on a clean grid and is no longer drawn.
+LOGO_240_PATH = "assets/brand/omnipet_logo_1x.png"
 #: The status band along the bottom (1x): the frame's description bar, and a
 #: progress line on top of it while the sprites update.
 BAND_HEIGHT = 13
@@ -141,25 +142,17 @@ class SceneBoot:
 
     @staticmethod
     def _load_logo() -> pygame.Surface:
-        """The logo fitted to the screen's shorter side at a whole multiple:
-        of the 960 px file on a screen that large, else of its 240 px
-        reduction. Encoded: on the Pi, blending a 240 px alpha picture costs
-        about 17 ms, and this one is drawn every frame."""
+        """The 240 px logo at the largest whole multiple that fits the screen's
+        shorter side (1x at 240 and 320x240, 2x at 480, 3x at 720, 4x at 960).
+        Encoded: on the Pi, blending a 240 px alpha picture costs about 17 ms,
+        and this one is drawn every frame."""
         side = min(runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT)
-        picture = None
-        if side >= 960:
-            art = image_load(constants.OMNIPET_LOGO_PATH).convert_alpha()
-            whole = side // art.get_width()
+        art = image_load(LOGO_240_PATH).convert_alpha()
+        whole = side // art.get_width()
+        if whole >= 1:
             picture = pygame.transform.scale(art, (art.get_width() * whole, art.get_height() * whole))
-        elif side >= 240:
-            try:
-                art = image_load(LOGO_240_PATH).convert_alpha()
-                whole = side // art.get_width()
-                picture = pygame.transform.scale(art, (art.get_width() * whole, art.get_height() * whole))
-            except (pygame.error, OSError) as exc:
-                runtime_globals.game_console.log(f"[SceneBoot] {LOGO_240_PATH}: {exc}")
-        if picture is None:
-            art = image_load(constants.OMNIPET_LOGO_PATH).convert_alpha()
+        else:
+            # Smaller than the game's base size: no whole multiple fits
             picture = pygame.transform.smoothscale(art, (side, side))
         return rle_accelerate(picture)
 

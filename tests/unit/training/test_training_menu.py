@@ -242,8 +242,10 @@ class BonusTests(SceneCase):
     Digimon is in the party (owner, 2026-10-06 and 2026-11-07)."""
 
     def test_rpm_uses_its_own_icon(self):
-        self.assertEqual(TRAINING_MODES["rpm"]["decorators"], ["RPM"])
-        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "ui", "training", "rpm.png")))
+        """Its animated icon (the static tiles of assets/ui/training/ went
+        on 2026-11-24)."""
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "ui", "minigame_icons", "rpm.png")))
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "ui", "minigame_icons", "rpm.json")))
 
     def test_the_ic_games_need_an_ic_digimon_in_the_party(self):
         self.party.append(SimpleNamespace(module="DMC", stage=2, state="normal"))

@@ -22,7 +22,8 @@ Rules, each finding (level, path inside the module, reason):
   prefix, day/dusk/night slices and _high, an item's _anim, the _1.._5
   frames of a DigiXros animation, an egg's name for legacy device art), or
   the code asks for it by name (CODE_NAMES; the Event's event_drop_<item
-  sprite> and event_hit_<item sprite>, EVENT_ITEM_ART). Any mention counts,
+  sprite>, event_hit_<item sprite> and event_after_<item sprite>,
+  EVENT_ITEM_ART). Any mention counts,
   so a file this reports is one nothing names;
 * documentation: never (owner, 2026-10-24: "modules should only contain data
   used in game/module editor, no backups, documentation"). The editor's
@@ -76,8 +77,8 @@ CODE_NAMES = {
 }
 #: The Event's art for a Random Feed item, by the item's sprite name:
 #: event_drop_<sprite> (what comes down in its place), event_hit_<sprite>
-#: (what plays where it lands).
-EVENT_ITEM_ART = re.compile(r"event_(drop|hit)_(.+)")
+#: (what plays where it lands), event_after_<sprite> (what is left after it).
+EVENT_ITEM_ART = re.compile(r"event_(drop|hit|after)_(.+)")
 FRAME = re.compile(r"\d+R?\.png")
 ATTACK = re.compile(r"\d+(_dot)?\.png")
 SUFFIXES = re.compile(r"(_high|_day|_dusk|_night|_anim|_dot|_[1-5])$")

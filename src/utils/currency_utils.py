@@ -251,10 +251,6 @@ def party_shops() -> list:
     return shops
 
 
-def any_party_shop() -> bool:
-    return bool(party_shops())
-
-
 def entry_cost(module, area, pets=None, journey=None):
     """``(currency, cost)`` for entering *area* of *journey* (the module's
     first adventure), or ``("", 0)``: the area's `currency` and

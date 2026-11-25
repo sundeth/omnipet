@@ -76,7 +76,7 @@ def load_input_config():
         default_keyboard = {
             "LEFT": "K_LEFT", "RIGHT": "K_RIGHT", "UP": "K_UP", "DOWN": "K_DOWN",
             "A": "K_RETURN", "START": "K_BACKSPACE", "X": "K_LCTRL", "Y": "K_SPACE",
-            "R": "K_LSHIFT", "B": "K_ESCAPE", "SELECT": "K_TAB"
+            "L": "K_PAGEUP", "R": "K_LSHIFT", "B": "K_ESCAPE", "SELECT": "K_TAB"
         }
         
         key_map = {}
@@ -104,6 +104,88 @@ def load_input_config():
         return key_map, reverse_key_map, pin_map, joystick_button_map
 
 
+#: SDL's standard controller parts -> the game's buttons. The face buttons go
+#: by place, as the default map has always had them (the GamePi's and the
+#: SNES's layout: bottom A, right B, left Y, top X), so a pad of any make
+#: plays the same; the shoulders are L / R and so are the triggers.
+SDL_PART_ACTIONS = {
+    "a": "A", "b": "B", "x": "Y", "y": "X",
+    "back": "SELECT", "start": "START",
+    "leftshoulder": "L", "rightshoulder": "R",
+    "lefttrigger": "L", "righttrigger": "R",
+    "dpup": "UP", "dpdown": "DOWN", "dpleft": "LEFT", "dpright": "RIGHT",
+}
+#: How far a trigger (or another axis mapped as a button) goes before it is
+#: pressed, and back under which it is released.
+AXIS_PRESS = 0.5
+AXIS_RELEASE = 0.25
+
+
+def axis_key(axis, sign):
+    """The joystick map's key for an axis pushed one way ("+" or "-"):
+    triggers, and D-pads some pads report as axes past the left stick's."""
+    return f"axis:{int(axis)}{sign}"
+
+
+def joystick_map_from_sdl(mapping):
+    """The game's joystick map for a pad SDL knows (its GameController
+    mapping, a dict or the "guid,name,a:b0,..." string): raw button index ->
+    action, and ``axis_key`` -> action for triggers. A D-pad SDL reports as a
+    hat ("h0.1") is left out: the hat always gives the directions. None when
+    the mapping names none of the face buttons."""
+    if isinstance(mapping, str):
+        parts = [p for p in mapping.split(",") if ":" in p]
+        mapping = dict(p.split(":", 1) for p in parts)
+    if not isinstance(mapping, dict):
+        return None
+    out, taken = {}, set()
+    for part, action in SDL_PART_ACTIONS.items():
+        source = str(mapping.get(part, "")).strip()
+        if not source:
+            continue
+        if source.startswith("b") and source[1:].isdigit():
+            out.setdefault(int(source[1:]), action)
+            taken.add(part)
+            continue
+        sign = "+"
+        if source[:1] in "+-":
+            sign, source = source[0], source[1:]
+        inverted = source.endswith("~")
+        source = source.rstrip("~")
+        if source.startswith("a") and source[1:].isdigit():
+            if inverted:
+                sign = "-" if sign == "+" else "+"
+            axis = int(source[1:])
+            if axis in (0, 1):
+                continue        # the left stick: directions already
+            out.setdefault(axis_key(axis, sign), action)
+            taken.add(part)
+    if not taken & {"a", "b"}:
+        return None
+    return out
+
+
+def sdl_controller_mapping(index):
+    """SDL's GameController mapping of joystick *index* (a dict), or None:
+    no pygame._sdl2, or a pad SDL has no mapping for. The controller is only
+    opened to read it and closed again; its events are switched off (the
+    game reads the raw joystick's)."""
+    try:
+        from pygame._sdl2 import controller  # type: ignore
+        if not controller.get_init():
+            controller.init()
+            controller.set_eventstate(False)
+        if not controller.is_controller(index):
+            return None
+        pad = controller.Controller(index)
+        try:
+            return pad.get_mapping()
+        finally:
+            pad.quit()
+    except Exception:
+        return None
+
+
 def reload_input_mappings(input_manager):
     """Reload input mappings from configuration into an InputManager instance."""
     key_map, reverse_key_map, pin_map, joystick_button_map = load_input_config()
@@ -111,10 +193,10 @@ def reload_input_mappings(input_manager):
     input_manager.reverse_key_map = reverse_key_map
     input_manager.pin_map = pin_map
     input_manager.default_joystick_button_map = joystick_button_map
-    
+
     # Update joystick maps for connected joysticks
     for jid in input_manager.joystick_button_maps:
-        input_manager.joystick_button_maps[jid] = dict(joystick_button_map)
+        input_manager.joystick_button_maps[jid] = input_manager.map_for_joystick(jid)
 
     # GPIO events are mapped by pin when they arrive; a pin the new map adds
     # still needs its Button
@@ -181,13 +263,17 @@ class InputManager:
 
         # We’ll populate per‑joystick button maps after init (allows overrides).
         self.joystick_button_maps = {}  # joy_id -> {button_index: action}
+        self.joystick_indexes = {}      # joy_id -> device index (SDL's mapping)
 
         # --- State tracking sets (GPIO + joystick + mouse unified) ---
         self.just_pressed_gpio = set()
         self.active_gpio_inputs = set()
         self._gpio_last_fire = {}   # action -> timestamp for release-cooldown debounce
 
-        self.joystick_just_pressed = set()
+        #: Directions from a hat or an axis, in the order pressed: no event
+        #: of their own is returned for them (one hat event can press two),
+        #: VirtualPetGame.handle_event hands each to the scene after the event
+        self.joystick_just_pressed = []
         self.joystick_active_inputs = set()
 
         # Track directional states separately so we emit clean changes
@@ -294,6 +380,7 @@ class InputManager:
     def init_joysticks(self):
         self.joysticks = {}
         self.joystick_button_maps.clear()
+        self.joystick_indexes.clear()
         # Guarded: SDL_Init(JOYSTICK) hard-fails in processes without the
         # SDL bootstrap -- treat that as "no joysticks".
         try:
@@ -315,20 +402,49 @@ class InputManager:
                 self.joysticks[jid] = joy
                 self.axis_state[jid] = {"x": 0, "y": 0}
                 self.hat_state[jid] = (0, 0)
-                # Use config mapping for all joysticks by default
-                self.joystick_button_maps[jid] = dict(self.default_joystick_button_map)
+                self.joystick_indexes[jid] = i
+                # The player's mapping, or this pad's own layout (SDL's)
+                # while the mapping is the default one
+                self.joystick_button_maps[jid] = self.map_for_joystick(jid)
 
                 print(f"[Input] Joystick {i} (id={jid}): {name}")
                 print(f"[Input]   Axes={axes} Buttons={buttons} Hats={hats}")
             except Exception as e:
                 print(f"[Input] Failed to init joystick {i}: {e}")
 
+    def pad_default_map(self, jid=None):
+        """The default map for pad *jid*: its layout as SDL knows it (an
+        Xbox-style pad numbers its buttons unlike a PlayStation one), else
+        the default map (PlayStation / SDL GameController numbering)."""
+        from models.game_configuration import GameConfiguration
+        index = self.joystick_indexes.get(jid)
+        if index is not None:
+            derived = joystick_map_from_sdl(sdl_controller_mapping(index))
+            if derived:
+                return derived
+        return dict(GameConfiguration.DEFAULT_JOYSTICK_MAP)
+
+    def map_for_joystick(self, jid):
+        """Pad *jid*'s map: the player's own (Remap Input) when they made
+        one, otherwise the pad's default (pad_default_map)."""
+        from models.game_configuration import GameConfiguration
+        configured = dict(self.default_joystick_button_map)
+        if configured != GameConfiguration.DEFAULT_JOYSTICK_MAP:
+            return configured
+        return self.pad_default_map(jid)
+
+    def _button_map(self, jid):
+        """The map of pad *jid*; a pad not met at start (an event built by a
+        test, a hot-plug not yet seen) takes the configured one."""
+        found = self.joystick_button_maps.get(jid)
+        return found if found is not None else self.default_joystick_button_map
+
     # ------------------------------------------------------------------
     # Unified "report action pressed/released" (joystick path)
     # ------------------------------------------------------------------
     def _joy_press(self, action):
         if action not in self.joystick_active_inputs:
-            self.joystick_just_pressed.add(action)
+            self.joystick_just_pressed.append(action)
             self.joystick_active_inputs.add(action)
 
     def _joy_release(self, action):
@@ -345,8 +461,10 @@ class InputManager:
         return pressed
     
     def get_just_pressed_joystick(self):
-        """Returns only joystick inputs (used internally by process_event)"""
-        pressed = list(self.joystick_just_pressed)
+        """The actions a hat or an axis pressed since the last call, in
+        order, as the scenes know them (ANALOG_UP comes as UP). Buttons are
+        not here: process_event returns their action itself."""
+        pressed = [a.replace("ANALOG_", "") for a in self.joystick_just_pressed]
         self.joystick_just_pressed.clear()
         return pressed
 
@@ -521,6 +639,16 @@ class InputManager:
         
         # Check if we need to end an active drag due to other input
         should_end_drag = False
+
+        # A real keyboard: its keys type, no on-screen keyboard is wanted
+        # (runtime_globals.use_virtual_keyboard); a gamepad sets it back
+        if event.type in (pygame.KEYDOWN, pygame.TEXTINPUT):
+            from core import runtime_globals
+            runtime_globals.GAMEPAD_INPUT = False
+        elif event.type == pygame.JOYBUTTONDOWN or (
+                event.type == pygame.JOYHATMOTION and tuple(event.value) != (0, 0)):
+            from core import runtime_globals
+            runtime_globals.GAMEPAD_INPUT = True
         
         # --- Keyboard ---
         if event.type == pygame.KEYDOWN and event.key in self.key_map:
@@ -572,19 +700,20 @@ class InputManager:
                 
             jid = self._event_instance_id(event)
             btn = event.button
-            action = self.joystick_button_maps.get(jid, {}).get(btn)
+            action = self._button_map(jid).get(btn)
             if action:
                 # Only trigger if not already active to prevent duplicates
                 if action not in self.joystick_active_inputs:
                     if should_end_drag:
                         self._end_drag()
-                    self._joy_press(action)
+                    # returned here, so not queued in joystick_just_pressed
+                    self.joystick_active_inputs.add(action)
                     return create_simple_event(action)
 
         elif event.type == pygame.JOYBUTTONUP:
             jid = self._event_instance_id(event)
             btn = event.button
-            action = self.joystick_button_maps.get(jid, {}).get(btn)
+            action = self._button_map(jid).get(btn)
             if action:
                 self._joy_release(action)
             return None
@@ -615,15 +744,14 @@ class InputManager:
             if runtime_globals.IS_ANDROID:
                 return None  # ignore motion-mapped axes completely
 
-            # Auto-detect keyboard input mode (axis counts as keyboard)
-            if not runtime_globals.INPUT_MODE_FORCED and abs(event.value) > self.analog_deadzone:
-                runtime_globals.INPUT_MODE = runtime_globals.KEYBOARD_MODE
-
-            if self.mouse_dragging and abs(event.value) > self.analog_deadzone:
-                self._end_drag()
-
             jid = self._event_instance_id(event)
-            self._update_axis_state(jid, event.axis, event.value)
+            if self._update_axis_state(jid, event.axis, event.value):
+                # Something was pressed (a trigger at rest is no input)
+                if not runtime_globals.INPUT_MODE_FORCED:
+                    runtime_globals.INPUT_MODE = runtime_globals.KEYBOARD_MODE
+                runtime_globals.GAMEPAD_INPUT = True
+                if self.mouse_dragging:
+                    self._end_drag()
             return None
 
         # --- Mouse ---
@@ -944,41 +1072,47 @@ class InputManager:
                 self._joy_press("DOWN")
 
     # ------------------------------------------------------------------
-    # Axis → digital directions (left stick only, axes 0/1)
+    # Axis → directions (the left stick, axes 0/1) and mapped axes (triggers)
     # ------------------------------------------------------------------
     def _update_axis_state(self, jid, axis, value):
+        """An axis moved: the left stick (axes 0 / 1) gives directions,
+        another axis the action its map names for that way (a trigger: L or
+        R). Returns whether something was pressed."""
         # ensure entry
         st = self.axis_state.setdefault(jid, {"x": 0, "y": 0})
         from core import runtime_globals
         if runtime_globals.IS_ANDROID:
-            return;
+            return False
+        pressed = False
 
-        if axis == 0:  # X
+        if axis in (0, 1):
+            key = "x" if axis == 0 else "y"
+            names = ("ANALOG_LEFT", "ANALOG_RIGHT") if axis == 0 else ("ANALOG_UP", "ANALOG_DOWN")
             new_dir = -1 if value < -self.analog_deadzone else +1 if value > self.analog_deadzone else 0
-            old_dir = st["x"]
+            old_dir = st[key]
             if new_dir != old_dir:
-                if old_dir == -1:
-                    self._joy_release("ANALOG_LEFT")
-                elif old_dir == +1:
-                    self._joy_release("ANALOG_RIGHT")
-                if new_dir == -1:
-                    self._joy_press("ANALOG_LEFT")
-                elif new_dir == +1:
-                    self._joy_press("ANALOG_RIGHT")
-                st["x"] = new_dir
+                if old_dir:
+                    self._joy_release(names[old_dir > 0])
+                if new_dir:
+                    self._joy_press(names[new_dir > 0])
+                    pressed = True
+                st[key] = new_dir
+            return pressed
 
-        elif axis == 1:  # Y
-            new_dir = -1 if value < -self.analog_deadzone else +1 if value > self.analog_deadzone else 0
-            old_dir = st["y"]
-            if new_dir != old_dir:
-                if old_dir == -1:
-                    self._joy_release("ANALOG_UP")
-                elif old_dir == +1:
-                    self._joy_release("ANALOG_DOWN")
-                if new_dir == -1:
-                    self._joy_press("ANALOG_UP")
-                elif new_dir == +1:
-                    self._joy_press("ANALOG_DOWN")
-                st["y"] = new_dir
-
-        # ignore other axes for now (add right stick if needed)
+        # Triggers (and the like): pressed past AXIS_PRESS, released under
+        # AXIS_RELEASE, each way the map names
+        mapping = self._button_map(jid)
+        for sign, beyond in (("+", value), ("-", -value)):
+            action = mapping.get(axis_key(axis, sign))
+            if not action:
+                continue
+            held_key = f"a{axis}{sign}"
+            held = st.get(held_key, False)
+            if not held and beyond > AXIS_PRESS:
+                st[held_key] = True
+                self._joy_press(action)
+                pressed = True
+            elif held and beyond < AXIS_RELEASE:
+                st[held_key] = False
+                self._joy_release(action)
+        return pressed

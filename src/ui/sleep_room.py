@@ -10,9 +10,10 @@ they sleep together, the bed sprites became unified").
     frozen          its device's fridge instead of the Digimon (Cold Mode)
     awake, dark     drawn darker, no Zz (the iC's screen off)
     lights off      the bed's corner darker when its sleepers' lights are
-                    off; the whole room when every light is, between the
-                    menu's two icon rows (owner, 2026-11-20: not where the
-                    menus sit)
+                    off; the whole room when every light is, from under the
+                    top icon row down to the Digimon's feet (owner,
+                    2026-11-20: not where the menus sit; 2026-11-24: its
+                    bottom on the Digimon's, like the poop)
 
 ``arrange(pets)`` runs once a frame from SceneMainGame.update: when who
 shares the bed changes, it lays the bed out and keeps the awake ones off it
@@ -31,8 +32,9 @@ from utils.module_utils import get_module
 
 #: The room's shade when every light is off, and the bed corner's
 SHADE = (70, 76, 120)
-#: The bed's widest share of the pets' span
-BED_SHARE = 0.6
+#: The gap (1x) between the bed and the screen's edge, and between the bed and
+#: an awake Digimon walking beside it
+BED_MARGIN = 6
 
 _state = {"key": None, "bed": [], "rect": None, "size": 0}
 _shades = {}
@@ -60,14 +62,19 @@ def _span():
     return (width - span) // 2, span
 
 
-def _tile_size(count):
-    """The bed's tile: the pets' size, smaller (in 16-dot steps of the UI
-    scale) when the bed would pass its share of the span."""
+def _tile_size(count, awake=0):
+    """The bed's tile: the pets' own size (owner, 2026-11-24: asleep they
+    looked smaller than awake), smaller (in 16-dot steps of the UI scale) only
+    when the bed cannot fit at all: the span less its margins and, with
+    *awake* Digimon, a pet's room beside it."""
     scale = max(1, int(runtime_globals.UI_SCALE))
     step = 16 * scale
     size = max(step, (runtime_globals.PET_WIDTH // step) * step)
     _, span = _span()
-    while size > step and count * size > span * BED_SHARE:
+    room = span - 2 * BED_MARGIN * scale
+    if awake:
+        room -= runtime_globals.PET_WIDTH + BED_MARGIN * scale
+    while size > step and count * size > room:
         size -= step
     return size
 
@@ -75,7 +82,7 @@ def _tile_size(count):
 def arrange(pets):
     """Lay the bed out when who shares it changes; keep the awake ones off it."""
     bed = sleepers(pets)
-    key = (tuple(id(p) for p in bed), runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT,
+    key = (tuple(id(p) for p in bed), len(pets), runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT,
            runtime_globals.PET_WIDTH)
     if key == _state["key"]:
         return
@@ -88,16 +95,16 @@ def arrange(pets):
             if hasattr(pet, "x_range") and pet.x_range != full:
                 pet.x_range = full
         return
-    size = _tile_size(len(bed))
+    awake = [p for p in pets if p.state != "dead" and not any(p is b for b in bed)]
+    size = _tile_size(len(bed), len(awake))
     scale = max(1, int(runtime_globals.UI_SCALE))
     left, span = _span()
     ground = bed[0].y + runtime_globals.PET_HEIGHT
-    rect = pygame.Rect(left + 6 * scale, ground - size, size * len(bed), size)
+    rect = pygame.Rect(left + BED_MARGIN * scale, ground - size, size * len(bed), size)
     _state["rect"], _state["size"] = rect, size
     # The awake ones: the screen right of the bed, spread over it.
-    lo = rect.right + 6 * scale
+    lo = rect.right + BED_MARGIN * scale
     hi = max(lo, runtime_globals.SCREEN_WIDTH - runtime_globals.PET_WIDTH)
-    awake = [p for p in pets if p.state != "dead" and not any(p is b for b in bed)]
     for k, pet in enumerate(awake):
         pet.x_range = (lo, hi)
         if not lo <= pet.x <= hi:
@@ -134,12 +141,15 @@ def all_dark(pets):
 
 
 def room_band(menu):
-    """The room between the menu's icon rows (screen pixels): the top row's
-    bottom to the bottom row's top, a little clear of both."""
+    """The dark room (screen pixels): from a little under the menu's top
+    icon row down to the line the Digimon and the poop stand on (owner,
+    2026-11-24: its bottom with the Digimon's, "just like the poop";
+    pet_utils._ground_baseline_y), never over the top menu."""
+    from utils.pet_utils import _ground_baseline_y
     scale = max(1, int(runtime_globals.UI_SCALE))
     icons = runtime_globals.MENU_ICON_SIZE * 2
     top = (menu.top_y + icons + 2 * scale) if menu is not None else 0
-    bottom = (menu.bottom_y - 2 * scale) if menu is not None else runtime_globals.SCREEN_HEIGHT
+    bottom = min(_ground_baseline_y(), runtime_globals.SCREEN_HEIGHT)
     return pygame.Rect(0, top, runtime_globals.SCREEN_WIDTH, max(0, bottom - top))
 
 
@@ -183,7 +193,8 @@ def draw_bed(surface):
     if overlay is not None:
         from models.game_pet import _overlay_at
         overlay = _overlay_at(overlay, size // 2)
-        surface.blit(overlay, (rect.right - overlay.get_width() // 2, rect.y - overlay.get_height()))
+        x = min(rect.right - overlay.get_width() // 2, runtime_globals.SCREEN_WIDTH - overlay.get_width())
+        surface.blit(overlay, (x, rect.y - overlay.get_height()))
 
 
 def draw_pet(surface, pet):

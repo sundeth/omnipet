@@ -426,11 +426,15 @@ class SceneSetup(BaseScene):
                         self.temp_gpio_map[pin] = button
                         break
             elif self.detected_input_type == "joystick":
-                for btn_idx, action in GameConfiguration.DEFAULT_JOYSTICK_MAP.items():
-                    if action == button:
-                        self.temp_joystick_map[btn_idx] = button
-                        break
-            
+                # the pad's own layout (an Xbox-style pad's differs); a
+                # direction its D-pad or stick gives needs no button
+                if not (button in self.INPUT_BUTTONS[:4] and getattr(self, "_pad_directions", False)):
+                    defaults = runtime_globals.game_input.pad_default_map(getattr(self, "_mapping_joy", None))
+                    for btn_idx, action in defaults.items():
+                        if action == button and btn_idx not in self.temp_joystick_map:
+                            self.temp_joystick_map[btn_idx] = button
+                            break
+
             self.current_button_index += 1
             self.prompt_next_button()
 
@@ -1062,33 +1066,8 @@ class SceneSetup(BaseScene):
                 return True
             
             # Keyboard already detected, this is the UP button
-            key_name = pygame.key.name(pygame_event.key).upper()
-            # Handle special key names
-            if key_name == "UP":
-                key_str = "K_UP"
-            elif key_name == "DOWN":
-                key_str = "K_DOWN"
-            elif key_name == "LEFT":
-                key_str = "K_LEFT"
-            elif key_name == "RIGHT":
-                key_str = "K_RIGHT"
-            elif key_name == "RETURN":
-                key_str = "K_RETURN"
-            elif key_name == "ESCAPE":
-                key_str = "K_ESCAPE"
-            elif key_name == "BACKSPACE":
-                key_str = "K_BACKSPACE"
-            elif key_name == "TAB":
-                key_str = "K_TAB"
-            elif key_name == "SPACE":
-                key_str = "K_SPACE"
-            elif key_name == "LEFT CTRL":
-                key_str = "K_LCTRL"
-            elif key_name == "LEFT SHIFT":
-                key_str = "K_LSHIFT"
-            else:
-                key_str = f"K_{key_name.replace(' ', '_')}"
-            
+            key_str = self._key_constant(pygame_event.key)
+
             self.temp_keyboard_map["UP"] = key_str
 
             runtime_globals.game_console.log(f"[SceneSetup] Keyboard detected, UP mapped to {key_str}")
@@ -1127,7 +1106,7 @@ class SceneSetup(BaseScene):
             
             # If joystick not yet detected, detect it and prompt for UP
             if self.detected_input_type != "joystick":
-                self.detected_input_type = "joystick"
+                self._detect_pad(pygame_event)
                 self.update_labels("Joystick detected", "Now press UP")
                 self.last_raw_input = None
                 self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
@@ -1141,22 +1120,89 @@ class SceneSetup(BaseScene):
             self.start_input_mapping(first_button=1)
             return True
         
-        # Joystick hat (D-pad)
-        if pygame_event.type == pygame.JOYHATMOTION:
-            hat_x, hat_y = pygame_event.value
-            if hat_y == 1:  # Up on D-pad
-                self.detected_input_type = "joystick"
-                self.update_labels("Joystick D-pad", "Using defaults for directions")
-                
-                # For hat-based input, use defaults for directions
-                runtime_globals.game_console.log("[SceneSetup] Joystick D-pad detected, using hat defaults")
-                for btn_idx, action in GameConfiguration.DEFAULT_JOYSTICK_MAP.items():
-                    if action in self.INPUT_BUTTONS[:4]:
-                        self.temp_joystick_map[btn_idx] = action
-                self.start_input_mapping(first_button=4)  # On to the A button
-                return True
-        
+        # Joystick hat (a D-pad most pads report as one) or the left stick:
+        # they always give the directions (input_manager), so the mapping
+        # goes on to A. (It used to map buttons 11-14 for them, which such
+        # pads do not have.)
+        if self._pad_direction(pygame_event):
+            self._detect_pad(pygame_event)
+            self._pad_directions = True
+            runtime_globals.game_console.log("[SceneSetup] Joystick D-pad / stick detected: it gives the directions")
+            self.start_input_mapping(first_button=4)  # On to the A button
+            return True
+
         return False
+
+    # ------------------------------------------------------------ pads
+    @staticmethod
+    def _key_constant(key) -> str:
+        """The pygame constant's name of *key* ("K_PAGEUP"): what the
+        keyboard map holds. (Built from the key's spoken name it gave
+        "K_PAGE_UP" for Page Up, a name pygame does not have.)"""
+        names = getattr(SceneSetup, "_KEY_NAMES", None)
+        if names is None:
+            names = {}
+            for name in sorted(n for n in dir(pygame) if n.startswith("K_")):
+                names.setdefault(getattr(pygame, name), name)
+            # the usual spellings where pygame has two (K_RETURN, not K_KP_ENTER's twin)
+            for name in ("K_RETURN", "K_ESCAPE", "K_BACKSPACE", "K_LCTRL", "K_LSHIFT", "K_PAGEUP", "K_PAGEDOWN"):
+                if hasattr(pygame, name):
+                    names[getattr(pygame, name)] = name
+            SceneSetup._KEY_NAMES = names
+        if key in names:
+            return names[key]
+        return "K_" + pygame.key.name(key).upper().replace(" ", "_")
+
+    def _detect_pad(self, pygame_event) -> None:
+        """The pad that answered: its id (for its own default layout) and
+        where its axes rest (a trigger rests at -1, a stick at 0)."""
+        self.detected_input_type = "joystick"
+        self._pad_directions = False
+        self._axis_held = set()
+        jid = getattr(pygame_event, "instance_id", getattr(pygame_event, "joy", None))
+        self._mapping_joy = jid
+        self._axis_rest = {}
+        joy = getattr(runtime_globals.game_input, "joysticks", {}).get(jid)
+        if joy is not None:
+            try:
+                self._axis_rest = {axis: joy.get_axis(axis) for axis in range(joy.get_numaxes())}
+            except Exception:
+                self._axis_rest = {}
+
+    @staticmethod
+    def _pad_direction(pygame_event) -> bool:
+        """Whether the event is a press of the pad's D-pad (hat) or a push
+        of its left stick: what gives the directions on every pad."""
+        if pygame_event.type == pygame.JOYHATMOTION:
+            return tuple(pygame_event.value) != (0, 0)
+        if pygame_event.type == pygame.JOYAXISMOTION:
+            return pygame_event.axis in (0, 1) and abs(pygame_event.value) > 0.6
+        return False
+
+    def _pad_axis_press(self, pygame_event):
+        """A trigger (or another axis past the left stick) pressed: its key
+        in the joystick map ("axis:5+"), once a press; None otherwise. A
+        trigger resting at -1 reads as pressed only past the middle."""
+        from input.input_manager import AXIS_PRESS, AXIS_RELEASE, axis_key
+        if pygame_event.type != pygame.JOYAXISMOTION or pygame_event.axis in (0, 1):
+            return None
+        axis, value = pygame_event.axis, pygame_event.value
+        held = getattr(self, "_axis_held", set())
+        self._axis_held = held
+        rest = getattr(self, "_axis_rest", {}).get(axis)
+        if axis in held:
+            if abs(value - (rest or 0.0)) < AXIS_RELEASE or (rest is None and value < AXIS_RELEASE):
+                held.discard(axis)
+            return None
+        sign = None
+        if value > AXIS_PRESS and (rest is None or rest < AXIS_RELEASE):
+            sign = "+"
+        elif value < -AXIS_PRESS and rest is not None and rest > -AXIS_RELEASE:
+            sign = "-"
+        if sign is None:
+            return None
+        held.add(axis)
+        return axis_key(axis, sign)
 
     def _mapping_button_b(self) -> bool:
         """Whether the mapping prompt is asking for B."""
@@ -1181,36 +1227,8 @@ class SceneSetup(BaseScene):
                     self.skip_input_setup()
                     return True
                 
-                key_name = pygame.key.name(pygame_event.key).upper()
-                # Handle special key names
-                if key_name == "UP":
-                    key_str = "K_UP"
-                elif key_name == "DOWN":
-                    key_str = "K_DOWN"
-                elif key_name == "LEFT":
-                    key_str = "K_LEFT"
-                elif key_name == "RIGHT":
-                    key_str = "K_RIGHT"
-                elif key_name == "RETURN":
-                    key_str = "K_RETURN"
-                elif key_name == "ESCAPE":
-                    key_str = "K_ESCAPE"
-                elif key_name == "BACKSPACE":
-                    key_str = "K_BACKSPACE"
-                elif key_name == "TAB":
-                    key_str = "K_TAB"
-                elif key_name == "SPACE":
-                    key_str = "K_SPACE"
-                elif key_name == "LEFT CTRL":
-                    key_str = "K_LCTRL"
-                elif key_name == "LEFT SHIFT":
-                    key_str = "K_LSHIFT"
-                elif key_name.startswith("["):
-                    # Numpad keys
-                    key_str = f"K_KP{key_name[1:-1]}"
-                else:
-                    key_str = f"K_{key_name.replace(' ', '_')}"
-                
+                key_str = self._key_constant(pygame_event.key)
+
                 self.temp_keyboard_map[current_button] = key_str
                 runtime_globals.game_console.log(f"[SceneSetup] {current_button} mapped to {key_str}")
                 
@@ -1241,10 +1259,28 @@ class SceneSetup(BaseScene):
                 
                 self.temp_joystick_map[pygame_event.button] = current_button
                 runtime_globals.game_console.log(f"[SceneSetup] {current_button} mapped to button {pygame_event.button}")
-                
+
                 self.current_button_index += 1
                 self.prompt_next_button()
                 return True
-        
+
+            # The D-pad (a hat) or the stick asked for a direction: they give
+            # all four, on to A
+            if current_button in self.INPUT_BUTTONS[:4] and self._pad_direction(pygame_event):
+                self._pad_directions = True
+                runtime_globals.game_console.log("[SceneSetup] Directions from the D-pad / stick")
+                self.current_button_index = self.INPUT_BUTTONS.index("A")
+                self.prompt_next_button()
+                return True
+
+            # A trigger (an axis) for a button: L and R on most pads
+            key = self._pad_axis_press(pygame_event)
+            if key is not None and current_button not in self.INPUT_BUTTONS[:4]:
+                self.temp_joystick_map[key] = current_button
+                runtime_globals.game_console.log(f"[SceneSetup] {current_button} mapped to {key}")
+                self.current_button_index += 1
+                self.prompt_next_button()
+                return True
+
         return False
 

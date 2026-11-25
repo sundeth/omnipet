@@ -33,9 +33,13 @@ class TwinEventViewer(unittest.TestCase):
         recording = ev.Recording(self.env, pair, ev.names_for(self.env, pair), outcome).finish()
         phases = [state[0] for state in recording.states]
         self.assertEqual(phases[-1], "result")
-        self.assertEqual(recording.view.result.outcome, outcome.outcome)
-        if outcome.outcome == "item":
-            self.assertEqual(recording.view.result.items, outcome.items)
+        # A random outcome (``random``, ``feed_random``) plays what it drew
+        played = recording.outcome
+        self.assertEqual(recording.view.result.outcome, played.outcome)
+        if played.outcome == "item":
+            self.assertEqual(recording.view.result.items, played.items)
+        if outcome.key == "feed_random":
+            self.assertEqual(played.outcome, "item")
         for phase in ("access", "ok", "show"):
             self.assertIn(phase, phases)
         fps = recording.fps
@@ -48,6 +52,20 @@ class TwinEventViewer(unittest.TestCase):
         for outcome in self.ev.outcomes(self.module):
             with self.subTest(outcome=outcome.key):
                 self.play("LR", outcome)
+
+    def test_random_draws_each_side_its_own(self):
+        """Owner, 2026-11-24: a random option shows Events that differ
+        between the devices: each side draws its own Feed item."""
+        import random
+        ev = self.ev
+        outcome = ev.find_outcome(self.module, "feed_random")
+        drawn = set()
+        rng = random.Random(7)
+        for _ in range(12):
+            result = outcome.result(self.module, True, 2, rng)
+            self.assertEqual(result.outcome, "item")
+            drawn.add(result.items)
+        self.assertTrue(any(len(set(items)) > 1 for items in drawn), "the two sides never differed")
 
     def test_each_pair(self):
         ev = self.ev
@@ -83,6 +101,14 @@ class TwinEventViewer(unittest.TestCase):
         for key in ev.SMOKE_KEYS:
             viewer.press(*key)
             viewer.draw(surface)
+        self.assertEqual(viewer.recording.errors(), [])
+        # N draws a random outcome again
+        viewer.outcome_index = [o.key for o in viewer.outcomes].index("feed_random")
+        viewer.reload()
+        first = viewer.recording
+        viewer.press("n")
+        self.assertIsNot(viewer.recording, first)
+        viewer.draw(surface)
         self.assertEqual(viewer.recording.errors(), [])
 
 

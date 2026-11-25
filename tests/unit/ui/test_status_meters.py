@@ -9,8 +9,10 @@
     range             values clamp to 0..cap; a new cap clamps the value
     silhouette cache  a form's silhouette is made once: one sprite load per
                       form, a form without art remembered as None
-    big "?"           with no form to show, the box draws a "?" taller than
-                      the title font's and over half the box
+                      (ui.status_fields, the Status board's Next Evolution)
+
+The old StatusCarousel's big "?" test went with the carousel (the Status
+rework, 2026-11-21).
 """
 import os
 import sys
@@ -29,7 +31,7 @@ for path in (SRC, REPO_ROOT):
 import pygame  # noqa: E402
 
 from ui.status_fields import connect_points_slot, connect_points_tooltip  # noqa: E402
-from ui.components import status_carousel  # noqa: E402
+from ui import status_fields  # noqa: E402
 from ui.components.reliability_meter import ReliabilityMeter  # noqa: E402
 
 IC_STATS = ["Age", "Weight", "Hunger", "Stomach", "Power", "Battles", "Win Rate",
@@ -103,25 +105,11 @@ class MeterTests(unittest.TestCase):
         a, b = self.cp(3).render(), self.cp(9).render()
         self.assertNotEqual(pygame.image.tostring(a, "RGBA"), pygame.image.tostring(b, "RGBA"))
 
-    def test_a_big_question_mark_without_a_form(self):
-        from ui.ui_constants import PURPLE
-        carousel = status_carousel.StatusCarousel(0, 0, 230, 38)
-        self.manager.add_component(carousel)
-        self.addCleanup(self.manager.remove_component, carousel)
-        carousel.set_pet_data({"visible_stats": ["Next Evolution"], "next_evolution": None})
-        box = carousel.create_box_surface(carousel.boxes[0], 0, carousel.get_font("text"))
-        mark = pygame.mask.from_threshold(box, PURPLE, (1, 1, 1, 255)).get_bounding_rects()
-        self.assertTrue(mark, "a ? is drawn")
-        height = max(r.bottom for r in mark) - min(r.top for r in mark)
-        title = carousel.get_font("title").render("?", True, PURPLE).get_bounding_rect()
-        self.assertGreater(height, title.height)
-        self.assertGreater(height, carousel.box_height // 2)
-
 
 class SilhouetteCache(unittest.TestCase):
     def setUp(self):
-        status_carousel._SILHOUETTES.clear()
-        self.addCleanup(status_carousel._SILHOUETTES.clear)
+        status_fields._SILHOUETTES.clear()
+        self.addCleanup(status_fields._SILHOUETTES.clear)
 
     def test_each_form_is_loaded_once(self):
         frame = pygame.Surface((4, 4), pygame.SRCALPHA)
@@ -133,18 +121,18 @@ class SilhouetteCache(unittest.TestCase):
         loads = mock.Mock(side_effect=lambda name, *a, **k: {0: frame} if name == "Childmon" else {})
         with mock.patch("utils.module_utils.get_module", return_value=module), \
                 mock.patch("utils.sprite_utils.load_pet_sprites", loads):
-            first = status_carousel.evolution_silhouette(pet)
-            self.assertIs(status_carousel.evolution_silhouette(pet), first, "the cached one")
+            first = status_fields.evolution_silhouette(pet)
+            self.assertIs(status_fields.evolution_silhouette(pet), first, "the cached one")
             self.assertEqual(loads.call_count, 1)
             self.assertEqual(tuple(first.get_at((2, 2))), (0, 0, 0, 255))
             self.assertEqual(first.get_at((0, 0))[3], 0)
             targets = {"name": "Noartmon"}
             pet.preview_evolution = lambda: targets
-            self.assertIsNone(status_carousel.evolution_silhouette(pet))
-            self.assertIsNone(status_carousel.evolution_silhouette(pet))
+            self.assertIsNone(status_fields.evolution_silhouette(pet))
+            self.assertIsNone(status_fields.evolution_silhouette(pet))
             self.assertEqual(loads.call_count, 2, "a form without art is remembered too")
             pet.preview_evolution = lambda: None
-            self.assertIsNone(status_carousel.evolution_silhouette(pet))
+            self.assertIsNone(status_fields.evolution_silhouette(pet))
             self.assertEqual(loads.call_count, 2, "no form, nothing loaded")
 
 

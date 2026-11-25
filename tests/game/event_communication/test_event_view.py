@@ -4,8 +4,8 @@
 The real game, headless (tests/support/harness.py), with a Twin L and a Twin
 R Child in the party. Reached by tapping the screen's own buttons:
 
-    battle menu  LINK -> EVENT (the screen choosing who links), or the
-                 Specials hub -> the TWIN module -> the Event tile
+    battle menu  LINK -> EVENT (the screen choosing who links; the Specials
+                 hub that used to open the Event left the Battle scene)
     Event        the Twins all taking part; START plays ACCESS, OK!, the
                  outcome and the result; AGAIN links them again
 
@@ -13,10 +13,10 @@ Each outcome is played once (the roll patched) so every picture is drawn:
 both pets count each Event, the Giant Meat fills them, the Random Feed puts
 each pet's item in the inventory, Azulongmon opens the Special Digitama.
 
-How the tile links follows the owner's rules (2026-11-06): three Twins link
+How EVENT links follows the owner's rules (2026-11-06): three Twins link
 together (two on one side, one on the other); one Twin and no adapter is a
-disabled tile; with an adapter one Twin goes straight to the link with a
-real Twin, and of several the player picks one. The adapter is faked: a
+disabled tile; with an adapter the strip picks the one Twin that links with
+a real Twin, on the reworked D-Com link (link_event_view.EventLinkView). The adapter is faked: a
 port that answers with the Twin's own Event packets (the owner's capture
 E1, an R Agumon starting a Random Feed).
 """
@@ -138,25 +138,19 @@ class TwinEventView(unittest.TestCase):
         self.env.tap(game, component.rect.center)
         self.env.frames(game, frames)
 
-    def open_hub(self):
-        env = self.env
-        # SPECIALS is on no tab for now (owner, 2026-11-14): its view opens
-        # directly, as the training's Bonus list returns to it
-        env.rg.scene_battle_initial_view = ("specials", {})
-        game = env.game("battle")
-        env.frames(game, 3)
-        hub = game.scene.current_view
-        names = [module.name for module, _ in hub.entries]
-        self.assertIn("TWIN", names)
-        if hub.selected != names.index("TWIN"):
-            self.tap(game, hub.module_buttons[names.index("TWIN")])
-        tiles = {tile.special.title: tile for tile in hub.tiles}
-        self.assertIn("Event", tiles)
-        return game, hub, tiles["Event"]
-
-    def open_event(self):
-        game, hub, tile = self.open_hub()
-        self.tap(game, tile)
+    def open_event(self, roll=None):
+        """LINK -> EVENT -> START: the Event playing (the roll patched to
+        *roll*, an EventResult or a list of them, for every Event of the
+        test when given)."""
+        from utils import event_communication as ec
+        if roll is not None:
+            kwargs = {"side_effect": roll} if isinstance(roll, list) else {"return_value": roll}
+            patcher = patch.object(ec, "roll", **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        game, screen = self.open_link_event()
+        self.env.tap(game, screen.card_rect("start").center)
+        self.env.frames(game, 30)
         self.assertEqual(game.scene.current_view_name, "event_communication")
         return game, game.scene.current_view
 
@@ -174,11 +168,9 @@ class TwinEventView(unittest.TestCase):
     def errors(self):
         return [line for line in self.env.logs if "Traceback" in line or "ERROR" in line]
 
-    def test_an_event_from_the_hub(self):
+    def test_an_event_plays_and_again(self):
         game, view = self.open_event()
-        self.assertTrue(view.start_button.enabled, "the two Twins take part")
-        self.tap(game, view.start_button)
-        self.assertEqual(view.phase, "access")
+        self.assertNotEqual(view.phase, "select", "the Event did not start at once")
         self.play(game, view)
         self.assertEqual([p.event_communications for p in self.twins], [1, 1])
         self.assertTrue(view.result_labels, "the result is written out")
@@ -189,6 +181,20 @@ class TwinEventView(unittest.TestCase):
         self.tap(game, view.back_button)
         self.assertEqual(game.scene.current_view_name, "event", "BACK: the LINK tab's EVENT screen")
         self.assertEqual(self.errors(), [])
+
+    def test_no_old_widgets(self):
+        """code_audit Q2: the Event view and the link with a real Twin are on
+        the reworked frame, none of the 1.0 screen's widgets left."""
+        from ui.components.button import Button
+        from ui.components.label import Label
+        from ui.components.pet_selector import PetSelector
+        from ui.components.versus_display import VersusDisplay
+        game, view = self.open_event()
+        self.assertTrue(game.scene.framed())
+        old = (Button, Label, PetSelector, VersusDisplay)
+        self.assertEqual([c for c in game.scene.ui_manager.components if type(c) in old], [])
+        self.play(game, view)
+        self.assertEqual([c for c in game.scene.ui_manager.components if type(c) in old], [])
 
     def test_every_outcome_is_drawn(self):
         from utils import event_communication as ec
@@ -201,20 +207,18 @@ class TwinEventView(unittest.TestCase):
             ec.EventResult("egg", True, unlock="event_egg"),
             ec.EventResult("nothing", True),
         ]
-        game, view = self.open_event()
         for twin in self.twins:
             twin.hunger = 0
         bomb, timer = (get_item_by_name("TWIN", n).id for n in ("Bomb", "Timer"))
         before = get_inventory_value(bomb), get_inventory_value(timer)
-        with patch.object(ec, "roll", side_effect=results):
-            self.tap(game, view.start_button)
-            self.play(game, view)
-            self.assertEqual([p.hunger for p in self.twins], [p.stomach for p in self.twins])
-            for expected in results[1:]:
-                with self.subTest(outcome=expected.outcome):
-                    self.tap(game, view.again_button)
-                    self.play(game, view)
-                    self.assertEqual(view.result.outcome, expected.outcome)
+        game, view = self.open_event(roll=results)
+        self.play(game, view)
+        self.assertEqual([p.hunger for p in self.twins], [p.stomach for p in self.twins])
+        for expected in results[1:]:
+            with self.subTest(outcome=expected.outcome):
+                self.tap(game, view.again_button)
+                self.play(game, view)
+                self.assertEqual(view.result.outcome, expected.outcome)
         self.assertEqual((get_inventory_value(bomb), get_inventory_value(timer)),
                          (before[0] + 1, before[1] + 1))
         from core import game_globals
@@ -226,36 +230,83 @@ class TwinEventView(unittest.TestCase):
 
     def test_the_twins_own_art(self):
         """modules/TWIN/animations and items (utilities/TWIN/make_event_art.py):
-        the stage is the LCD, every picture is the owner's."""
+        the stage is the LCD, every picture is the module's."""
         game, view = self.open_event()
-        self.tap(game, view.start_button)
         self.assertTrue(view.lcd)
-        self.assertIsNone(view.big_label, "ACCESS is the Twin's own screen, not a label")
         art = view._art
         self.assertEqual([len(art[n]) for n in ("event_access", "event_ok", "event_food",
                                                 "event_train", "event_special_egg")],
                          [1, 1, 3, 3, 2])
-        bomb, timer, apple = view._feed("Bomb"), view._feed("Timer"), view._feed("Apple")
+        bomb, timer = view._feed("Bomb"), view._feed("Timer")
         self.assertEqual(len(bomb["hit"]), 1, "the Bomb explodes")
+        self.assertEqual(len(bomb["after"]), 1, "the flat shape is left after it")
         self.assertEqual(len(timer["drop"]), 3, "Clockmon brings the Timer")
-        self.assertEqual(len(apple["eat"]), 4, "the Apple is eaten down to its core")
+        for name in ("Apple", "Medicine", "Cake"):
+            self.assertEqual(len(view._feed(name)["eat"]), 4, f"the {name} is eaten down")
         gift = view._props["gift"]
         for name in ("Apple", "Medicine", "Cake", "Banana", "Bomb", "Timer"):
-            self.assertIsNot(view._feed(name)["icon"], gift, f"{name} has its own picture")
+            icon = view._feed(name)["icon"]
+            self.assertIsNot(icon, gift, f"{name} has its own picture")
+            self.assertEqual(icon.get_size(), (24, 24), f"{name}: 8 dots at the Event's 3 pixels")
         self.play(game, view)
         self.assertEqual(self.errors(), [])
+
+    def test_both_digimon_stay_on_screen(self):
+        """Owner, 2026-11-24: through the Meat and the Sandbag both Digimon
+        are drawn on every frame (the second used to go at the last step)."""
+        from utils import event_communication as ec
+        for outcome in ("fill_hunger", "fill_strength"):
+            with self.subTest(outcome=outcome):
+                game, view = self.open_event(roll=ec.EventResult(outcome, True))
+                drawn = []
+                real = view._draw_pet
+
+                def spy(surface, pet, side, row, frame, shift=0):
+                    drawn[-1].add(id(pet))
+                    self.assertIsNotNone(view._pet_frame(pet, frame, side == 0), "a blank frame")
+                    return real(surface, pet, side, row, frame, shift)
+                view._draw_pet = spy
+                while view.phase != "result":
+                    drawn.append(set())
+                    self.env.frames(game, 1)
+                shown = [d for d in drawn[:-1] if d]
+                self.assertTrue(shown)
+                self.assertTrue(all(len(d) == 2 for d in shown), "a Digimon left the stage")
+
+    def test_the_devices_sounds_play(self):
+        from utils import event_communication as ec
+        del self.env.sounds[:]
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Bomb", "Timer")))
+        self.play(game, view)
+        for name in ("twin_event_access", "twin_event_bomb", "twin_event_clockmon", "twin_happy"):
+            self.assertIn(name, self.env.sounds)
+
+    def test_no_cheer_after_the_bomb(self):
+        """The devices show no happy frame after the Bomb; the other cheers."""
+        from models.animation import PetFrame
+        from utils import event_communication as ec
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Bomb", "Apple")))
+        self.play(game, view)
+        frames = {}
+        real = view._draw_pet
+
+        def spy(surface, pet, side, row, frame, shift=0):
+            frames[id(pet)] = frame
+            return real(surface, pet, side, row, frame, shift)
+        view._draw_pet = spy
+        self.env.frames(game, 1)
+        bombed, fed = view.group
+        self.assertNotEqual(frames[id(bombed)], PetFrame.HAPPY.value)
+        self.assertEqual(frames[id(fed)], PetFrame.HAPPY.value)
 
     def test_three_twins_link_together(self):
         """Owner, 2026-11-06: every Twin in the party takes part; the extra
         repeats its side's part (two L on the left, the R on the right)."""
         from utils import event_communication as ec
         third = self.add_twin(1)
-        game, view = self.open_event()
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Apple", "Cake", "Bomb")))
         self.assertEqual(view.mode, ec.LOCAL)
-        self.assertEqual(len(view.selected), 3, "all three take part")
-        with patch.object(ec, "roll", return_value=ec.EventResult(
-                "item", True, items=("Apple", "Cake", "Bomb"))):
-            self.tap(game, view.start_button)
+        self.assertEqual(len(view.group), 3, "all three take part")
         self.assertEqual([len(view.left), len(view.right)], [2, 1])
         self.assertEqual(view._rows(), 2)
         self.play(game, view)
@@ -263,26 +314,28 @@ class TwinEventView(unittest.TestCase):
         self.assertEqual(len(view.result_labels), 4, "Random Feed! and an item each")
         self.assertEqual(self.errors(), [])
 
-    def test_one_twin_without_an_adapter_is_disabled(self):
-        self.remove_pets(self.twins[1])
-        game, hub, tile = self.open_hub()
-        self.assertFalse(tile.enabled)
-        hub._open(hub.tiles.index(tile))
-        self.assertEqual(game.scene.current_view_name, "specials")
-
-    def test_one_twin_with_an_adapter_links_with_a_real_twin(self):
-        """Straight to the link; the Twin starts a Random Feed (its R
-        against our L: the cross table) and our pet draws its own item."""
-        from utils.inventory_utils import get_item_by_name
+    def open_real_link(self):
+        """One Twin and the adapter: LINK -> EVENT -> START, the link."""
         self.remove_pets(self.twins[1])
         self.plug_adapter()
-        pet = self.twins[0]
-        game, hub, tile = self.open_hub()
-        self.assertTrue(tile.enabled)
-        self.tap(game, tile)
+        game, screen = self.open_link_event()
+        self.env.tap(game, screen.card_rect("start").center)
+        self.env.frames(game, 30)
         self.assertEqual(game.scene.current_view_name, "event_link")
-        link_view = game.scene.current_view
+        self.env.frames(game, 30)           # the tiles come in
+        return game, game.scene.current_view
+
+    def test_one_twin_with_an_adapter_links_with_a_real_twin(self):
+        """The Twin starts a Random Feed (its R against our L: the cross
+        table) and our pet draws its own item."""
+        from scenes.battle_views.link_event_view import EventLinkView
+        from utils.inventory_utils import get_item_by_name
+        pet = self.twins[0]
+        game, link_view = self.open_real_link()
+        self.assertIsInstance(link_view, EventLinkView)
+        self.assertTrue(game.scene.framed(), "the link is on the reworked frame")
         self.assertEqual(link_view.selected_pets, [pet])
+        self.assertEqual([c.key for c in link_view.grid.cards], ["start", "cancel"])
         self.assertTrue(self.port.sent, "the answering code went out")
         self.assertTrue(self.port.sent[0].startswith("IC2-0007-^0607-0007-@400F"),
                         "an L answers claiming the L")
@@ -305,13 +358,10 @@ class TwinEventView(unittest.TestCase):
         """START sends the outcome rolled for our pet, the DigiROM list's
         starter code; the Twin's answer settles it."""
         from utils import event_communication as ec
-        self.remove_pets(self.twins[1])
-        self.plug_adapter()
-        game, hub, tile = self.open_hub()
-        self.tap(game, tile)
-        link_view = game.scene.current_view
+        game, link_view = self.open_real_link()
         with patch.object(ec, "roll", return_value=ec.EventResult("fill_hunger", True)):
-            link_view._on_start()
+            self.env.tap(game, link_view.card_rect("start").center)
+            self.env.frames(game, 30)       # the tile's launch, then START
         self.assertEqual(self.port.sent[-1][:23], "IC1-C007-0607-0007-A00F",
                          "Meat from an L: the list's Revolution Meat")
         self.port.answer(ANSWER_LINE)
@@ -321,18 +371,12 @@ class TwinEventView(unittest.TestCase):
         self.assertEqual(view.result.outcome, "fill_hunger")
         self.assertEqual(self.twins[0].hunger, self.twins[0].stomach)
 
-    def test_several_twins_with_an_adapter_pick_one(self):
-        from utils import event_communication as ec
-        self.plug_adapter()
-        game, view = self.open_event()
-        self.assertEqual(view.mode, ec.SERIAL)
-        self.assertEqual(len(view.selected), 1)
-        self.assertTrue(view.start_button.enabled)
-        view._toggle(1)
-        self.assertEqual(view.selected, [1], "one at a time")
-        self.tap(game, view.start_button)
-        self.assertEqual(game.scene.current_view_name, "event_link")
-        self.assertEqual(game.scene.current_view.selected_pets, [self.twins[1]])
+    def test_cancel_on_the_link_goes_back_to_event(self):
+        game, link_view = self.open_real_link()
+        self.env.tap(game, link_view.card_rect("cancel").center)
+        self.env.frames(game, 30)
+        self.assertEqual(game.scene.current_view_name, "event")
+        self.assertEqual(self.errors(), [])
 
     # ------------------------------------------------------------ from LINK
     def open_link_event(self):
@@ -406,7 +450,6 @@ class TwinEventView(unittest.TestCase):
 
     def test_a_b_press_skips_to_the_result(self):
         game, view = self.open_event()
-        self.tap(game, view.start_button)
         view.handle_event(("A", None))
         self.assertEqual(view.phase, "result")
         self.assertEqual([p.event_communications for p in self.twins], [1, 1])

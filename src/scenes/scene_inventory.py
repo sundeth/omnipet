@@ -25,7 +25,7 @@ import os
 
 from scenes.base_scene import BaseScene
 from ui.components.item_list import ItemList
-from scenes.party_strip import PartyStrip, living_pets
+from scenes.party_strip import PartyStrip
 from utils.pet_utils import get_selected_pets, scene_strategy, stat_hearts
 from core import runtime_globals, game_globals
 from utils import ailments
@@ -369,8 +369,9 @@ class SceneInventory(BaseScene):
 
     @staticmethod
     def _hearts_for(pet, stat):
-        """The hearts the status screen shows for *stat* of *pet*."""
-        return stat_hearts(pet, stat)
+        """The hearts the status screen shows for *stat* of *pet* (the iC's
+        hunger past its hearts in their next colours, as on Status)."""
+        return stat_hearts(pet, stat, layered=True)
 
     def _strip_hearts(self, pet):
         """The hearts of the stat the current item fills, for a Digimon that
@@ -388,10 +389,6 @@ class SceneInventory(BaseScene):
     def _on_strip_refresh(self):
         if self.item_list:
             self.item_list.refresh()            # who can use what changed too
-
-    @staticmethod
-    def _living():
-        return living_pets()
 
     def _pet_note(self, pet):
         """The bar's line for a focused Digimon that is hatched, alive and

@@ -115,7 +115,7 @@ class Screen(unittest.TestCase):
         see the press."""
         src = (ROOT / 'src' / 'scenes' / 'scene_maingame.py').read_text(encoding='utf-8')
         handle = src[src.index("    def handle_event(self, event)"):]
-        self.assertLess(handle.index("self._answer_offer(event_type)"),
+        self.assertLess(handle.index("self._answer_offer(event_type, event_data)"),
                         handle.index("Handle event system inputs"))
         self.assertIn("pet.accept_offer()", src)
         self.assertIn("pet.decline_offer()", src)

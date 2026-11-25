@@ -252,14 +252,15 @@ class MinigameOutcomeTests(unittest.TestCase):
         self.check(run, grade=0, won=False)
 
     def test_tag_training_the_digimon_take_turns(self):
-        """One Digimon throws the first attack; on the walls' screen each of
-        the five comes from the next Digimon in turn."""
+        """Every Digimon throws the first attack together (owner,
+        2026-11-24); on the walls' screen each of the five comes from the
+        next Digimon in turn."""
         run = self.start("tag")
         run.until_charge()
         self.tag_charge(3, 12)(run)
         run.until(lambda: run.phase == "attack_move", what="the attack")
         mode = run.mode
-        self.assertEqual(len(mode.attack_positions), 1)
+        self.assertEqual(len(mode.attack_positions), len(run.pets))
         self.assertEqual([[lane for _sprite, lane in wave] for wave in mode.wall_waves],
                          [[j % len(run.pets)] for j in range(5)])
         run.finish()

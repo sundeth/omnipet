@@ -59,10 +59,6 @@ class TutorialInventory(SceneInventory):
             self.item_list.set_selected_index(required_index, instant_scroll=True)
             self._on_item_chosen(self.item_list.selected_item(), self.item_list.selected_index)
 
-    def set_allow_discard(self, allow: bool):
-        """Kept for the tutorial's calls: the inventory has no discarding."""
-        self.allow_discard = allow
-
     def _check_item_allowed(self, index=None):
         """Whether the item at *index* (the selected one by default) may be
         used now."""

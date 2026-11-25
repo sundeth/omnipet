@@ -385,15 +385,6 @@ class MinigameTests(unittest.TestCase):
         self.assertEqual(lit, bar_color(4))
         self.assertNotEqual(unlit, bar_color(5))
 
-    def test_the_screen_is_the_rpm_one(self):
-        """`assets/RPM.png` belongs to this charge. The Mini's borrowed it,
-        counter and all, which is the mixture being unpicked here."""
-        from ui.minigames import count_bar
-        self.assertEqual(rpm_game.BACKGROUND_PATH, "assets/RPM.png")
-        self.assertEqual(count_bar.COUNTING_PATH, "assets/CountMatch1.png")
-        self.assertEqual(count_bar.RESULT_PATH, "assets/CountMatch2.png")
-
-
 class CaptureTests(unittest.TestCase):
     """**The first native iC battles**, 2026-09-21 (battles2.txt 34 and 35).
 

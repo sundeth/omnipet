@@ -1,25 +1,27 @@
 """
-EventCommunicationView - the Digimon Twin's EVENT, opened from the Specials
-hub (utils.specials_utils, kind "event").
+EventCommunicationView - the Digimon Twin's EVENT, opened from Battle > LINK >
+EVENT (the party's event special: utils.specials_utils, kind "event").
 
-What it does follows how the module's pets can link
-(``utils.event_communication.mode``, owner 2026-11-06):
+Who links is chosen on the LINK tab's EVENT screen (link_event_view), which
+opens this view to play it (``utils.event_communication.mode``, owner
+2026-11-06):
 
-    local   two or more of the module's pets and no serial adapter: every
-            one that can link takes part. START runs one Event for the group
-            (utils.event_communication.run: rolled and applied at once, so
-            leaving mid-animation loses nothing) and the screen plays it the
-            way the Twins do (owner's video, 2026-11-06): ACCESS, OK!, the
-            Digimon facing each other over the outcome, the result. The
-            group stands in two sides (``events.sides``), a row a pair; an
-            extra has no one opposite and plays its side's part on its row.
-            AGAIN links them once more (no cooldown); BACK returns to the hub.
-    serial  an adapter is connected: the player picks the one pet that links
-            with a real Twin, and START opens the DCom view on it (the Battle
-            scene's ``event_link``; a single pet goes there straight from the
-            hub). The link comes back here with ``link`` = (pet, result,
-            whether the Twin was an L) to be played: the pet on the left, the
-            Twin as its device on the right.
+    local   two or more of the module's pets and no serial adapter: the
+            group (``start_with``) runs one Event (utils.event_communication
+            .run: rolled and applied at once, so leaving mid-animation loses
+            nothing) and the screen plays it the way the Twins do (owner's
+            videos): ACCESS, OK!, the Digimon facing each other over the
+            outcome, the result. The group stands in two sides
+            (``events.sides``), a row a pair; an extra has no one opposite
+            and plays its side's part on its row. AGAIN links them once more
+            (no cooldown); BACK returns to EVENT.
+    serial  a link with a real Twin (EVENT's START opens the Battle scene's
+            ``event_link``, link_event_view.EventLinkView) comes back here
+            with ``link`` = (pet, result, whether the Twin was an L) to be
+            played: the pet on the left, the Twin as its device on the right.
+
+Opened with neither (an old caller), it takes every pet that can link and
+plays at once, or goes to EVENT, where it is chosen.
 
 The module's own art, in its ``animations/`` folder at 3 pixels a dot (a
 pet's 16 dots are its 48-pixel sprite), each name with optional frames
@@ -51,7 +53,29 @@ picture the gift box, Azulongmon its monster sprite.
 
 UI rework 3.0 (2026-11-21, battle_rest_mockups.py, EVENT): on the Battle
 scene's frame, whose BACK leaves. The stage is a plate holding the LCD; the
-result is written on a plate under it, AGAIN beside it.
+result is written on a plate under it, AGAIN (a FrameButton) beside it.
+Nothing of the 1.0 screen is left (code_audit Q2, 2026-11-24: its picking
+screen's Button, Labels, VersusDisplay and PetSelector went, as LINK > EVENT
+picks): a module without its own ACCESS / OK! art gets the words written on
+the LCD.
+
+The owner's findings of 2026-11-24, and what the devices show (the 2026-11-06
+and 2026-11-24 videos read frame by frame, TWIN_RESEARCH):
+
+* Every Digimon stays on screen through the Meat and the Sandbag (owner:
+  "the 2 digimon should be visible all the time"): at the last step both
+  cheer, where one device shows its Digimon gone. A frame a set lacks is
+  drawn with its fallback (models.animation.frame_or_fallback), never blank.
+* The Sandbag is beaten: each punch the Digimon lunge at it in their attack
+  frame and the bag jolts.
+* The Bomb chases the Digimon across its screen, off one edge and back from
+  the other, three times, explodes on it, and the flat shape is left; the
+  Digimon does not cheer after it (no happy frame, on the device or here).
+* The devices' sounds play with each step (assets/dmc_sounds 56-62, lifted
+  from the 2026-11-06 video: utilities/claude/device_sound_extract.py; SOUNDS
+  below); OK! is silent on the devices.
+* A Feed item is drawn at the Event's dot (3 px), its 6 px inventory picture
+  halved, so it is half a Digimon as on the devices.
 """
 import os
 
@@ -59,14 +83,10 @@ import pygame
 
 from core import game_globals, runtime_globals
 import core.constants as constants
-from models.animation import PetFrame
+from models.animation import PetFrame, frame_or_fallback
 from ui import library_kit as kit
 from ui import pixel_art
-from ui.components.button import Button
 from ui.components.frame_button import FrameButton
-from ui.components.label import Label
-from ui.components.pet_selector import PetSelector
-from ui.components.versus_display import VersusDisplay
 from ui.ui_constants import BASE_RESOLUTION
 from utils import event_communication as events
 from utils.asset_utils import image_load
@@ -103,11 +123,25 @@ DROP_HOLD_SECONDS = 2.0
 CHEER = ((0.0, "idle"), (0.5, "happy"), (1.13, "idle"), (1.63, "happy"), (2.27, "idle"),
          (2.77, "happy"))
 CHEER_SECONDS = 3.37
-#: An item with an event_hit art (the Bomb): it flies in, explodes in its
-#: Digimon's place, then what is left stays (event_after_<sprite>, if drawn).
+#: An item with an event_hit art (the Bomb): it chases its Digimon across its
+#: screen, explodes in the Digimon's place, then what is left stays
+#: (event_after_<sprite>, if drawn). The chase (2026-11-24 video, E9, 3:10.5):
+#: each leg (start, end, from, to) in seconds and screen widths from the
+#: middle (+1 off the right edge, -1 off the left): in from the right and out
+#: at the left, back from the left and out at the right, in from the right
+#: to the middle, where the Bomb catches it. The Bomb follows BOMB_LAG behind
+#: on the same path, BOMB_RISE above the ground; the Digimon steps a frame
+#: every RUN_STEP_SECONDS.
 FLIGHT_SECONDS = 2.05
 HIT_SECONDS = 2.0
 AFTER_SECONDS = 3.0
+BOMB_RUN = ((0.0, 0.55, 1.0, -1.0), (0.75, 1.3, -1.0, 1.0), (1.5, 1.85, 1.0, 0.0))
+BOMB_LAG = 0.2
+BOMB_RUN_END = 0.25
+BOMB_RISE = 22
+RUN_STEP_SECONDS = 0.25
+#: Where the flat shape lies: left of its screen's middle, on the ground.
+AFTER_SHIFT = -12
 #: Azulongmon: its halves still, then the screens dark, where it shows lit
 #: three times, rising (EGG_RISES), each after a dark pause; then the
 #: Digimon come up from below as the Special Digitama comes down, in
@@ -121,6 +155,23 @@ EGG_ARRIVE_STEPS = 4
 EGG_CHEER = 5.0
 #: An Event with no outcome (no device draws one)
 NOTHING_SECONDS = 2.0
+#: A punch at the Sandbag: the Digimon lunge LUNGE pixels at it (6 dots: up
+#: to the bag), the bag jolts up BAG_JOLT.
+LUNGE = 18
+BAG_JOLT = 3
+#: The devices' sounds (game_sound labels): ACCESS as it starts, an
+#: outcome's as it starts (a Feed: each item kind's, the eaten one at its
+#: first bite), the Timer's cheer as the Digimon is back.
+SOUNDS = {
+    "access": "twin_event_access",
+    "fill_hunger": "twin_event_meat",
+    "fill_strength": "twin_event_sandbag",
+    "egg": "twin_event_egg",
+    "eat": "twin_event_eat",
+    "drop": "twin_event_clockmon",
+    "hit": "twin_event_bomb",
+    "cheer": "twin_happy",
+}
 
 
 def _frames(seconds):
@@ -153,10 +204,6 @@ def _show_seconds(outcome, kinds=()):
     if outcome == "egg":
         return EGG_HALVES + _egg_dark_seconds() + EGG_ARRIVE + EGG_CHEER
     return NOTHING_SECONDS
-
-
-def _show_frames(outcome, kinds=()):
-    return _frames(_show_seconds(outcome, kinds))
 
 
 def _at(starts, seconds):
@@ -199,8 +246,9 @@ HALF_X = (65, 175)
 #: Twin's screen when Azulongmon darkens it.
 LCD_COLOUR = (224, 243, 237)
 LCD_DARK = (24, 30, 29)
-#: The buttons of the screen that picks who links.
-BUTTON_W, BUTTON_H = 75, 20
+#: Pixels a dot of the Event's art (a pet's 16 dots are its 48 pixels); a
+#: Feed item's picture (items/<sprite>.png, 6 pixels a dot) is halved to it.
+EVENT_DOT = 3
 
 
 def _load(path):
@@ -218,6 +266,20 @@ def _strip(surface, frames):
         return []
     width = surface.get_width() // frames
     return [surface.subsurface((i * width, 0, width, surface.get_height())) for i in range(frames)]
+
+
+def _at_event_dots(surface):
+    """*surface* at the Event's 3 pixels a dot when it is drawn at 6 (every
+    6 x 6 block one colour: a Feed item's inventory picture), else as it is."""
+    if surface is None:
+        return None
+    w, h = surface.get_size()
+    if w % 6 or h % 6:
+        return surface
+    dots = pygame.transform.scale(surface, (w // 6, h // 6))
+    if pygame.image.tostring(pygame.transform.scale(dots, (w, h)), "RGBA") != pygame.image.tostring(surface, "RGBA"):
+        return surface
+    return pygame.transform.scale(dots, (w // 2, h // 2))
 
 
 def _black_only(surface):
@@ -261,23 +323,21 @@ class EventCommunicationView:
         #: A link with a real Twin to play: (pet, result, Twin is an L).
         self.link = link
         self.mode = events.SERIAL if link else events.mode(game_globals.pet_list, self.module)
-        self.selected = []
         self.phase = "select"
         self.timer = 0
         self.result = None
         self.group = []
         self.left, self.right = [], []
 
-        self.versus_display = None
-        self.pet_selector = None
-        self.info_label = None
-        self.start_button = None
         self.again_button = None
-        self.big_label = None
         #: The result's lines (events.describe), written on their plate
         self.result_labels = []
         self._plates = None
         self._plate_key = None
+        #: The sounds this outcome has played (keys of _due_sounds)
+        self._played = set()
+        #: Where to go on the next update (a view cannot change in its constructor)
+        self._goto = None
 
         self._props = {}
         self._art = {}
@@ -286,12 +346,19 @@ class EventCommunicationView:
         if link:
             self._setup_link(*link)
         else:
-            self._setup_ui()
             # From the LINK tab's EVENT screen (link_event_view, UI rework
             # 3.0): the group is chosen there; the Event plays at once
+            eligible = [self.pets[i] for i in self._eligible()]
             if start_with:
                 self.group = [pet for pet in start_with if pet in self.pets]
+            elif self.mode == events.LOCAL:
+                self.group = eligible
+            if self.group and self.mode != events.SERIAL:
                 self._run()
+            if self.phase == "select":
+                # Nothing to play here: EVENT chooses (a link with a real
+                # Twin goes there too)
+                self._goto = ("event", {"module_name": self.module_name})
 
     # ------------------------------------------------------------------ setup
 
@@ -303,39 +370,6 @@ class EventCommunicationView:
     def _eligible(self):
         return [i for i, pet in enumerate(self.pets) if events.block_reason(pet) is None]
 
-    def _setup_ui(self):
-        size = BASE_RESOLUTION
-        self.versus_display = VersusDisplay((size - 160) // 2, 40, 160, 80)
-        self.ui_manager.add_component(self.versus_display)
-
-        buttons_y = 130
-        self.start_button = Button((size - BUTTON_W) // 2, buttons_y, BUTTON_W, BUTTON_H + 5,
-                                   "START", self._on_start, enabled=False)
-        self.ui_manager.add_component(self.start_button)
-
-        self.pet_selector = PetSelector(10, buttons_y + BUTTON_H + 10, size - 20, 50)
-        self.pet_selector.set_pets(self.pets)
-        enabled = self._eligible()
-        self.pet_selector.set_enabled_pets(enabled)
-        serial = self.mode == events.SERIAL
-        # Every pet that can link takes part locally; with an adapter the
-        # player picks the one that links.
-        self.pet_selector.set_interactive(serial)
-        self.pet_selector.activation_callback = self._on_pet_activated
-        self.ui_manager.add_component(self.pet_selector)
-
-        self.info_label = Label(size // 2, 216, "", center=True)
-        self.ui_manager.add_component(self.info_label)
-
-        for index in (enabled[:1] if serial else enabled):
-            self._toggle(index, silent=True)
-        self.ui_manager.set_focused_component(
-            self.start_button if self.start_button.enabled else self.pet_selector)
-        for pet in self.pets:
-            reason = events.block_reason(pet)
-            if reason:
-                runtime_globals.game_console.log(f"[EventView] {pet.name} cannot link: {reason}")
-
     def _setup_link(self, pet, result, twin_is_l):
         """A link with a real Twin, done in the DCom view: play it."""
         self.group = [pet]
@@ -344,67 +378,16 @@ class EventCommunicationView:
         self._load_props()
         self._partner = self._device_picture(twin_is_l)
         self.phase, self.timer = "ok", 0
-        if not self._art.get("event_ok"):
-            self.big_label = Label(BASE_RESOLUTION // 2, 70, "OK!", is_title=True, center=True)
-            self.ui_manager.add_component(self.big_label)
-
-    def _toggle(self, index, silent=False):
-        serial = self.mode == events.SERIAL
-        if index in self.selected:
-            if not serial:
-                return False
-            self.selected.remove(index)
-            sound = "cancel"
-        else:
-            if serial:
-                self.selected = []
-            self.selected.append(index)
-            sound = "menu"
-        if not silent:
-            runtime_globals.game_sound.play(sound)
-        self.versus_display.clear_all_slots()
-        chosen = [self.pets[i] for i in self.selected]
-        if serial:
-            if chosen:
-                self.versus_display.set_pet_slot(0, chosen[0])
-            self.info_label.set_text("Link with a real device")
-        else:
-            left, right = events.sides(chosen, self.module)
-            for slot, side in enumerate((left, right)):
-                if side:
-                    self.versus_display.set_pet_slot(slot, side[0])
-            self.info_label.set_text(f"{len(chosen)} Digimon link" if len(chosen) > 2 else "")
-        self.pet_selector.selected_pets = self.selected[:]
-        self.pet_selector.needs_redraw = True
-        self.start_button.set_enabled(len(self.selected) == 1 if serial else len(self.selected) >= 2)
-        return True
-
-    def _on_pet_activated(self):
-        index = self.pet_selector.get_activation_cell()
-        if 0 <= index < len(self.pets) and index in self.pet_selector.enabled_pets:
-            return self._toggle(index)
-        return False
 
     def _remove(self, *components):
         for component in components:
             if component is not None and component in self.ui_manager.components:
                 self.ui_manager.remove_component(component)
         # The static UI is cached as one surface; removing a component does
-        # not rebuild it, so the "OK!" stayed on screen (as scene_login does).
+        # not rebuild it (as scene_login does).
         self.ui_manager.master_ui_dirty = True
 
     # ---------------------------------------------------------------- the event
-
-    def _on_start(self):
-        chosen = [self.pets[i] for i in self.selected]
-        if self.mode == events.SERIAL:
-            self._open_link(chosen[0] if chosen else None)
-            return
-        if len(chosen) < 2:
-            runtime_globals.game_sound.play("cancel")
-            return
-        self.group = chosen
-        self._run()
 
     def _open_link(self, pet):
         """The pet links with a real Twin through the adapter."""
@@ -422,20 +405,16 @@ class EventCommunicationView:
             runtime_globals.game_console.log(f"[EventView] {reason}")
             runtime_globals.game_sound.play("cancel")
             return
-        runtime_globals.game_sound.play("menu")
         self.result = events.run(self.group, self.module, log=runtime_globals.game_console.log)
         self.left, self.right = events.sides(self.group, self.module)
-        self._remove(self.versus_display, self.pet_selector, self.info_label, self.start_button,
-                     self.again_button, self.big_label)
+        self._remove(self.again_button)
         self.again_button = None
-        self.big_label = None
         self.result_labels = []
         self._load_props()
-        if not self._art.get("event_access"):
-            self.big_label = Label(BASE_RESOLUTION // 2, 70, "ACCESS", is_title=True, center=True)
-            self.ui_manager.add_component(self.big_label)
         self.phase = "access"
         self.timer = 0
+        self._played = set()
+        self._sound("access")
 
     def _again_enabled(self):
         if self.link:
@@ -443,11 +422,9 @@ class EventCommunicationView:
         return events.group_reason(self.group, self.module) is None
 
     def _show_result(self):
+        # The devices go back to their menu in silence: their sounds were
+        # the outcome's own
         self.phase = "result"
-        self._remove(self.big_label)
-        self.big_label = None
-        runtime_globals.game_sound.play("happy" if self.result and self.result.outcome != "nothing"
-                                        else "menu")
         self.result_labels = events.describe(self.result, self.group)
         x, y, width = AGAIN_RECT
         self.again_button = FrameButton(x, y, width, "AGAIN", callback=self._on_again)
@@ -552,8 +529,9 @@ class EventCommunicationView:
             sprite = os.path.splitext(item.sprite_name)[0] if item is not None and item.sprite_name else ""
             if sprite:
                 folder = os.path.join(self.module.folder_path, "items")
-                feed["icon"] = _load(os.path.join(folder, sprite + ".png"))
-                feed["eat"] = _strip(_load(os.path.join(folder, sprite + "_anim.png")), 4)
+                feed["icon"] = _at_event_dots(_load(os.path.join(folder, sprite + ".png")))
+                feed["eat"] = [_at_event_dots(frame)
+                               for frame in _strip(_load(os.path.join(folder, sprite + "_anim.png")), 4)]
                 feed["drop"] = self._named_frames(f"event_drop_{sprite}")
                 feed["hit"] = self._named_frames(f"event_hit_{sprite}")
                 feed["after"] = self._named_frames(f"event_after_{sprite}")
@@ -709,15 +687,18 @@ class EventCommunicationView:
                          border_radius=3 * self.ui_manager.ui_scale)
 
     def _pet_frame(self, pet, frame, facing_right):
-        try:
-            if facing_right:
-                return pet.get_right_sprite(frame)
-            return pet.get_sprite(frame)
-        except Exception:
-            return None
+        """Frame *frame* of *pet*, or the one drawn in its place when its set
+        lacks it (models.animation.FRAME_FALLBACKS): a pet is never blank."""
+        def get(index):
+            try:
+                return pet.get_right_sprite(index) if facing_right else pet.get_sprite(index)
+            except Exception:
+                return None
+        return frame_or_fallback(get, frame)
 
-    def _draw_pet(self, surface, pet, side, row, frame):
-        x = LEFT_X if side == 0 else RIGHT_X
+    def _draw_pet(self, surface, pet, side, row, frame, shift=0):
+        """*pet* on its side's spot, *shift* pixels toward the middle."""
+        x = LEFT_X + shift if side == 0 else RIGHT_X - shift
         self._blit(surface, self._pet_frame(pet, frame, side == 0), (x, self._ground(row)),
                    PET_BOX, bottom=True)
 
@@ -782,17 +763,25 @@ class EventCommunicationView:
         self._draw_plates(surface)
         if self.phase in ("access", "ok"):
             screen = self._art.get("event_access" if self.phase == "access" else "event_ok")
-            if screen:
-                self._draw_panel(surface)
-                x, y, w, h = self._panel()
-                for half in HALF_X:
+            self._draw_panel(surface)
+            x, y, w, h = self._panel()
+            for half in HALF_X:
+                if screen:
                     self._blit(surface, screen[0], (half, y + h // 2))
+                else:
+                    self._blit(surface, self._word("ACCESS" if self.phase == "access" else "OK!"),
+                               (half, y + h // 2))
             return
         outcome = self.result.outcome if self.result else "nothing"
         if self.phase == "result":
             if self.lcd:
                 self._draw_panel(surface)
-            self._draw_everyone(surface, self._pose("happy", 0))
+            # Every Digimon cheers but one the Bomb hit (the devices: no
+            # happy frame after it)
+            bombed = [pet for pet in self.group if self._feed_kind(pet) == "hit"]
+            for pet, side, row in self._members():
+                self._draw_pet(surface, pet, side, row, self._pose("still" if pet in bombed else "happy", 0))
+            self._draw_partner(surface)
             return
 
         seconds = self.timer / constants.FRAME_RATE
@@ -837,9 +826,11 @@ class EventCommunicationView:
         lengths = FOOD_STEPS if hunger else TRAIN_STEPS
         index, _ = _step_at(lengths, seconds)
         last = index == len(lengths) - 1
+        punched = not hunger and not last and any(a <= seconds < b for a, b in TRAIN_HITS)
+        jolt = BAG_JOLT if punched else 0
         art = self._art.get("event_food" if hunger else "event_train")
         for row in range(self._rows() - 1, -1, -1):
-            ground = self._ground(row)
+            ground = self._ground(row) - jolt
             if art:
                 picture = art[min(index, len(art) - 1)] if len(art) == len(lengths) else \
                     _step(art, seconds, sum(lengths))
@@ -850,19 +841,18 @@ class EventCommunicationView:
                            (MIDDLE_X, ground - 24), 40)
             elif not hunger and self._props.get("bag"):
                 bags = self._props["bag"]
-                punched = any(a <= seconds < b for a, b in TRAIN_HITS)
                 self._blit(surface, bags[1 if punched and len(bags) > 1 else 0], (MIDDLE_X, ground - 24), 48)
+        # Both sides stay to the end (owner, 2026-11-24): at the last step
+        # they cheer beside what is left
         if last:
             pose = self._pose("happy", seconds)
-            for pet, side, row in self._members():
-                if side == 0:
-                    self._draw_pet(surface, pet, side, row, pose)
-            return
-        if hunger:
+        elif hunger:
             pose = self._pose("eat", seconds)
         else:
-            pose = self._pose("hit" if any(a <= seconds < b for a, b in TRAIN_HITS) else "still", seconds)
-        self._draw_everyone(surface, pose)
+            pose = self._pose("hit" if punched else "still", seconds)
+        for pet, side, row in self._members():
+            self._draw_pet(surface, pet, side, row, pose, shift=LUNGE if punched else 0)
+        self._draw_partner(surface)
 
     def _draw_feed(self, surface, pet, side, row, seconds):
         """One pet's part of a Random Feed, by its item's kind; returns the
@@ -886,18 +876,17 @@ class EventCommunicationView:
             cheer = seconds - DESCEND_SECONDS - DROP_HOLD_SECONDS
             return self._pose(CHEER[_at([start for start, _ in CHEER], cheer)][1], cheer)
         if kind == "hit":
-            # The Bomb flies in, explodes in the Digimon's place, then what is
-            # left stays.
+            # The Bomb chases the Digimon across its screen, explodes in its
+            # place, then what is left stays.
             if seconds < FLIGHT_SECONDS:
-                self._blit(surface, feed["icon"], (spot[0], self._falling(row, seconds / FLIGHT_SECONDS)),
-                           PET_BOX, bottom=True)
-                return self._pose("idle", seconds)
+                self._draw_chase(surface, pet, side, row, feed, seconds)
+                return None
             if seconds < FLIGHT_SECONDS + HIT_SECONDS:
                 picture = _step(feed["hit"], seconds - FLIGHT_SECONDS, HIT_SECONDS)
                 self._blit(surface, picture, (HALF_X[side], ground), bottom=True)
                 return None
             if feed["after"]:
-                self._blit(surface, feed["after"][0], (HALF_X[side], ground), bottom=True)
+                self._blit(surface, feed["after"][0], (HALF_X[side] + AFTER_SHIFT, ground), bottom=True)
             return None
         # Eaten in place: it falls in three places, is bitten, the Digimon cheers.
         place = _at(FALL_STEPS, seconds)
@@ -912,6 +901,48 @@ class EventCommunicationView:
         elif seconds < EAT_BITES[-1]:
             self._blit(surface, feed["icon"], spot, PET_BOX, bottom=True)
         return self._pose("happy" if seconds >= EAT_CHEER else "eat", seconds)
+
+    @staticmethod
+    def _run_at(legs, seconds, end=None):
+        """Where a runner of *legs* is at *seconds*, in screen widths from the
+        middle, and which way it runs (+1 right, -1 left, 0 still); None off
+        its screen (between legs). *end* moves the last leg's end."""
+        for number, (a, b, start, stop) in enumerate(legs):
+            if number == len(legs) - 1 and end is not None:
+                stop = end
+            if a <= seconds < b:
+                return start + (stop - start) * (seconds - a) / (b - a), (1 if stop > start else -1)
+            if number == len(legs) - 1 and seconds >= b:
+                return stop, 0
+        return None
+
+    def _draw_chase(self, surface, pet, side, row, feed, seconds):
+        """The Bomb's first part on *pet*'s screen: the Digimon runs, the Bomb
+        after it (BOMB_RUN), both cut at its screen's edges."""
+        x, y, w, h = self._panel()
+        half = pygame.Rect(0, 0, w // 2, h)
+        left, top = self.ui_manager.scale_position(x + side * (w // 2), y)
+        half.topleft = (int(left), int(top))
+        scale = self.ui_manager.ui_scale
+        half.size = (half.w * scale, half.h * scale)
+        clip = surface.get_clip()
+        surface.set_clip(half.clip(clip) if clip else half)
+        try:
+            reach = w // 4 + PET_BOX // 2
+            ground = self._ground(row)
+            runner = self._run_at(BOMB_RUN, seconds)
+            if runner is not None:
+                where, way = runner
+                beat = int(seconds / RUN_STEP_SECONDS) % 2
+                frame = PetFrame.IDLE2.value if beat and way else PetFrame.IDLE1.value
+                self._blit(surface, self._pet_frame(pet, frame, way > 0),
+                           (HALF_X[side] + int(where * reach), ground), PET_BOX, bottom=True)
+            bomb = self._run_at(BOMB_RUN, seconds - BOMB_LAG, end=BOMB_RUN_END)
+            if bomb is not None and seconds >= BOMB_LAG:
+                self._blit(surface, feed["icon"], (HALF_X[side] + int(bomb[0] * reach), ground - BOMB_RISE),
+                           PET_BOX, bottom=True)
+        finally:
+            surface.set_clip(clip)
 
     def _draw_egg(self, surface, seconds):
         """Azulongmon: its halves still on the two screens; the screens dark,
@@ -953,7 +984,9 @@ class EventCommunicationView:
             self._draw_panel(surface)
         into = seconds - dark_end
         arrived = min(EGG_ARRIVE_STEPS, int(into / (EGG_ARRIVE / EGG_ARRIVE_STEPS)))
-        away = 1.0 - arrived / EGG_ARRIVE_STEPS
+        # The first step already shows a part of them (a Digimon wholly
+        # under the edge was a blank frame, 2026-11-24)
+        away = 1.0 - (arrived + 1) / (EGG_ARRIVE_STEPS + 1)
         pose = self._pose("idle" if into < EGG_ARRIVE else ("happy" if int(into / POSE_SECONDS) % 2 else "still"),
                           into)
         first = self.left[0] if self.left else (self.group[0] if self.group else None)
@@ -968,6 +1001,24 @@ class EventCommunicationView:
             self._blit(surface, self._pet_frame(pet, pose, side == 0),
                        (x_pet, int(self._ground(row) + away * PET_BOX)), PET_BOX, bottom=True)
         self._draw_partner(surface)
+
+    def _word(self, word):
+        """*word* in the frame's title letters, dark on the LCD (a module
+        without its own ACCESS / OK! art). 1x, cached."""
+        key = ("word", word)
+        if key not in self._props:
+            from ui.battle_kit import title as _title, fonts as _fonts
+            width = _fonts()[0].size(word)[0] + 4
+            canvas = pygame.Surface((width, 22), pygame.SRCALPHA)
+            _title(canvas, word, (2, 2), (40, 52, 60))
+            self._props[key] = canvas
+        return self._props[key]
+
+    def _feed_kind(self, pet):
+        """The kind of *pet*'s part of a Random Feed, "" outside one."""
+        if not self.result or self.result.outcome != "item":
+            return ""
+        return self._feed(self._item_of(pet))["kind"]
 
     def _draw_dragon(self, surface, pieces, left, middle, dark=False):
         """Azulongmon's pieces side by side from *left* (base pixels; art is
@@ -990,29 +1041,57 @@ class EventCommunicationView:
             return lines[0] if lines else ""
         if self.phase == "result":
             return " ".join(self.result_labels)
-        return "Choose who links"
+        return "Event Communication"
+
+    def _sound(self, key):
+        """The devices' sound *key* (SOUNDS), once per outcome."""
+        if key in self._played:
+            return
+        self._played.add(key)
+        name = SOUNDS.get(key)
+        if name:
+            runtime_globals.game_sound.play(name)
+
+    def _due_sounds(self, seconds):
+        """The outcome's sounds due at *seconds* into it: [(key, at)]."""
+        outcome = self.result.outcome if self.result else "nothing"
+        if outcome in ("fill_hunger", "fill_strength", "egg"):
+            return [(outcome, 0.0)]
+        due = []
+        if outcome == "item":
+            for kind in dict.fromkeys(self._feed_kinds()):
+                if kind == "eat":
+                    due.append(("eat", EAT_BITES[0]))
+                else:
+                    due.append((kind, 0.0))
+                if kind == "drop":
+                    due.append(("cheer", DESCEND_SECONDS + DROP_HOLD_SECONDS))
+        return due
 
     def update(self):
+        if self._goto is not None:
+            view, kwargs = self._goto
+            self._goto = None
+            self.change_view(view, **kwargs)
+            return
         self.scene.set_description(self._bar_words())
         if self.phase in ("select", "result"):
             return
         self.timer += 1
         if self.phase == "access" and self.timer >= _frames(ACCESS_SECONDS):
             self.phase, self.timer = "ok", 0
-            if self.big_label:
-                self.big_label.set_text("OK!")
-            runtime_globals.game_sound.play("menu")
         elif self.phase == "ok" and self.timer >= _frames(OK_SECONDS):
             self.phase, self.timer = "show", 0
-            self._remove(self.big_label)
-            self.big_label = None
         elif self.phase == "show":
+            seconds = self.timer / constants.FRAME_RATE
+            for key, at in self._due_sounds(seconds):
+                if seconds >= at:
+                    self._sound(key)
             if self.timer >= _frames(self._show_seconds()):
                 self._show_result()
 
     def cleanup(self):
-        self._remove(self.versus_display, self.pet_selector, self.info_label, self.start_button,
-                     self.again_button, self.big_label)
+        self._remove(self.again_button)
 
     def handle_event(self, event):
         if not isinstance(event, tuple) or len(event) != 2:
@@ -1023,6 +1102,10 @@ class EventCommunicationView:
             return self.phase not in ("select", "result")
         if event_type == "A" and self.phase in ("access", "ok", "show"):
             # A skips to the result: the Event has already happened.
+            for key in SOUNDS:
+                name = SOUNDS[key]
+                if key != "cheer" and runtime_globals.game_sound.is_playing(name):
+                    runtime_globals.game_sound.stop(name)
             self._show_result()
             return True
         return False

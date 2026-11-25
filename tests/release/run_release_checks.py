@@ -161,11 +161,15 @@ def main():
         res = json.load(open(os.path.join(out, "crawl.json"), encoding="utf-8"))
         kinds = collections.Counter(f["kind"] for r in res for f in r["findings"])
         crashes = kinds.get("crash", 0) + kinds.get("replay", 0)
+        # far fewer screens than the last recorded pass (menu_crawl.SHRINK_FAIL)
+        shrunk = kinds.get("shrunk", 0)
         modes = sorted({r["mode"] for r in res})
         screens = ", ".join(f"{m} {len({l for r in res if r['mode'] == m for l in r['labels']})}" for m in modes)
-        rows.append(("Menu crawl", "pass" if not crashes else "FAIL",
-                     f"screens reached: {screens}; {crashes} crashes; review: " +
-                     ", ".join(f"{k} {v}" for k, v in sorted(kinds.items()) if k not in ("crash", "replay")), secs))
+        rows.append(("Menu crawl", "pass" if not crashes and not shrunk else "FAIL",
+                     f"screens reached: {screens}; {crashes} crashes; {shrunk} crawls far short of the last pass; "
+                     "review: " +
+                     ", ".join(f"{k} {v}" for k, v in sorted(kinds.items()) if k not in ("crash", "replay", "shrunk")),
+                     secs))
         dead = sorted({d for r in res for d in r.get("dead_ends", [])})
         sections.append("## Menu crawl\n\nDetail: [crawl.md](crawl.md)\n\n" +
                         (f"Touch dead ends: {', '.join(dead)}\n" if dead else "No touch dead ends.\n"))

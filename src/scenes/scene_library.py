@@ -26,8 +26,7 @@ from scenes.library_views.digidex import Roster
 from ui.components.digidex_tree import DigidexTree
 from ui.components.evolution_info import EvolutionInfo
 from ui.components.library_view import LibraryView, TAB_KEYS
-from ui.components.reward_popup_ui import RewardPopupUI
-from ui.components.stats_panel import StatsPanel
+from ui.components.library_popups import PetStats, RewardBanner
 from utils.asset_utils import image_load, resolve_path
 from utils.pygame_utils import sprite_load, sprite_load_percent
 
@@ -111,7 +110,7 @@ class SceneLibrary(BaseScene):
         self.info.on_close = self._info_closed
         self.ui_manager.add_component(self.info)
 
-        self.reward_popup = RewardPopupUI(20, 60, 200, 80)
+        self.reward_popup = RewardBanner()
         self.ui_manager.add_component(self.reward_popup)
         self.ui_manager.set_focused_component(self.view)
 
@@ -182,7 +181,7 @@ class SceneLibrary(BaseScene):
             self.reward_popup.add_rewards(outcome["rewards"])
 
     def show_stats(self, pet):
-        self.ui_manager.set_active_stats_panel(StatsPanel(pet))
+        self.ui_manager.set_active_stats_panel(PetStats(pet))
 
     def new_egg(self):
         self.leave("egg")

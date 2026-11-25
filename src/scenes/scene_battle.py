@@ -27,7 +27,7 @@ Two kinds:
                lands on the new screen (REPLACED, _route)
     old        not reworked yet (VIEWS): shown exactly as before, the frame
                hidden; their own title, buttons and B. The battles
-               themselves (adventure_battle, versus_battle, event_link) fill
+               themselves (adventure_battle, versus_battle) fill
                the screen as ever; the adventure's battle is
                adventure_fight_view's (its choices between rounds reworked)
 
@@ -44,7 +44,6 @@ import pygame
 from core import runtime_globals
 from scenes.base_scene import BaseScene
 from scenes.battle_views import (
-    JogressView,
     ArmorView,
     VersusBattleView,
     EventCommunicationView,
@@ -56,11 +55,9 @@ from scenes.battle_views.arena_screens import (HistoryView, MatchView, RanksView
                                                TeamView)
 from scenes.battle_views.link_device_views import (DComFrontView, DComLinkView, WiFiComFrontView,
                                                    WiFiComOnlineView)
-from scenes.battle_views.link_event_view import EventView
+from scenes.battle_views.link_event_view import EventLinkView, EventView
 from scenes.battle_views.link_net_views import DiscordScreen, VersusScreen, WifiView
 from scenes.battle_views.link_local_view import LocalView
-# An Event Communication with a real Twin runs through the DCom view.
-from scenes.connect_views.dcom_view import DComView
 # The DigiXros chooser before a D-Com or WiFiCom battle, as it was
 from scenes.connect_views.xros_view import XrosView
 # Discord's code entry, as it was
@@ -95,6 +92,7 @@ class SceneBattle(BaseScene):
         "discord": DiscordScreen,
         "battle_confirm": VersusScreen,
         "event_communication": EventCommunicationView,
+        "event_link": EventLinkView,
         "link_dialog": LinkDialogView,
     }
     #: Views a reworked one took the place of: (view, kwargs) opened instead
@@ -113,11 +111,9 @@ class SceneBattle(BaseScene):
     }
     #: Views not reworked yet, shown as they were
     VIEWS = {
-        "jogress": JogressView,
         "armor": ArmorView,
         "versus_battle": VersusBattleView,
         "adventure_battle": AdventureFightView,
-        "event_link": DComView,
         "xros": XrosView,
     }
     #: Views that are the battle itself: no UI drawn under them

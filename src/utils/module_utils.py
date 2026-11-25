@@ -69,9 +69,15 @@ def load_modules():
 
 
 def _declared_name(folder: str):
-    """The name in *folder*'s module.json, or None when it cannot be read."""
+    """The name in *folder*'s module.json, or None when it cannot be read.
+    A folder that is not there is not opened: every start looks for the old
+    folder of a renamed module (modules/DMRV), and the failed open read as a
+    missing asset in the crawls."""
+    path = os.path.join(folder, "module.json")
+    if not os.path.isfile(path):
+        return None
     try:
-        with open(os.path.join(folder, "module.json"), encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig") as f:
             return json.load(f).get("name")
     except (OSError, ValueError, AttributeError):
         return None

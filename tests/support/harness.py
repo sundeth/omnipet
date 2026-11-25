@@ -35,6 +35,9 @@ FIXTURES = ("default", "room", "sick", "empty", "boot", "replay", "online")
 PARTY = [("DMC", 1), ("PENC", 1), ("IC", 1), ("VB", 1)]
 SENTINEL = (255, 0, 254)
 FRAME_MS = 33
+#: reset(input_mode=GAMEPAD): keyboard mode with the buttons from a gamepad
+#: (no physical keyboard: text fields show the on-screen keyboard)
+GAMEPAD = "gamepad"
 #: Console lines that mean an exception was caught and logged instead of raised.
 ERROR_MARKERS = ("Traceback", "Exception", "Error ", "ERROR", "[!]", "failed", "Failed")
 
@@ -288,7 +291,10 @@ class Env:
             self.rg.game_message.slide_queue = []
             self.rg.game_message.current_slide = None
             self.rg.selected_pets = list(self.gg.pet_list[:1])
-            if input_mode is not None:
+            if input_mode == GAMEPAD:
+                self.rg.INPUT_MODE = self.rg.KEYBOARD_MODE
+                self.rg.GAMEPAD_INPUT = True
+            elif input_mode is not None:
                 self.rg.INPUT_MODE = input_mode
         random.seed(seed)
         self.clock_ms = 0
@@ -386,6 +392,35 @@ def managers(scene):
                 continue
             stack.append((v, depth + 1))
     return found
+
+
+def press_pending(scene):
+    """Whether an action is still waiting for its press to end (ui.press:
+    an effect with a callback in a UI manager the scene reaches, or the main
+    menu's own icon press): the screen it leads to is not there yet. A
+    settle that stops before it reads the old screen (the main menu's icons
+    open their scene 12 frames after the input)."""
+    from ui import press
+    for mgr in managers(scene):
+        if press.waiting(mgr):
+            return True
+    seen, stack = set(), [(scene, 0)]
+    while stack:
+        obj, depth = stack.pop()
+        if obj is None or id(obj) in seen or depth > 2:
+            continue
+        seen.add(id(obj))
+        pending = getattr(obj, "_press", None) if hasattr(obj, "__dict__") else None
+        if isinstance(pending, list) and len(pending) >= 4 and pending[2] == "press" and pending[3] is not None:
+            return True
+        if hasattr(obj, "__dict__") and type(obj).__module__.split(".")[0] in ("scenes", "ui", "battle", "training"):
+            for v in vars(obj).values():
+                if v is None or isinstance(v, (int, float, str, bytes, bool, dict, list, tuple)):
+                    continue
+                if hasattr(v, "get_size") and hasattr(v, "blit"):
+                    continue
+                stack.append((v, depth + 1))
+    return False
 
 
 def focusables(scene):

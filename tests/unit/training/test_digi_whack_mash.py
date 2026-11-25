@@ -351,16 +351,19 @@ class DigiMashTests(Base):
 
 class ArtTests(unittest.TestCase):
     def test_every_sprite_is_in_the_game_and_kept_as_an_original(self):
-        files = {"digi_whack": ["hole", "peek", "out", "hit", "cursor"],
+        # assets/minigames/<game>/ since the 2026-11-21 asset folders; the
+        # whack cursor is drawn in code (only its original is kept)
+        files = {"digi_whack": ["hole", "peek", "out", "hit"],
                  "digi_mash": ["digits", "puwamon", "falcomon", "peckmon", "chirinmon",
                                "metalgarurumon"]}
         for game, names in files.items():
             for name in names:
-                self.assertTrue(os.path.exists(os.path.join(ASSETS, f"{game}_{name}.png")), name)
+                self.assertTrue(os.path.exists(os.path.join(ASSETS, "minigames", game, f"{game}_{name}.png")), name)
                 self.assertTrue(os.path.exists(os.path.join(ORIGINALS, game, f"{game}_{name}.png")), name)
+        self.assertTrue(os.path.exists(os.path.join(ORIGINALS, "digi_whack", "digi_whack_cursor.png")))
         for name in ("ready", "start", "clear"):
             self.assertTrue(os.path.exists(os.path.join(ORIGINALS, "ic20", f"ic20_{name}.png")), name)
-            self.assertTrue(os.path.exists(os.path.join(ASSETS, "ui", f"Combat_IC20{name.title()}_1.png")), name)
+            self.assertTrue(os.path.exists(os.path.join(ASSETS, "ui", "combat", f"ic20_{name}.png")), name)
 
     def test_the_bonus_list_plays_them(self):
         from training.training_modes import BONUS_MODES

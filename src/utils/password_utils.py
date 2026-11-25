@@ -31,10 +31,6 @@ def modules_with_passwords(module_name=None):
     return modules
 
 
-def any_party_module_has_passwords() -> bool:
-    return bool(modules_with_passwords())
-
-
 def max_code_length(default: int = 6, module_name=None) -> int:
     """Longest password code among the party's modules (for the entry UI)."""
     longest = 0
