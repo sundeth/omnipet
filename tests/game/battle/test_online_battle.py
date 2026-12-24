@@ -287,7 +287,7 @@ class OnlineBattle(unittest.TestCase):
         self.assertEqual(self.view(game), "battle_confirm")
         vs = game.scene.current_view
         self.assertTrue(self.frames_until(game, lambda: vs.grid.cards and vs.grid.cards[0].key == "cancel",
-                                          self.peer, 60))
+                                          self.peer))
         self.tap(game, vs, "cancel")
         env.frames(game, 2)
         self.assertEqual(self.view(game), "discord")
