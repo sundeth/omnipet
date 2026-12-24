@@ -91,7 +91,8 @@ try {
     Push-Location $PROJECT_ROOT
     
     # Set PYTHONPATH for Nuitka compilation (include src/ for internal imports)
-    $env:PYTHONPATH = "$PROJECT_ROOT;$PROJECT_ROOT\src"
+    # (a PYTHONPATH already set stays at the end: it may hold pyscard, the card reader)
+    $env:PYTHONPATH = ("$PROJECT_ROOT;$PROJECT_ROOT\src;$env:PYTHONPATH").TrimEnd(";")
     Write-Status "Temporarily setting PYTHONPATH for Nuitka: $env:PYTHONPATH"
 
     # Nuitka build command for ARM (Note: Cross-compilation requires proper toolchain)
