@@ -27,7 +27,7 @@ Otherwise the report says why:
                  it (a target missing on the version, a special target whose
                  key cannot be earned, a jogress partner that never exists)
     missed       a rolled route that never came up in ROLLS tries
-    not tested   TWIN's Event Communications (owner: not now)
+    not tested   a criterion this tool does not know yet
 
 What a player can reach (owner, 2026-10-15): condition hearts 0..the
 species' max, and a module uses them or mistakes, never both; mistakes from
@@ -83,17 +83,18 @@ COUNTERS = {
     "weight": "weight", "trophies": "trophies", "vital_values": "vital_values",
     "reliability": "reliability", "pvp": "pvp_battles", "sleep_disturbances": "sleep_disturbances",
     "battles": "battles", "win_count": "win", "total_battles": "totalBattles",
-    "form_minutes": "form_minutes", "virus": "virus", "poops": "poops",
+    "form_minutes": "form_minutes", "event_communication": "event_communications", "virus": "virus", "poops": "poops",
     "stage-5": "kills5", "stage-6": "kills6", "stage-7": "kills7", "stage-8": "kills8", "stage-9": "kills9",
 }
 RATIOS = {"win_ratio": ("win", "battles"), "total_win_ratio": ("totalWin", "totalBattles")}
 GCELL_KEYS = ("blue_gcells", "yellow_gcells", "red_gcells", "gcell_level", "gcells")
-NOT_TESTED = {"event_communication": "TWIN's Event Communications are not tested for 1.0 (owner)"}
 #: Keys that only describe a route or its partner, not the pet (and how the
 #: evolution is shown: its cutscene and that cutscene's song).
 ROUTE_ONLY = {"to", "version", "chance", "at_death", "jogress", "jogress_name", "jogress_prefix",
               "jogress_stage", "jogress_version", "jogress_attribute", "defeat_tag_amount",
-              "confirm", "item_use_amount", "stage", "attribute", "cutscene", "music"}
+              "confirm", "item_use_amount", "stage", "attribute", "cutscene", "music",
+              # How `digisoul_dna` is read: one feed of its first type meets both rules
+              "digisoul_latest"}
 BATTLE_KEYS = {"battles", "win_count", "win_ratio", "total_battles", "total_win_ratio", "pvp",
                "area", "defeat_tag", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"}
 
@@ -291,7 +292,7 @@ def neutral(form, ctx):
         "quests_completed": 0, "weight": max(int(form.get("min_weight") or 0), 1),
         "trophies": 0, "vital_values": 0, "reliability": 15 if "reliability" in ctx.visible else 0,
         "pvp_battles": 0, "sleep_disturbances": 0, "battles": 0, "win": 0, "totalBattles": 0,
-        "totalWin": 0, "form_minutes": 0, "virus": 0, "poops": 0,
+        "totalWin": 0, "form_minutes": 0, "event_communications": 0, "virus": 0, "poops": 0,
         "kills5": 0, "kills6": 0, "kills7": 0, "kills8": 0, "kills9": 0,
         "gcell_points": 0, "special_encounter": False, "gcell_fragment": False, "dna": [],
         "item_uses": {}, "tag_defeats": {}, "unlocks": set(), "clock": None, "asleep": False,
@@ -323,7 +324,7 @@ class Bench:
         for key in ("mistakes", "life_mistakes", "discipline_mistakes", "condition_hearts", "effort", "overfeed", "level", "quests_completed",
                     "weight", "trophies", "vital_values", "reliability", "pvp_battles",
                     "sleep_disturbances", "battles", "win", "totalBattles", "totalWin",
-                    "form_minutes", "virus", "gcell_points", "special_encounter", "gcell_fragment"):
+                    "form_minutes", "event_communications", "virus", "gcell_points", "special_encounter", "gcell_fragment"):
             setattr(pet, key, state[key])
         pet.dna = list(state["dna"])
         pet.item_uses = dict(state["item_uses"])
@@ -424,8 +425,8 @@ def requirements(route, form, ctx, state):
     for key, value in route.items():
         if key in ROUTE_ONLY:
             continue
-        if key in NOT_TESTED:
-            raise NotTested(NOT_TESTED[key])
+        if key == "event_communication" and not getattr(ctx.game_module, "event_communication", False):
+            raise Impossible("the module has no Event Communication")
         if key in COUNTERS:
             lo, hi = window(route, key, form, ctx)
             windows[key] = (lo, hi)
@@ -480,11 +481,25 @@ def requirements(route, form, ctx, state):
                 state["total_diet_counts"] = life
             else:
                 state["total_diet_counts"] = meals
-        elif key in ("item",):
+        elif key == "item":
+            if received_item(route, ctx):
+                given = {row.get("item") for row in ctx.game_module.event_communication_outcomes}
+                if value not in given:
+                    raise Impossible(f"no Event leaves the item '{value}'")
+                state["item_uses"] = {value: int(route.get("item_amount") or 1)}
+        elif key == "item_amount":
             continue
         else:
             raise NotTested(f"criterion '{key}' unknown to the crawler")
     return windows
+
+
+def received_item(route, ctx):
+    """Whether the route's item counts as an Event leaves it (item.json
+    `counts_on_receive`, the Twin's Bomb): its route is then taken at the
+    evolution, not from a menu."""
+    from utils import evolution_rules
+    return bool(route.get("item")) and evolution_rules.counts_on_receive(ctx.game_module, route["item"])
 
 
 class NotTested(Exception):
@@ -733,7 +748,7 @@ def jogress_partners(route, form, ctx, bench):
 
 
 def crawl_route(bench, form, index, route, ctx):
-    kind = kind_of(route)
+    kind = "normal" if received_item(route, ctx) else kind_of(route)
     row = {"module": ctx.name, "form": form.get("name"), "version": form.get("version"),
            "stage": form.get("stage"), "route": index, "to": route.get("to"), "kind": kind}
     state = neutral(form, ctx)

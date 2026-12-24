@@ -93,8 +93,8 @@ PARTY_LIMIT = 8
 #: more, the player chooses who takes part.
 FIELD_LIMIT = 6
 STAGES = [
-    "0-Egg", "I-Fresh", "II-In-Training", "III-Rookie",
-    "IV-Champion", "V-Ultimate", "VI-Mega", "VII-Super Ultimate",
+    "0-Egg", "I-Baby I", "II-Baby II", "III-Child",
+    "IV-Adult", "V-Perfect", "VI-Ultimate", "VII-Super Ultimate",
     # Stage 8 (module-rules: Super Ultimate+): DMX's Jesmon GX and Ogudomon
     # (X Antibody). Without it their Status and Digidex rows raised IndexError.
     "VIII-Super Ultimate+",

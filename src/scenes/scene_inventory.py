@@ -129,8 +129,6 @@ class SceneInventory(BaseScene):
         for module in runtime_globals.game_modules.values():
             if hasattr(module, "items"):
                 for item in module.items:
-                    if getattr(item, "effect", "") == "digimental":
-                        continue
                     # The module's own stock: an Omninet purchase of the same
                     # id (the Vital Bracelets' clocks are sold there too) is
                     # the shop's cross-module item, added below. Counted
@@ -817,7 +815,7 @@ class SceneInventory(BaseScene):
             self._consume(item)
             self._return_to_game()
             return
-        if gi.effect in ("evolve", "random_evolve", "timer_evolve"):
+        if gi.effect in ("evolve", "random_evolve", "timer_evolve", "digimental"):
             targets = targets[:1]
         affected = [pet for pet in targets if item_effects.apply_pet_effect(gi, pet)]
         if not affected:
@@ -825,7 +823,7 @@ class SceneInventory(BaseScene):
             runtime_globals.game_console.log(f"[SceneInventory] {gi.name}: no selected pet took it")
             return
         self._show_notes(item_effects.finish_use(gi, affected))
-        if gi.effect not in ("evolve", "random_evolve", "timer_evolve"):
+        if gi.effect not in ("evolve", "random_evolve", "timer_evolve", "digimental"):
             # An evolution plays its cutscene (_return_to_game).
             runtime_globals.game_sound.play("happy2")
             self._setup_use_animation(item, affected, "effect")

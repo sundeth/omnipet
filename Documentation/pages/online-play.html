@@ -17,7 +17,7 @@
     </div>
 
     <nav class="page-toc">
-      <a href="#connect">Connect menu</a>
+      <a href="#connect">Where to find it</a>
       <a href="#omninet">Omninet</a>
       <a href="#modes">Progress and Free Mode</a>
       <a href="#shop">Shop</a>
@@ -29,28 +29,22 @@
 
     <!-- ============================================================ CONNECT -->
     <div class="content-section" id="connect" data-theme="connect">
-      <h2 class="section-title">Connect menu</h2>
+      <h2 class="section-title">Where to find it</h2>
       <div class="section-content">
-        <div class="screen-row">
-          <img class="shot" src="../assets/manual/connect_menu.png" alt="Connect menu">
-          <div>
-            <p>Online play starts in <strong>Connect</strong>, opened from the game's menu. A button that is not available cannot be selected.</p>
-            <table class="data-table">
-              <thead>
-                <tr><th>Button</th><th>Opens</th><th>Available when</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>Arena</td><td>The Arena hub</td><td>Progress Mode, with at least one Digimon in the party</td></tr>
-                <tr><td>Local Battle</td><td>DCom battles with a real device, and WiFi battles</td><td>At least one Digimon in the party</td></tr>
-                <tr><td>Shop</td><td>The Omninet shop</td><td>Omninet can be reached</td></tr>
-                <tr><td>CONFIG</td><td>The Omninet and Discord accounts</td><td>Always</td></tr>
-                <tr><td>DISCORD</td><td>Discord battles</td><td>A Discord account is linked and the Discord service answers</td></tr>
-                <tr><td>EXIT</td><td>Back to the game</td><td>At least one module is installed</td></tr>
-              </tbody>
-            </table>
-            <p>The Shop button, and the DCom and WiFi buttons inside Local Battle, show a loading mark while the game checks them and an offline mark when the check fails.</p>
-          </div>
-        </div>
+        <table class="data-table">
+          <thead>
+            <tr><th>In the game</th><th>Opens</th><th>Available when</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Battle &gt; ARENA</td><td>The Arena season</td><td>Progress Mode, signed in to Omninet</td></tr>
+            <tr><td>Battle &gt; LINK &gt; WIFI</td><td>Battles with an Omnipet on the same network</td><td>The device is on a local network</td></tr>
+            <tr><td>Battle &gt; LINK &gt; DISCORD</td><td>Battles over the internet, and the Discord account</td><td>The Discord service answers</td></tr>
+            <tr><td>Shop &gt; Omninet</td><td>The Omninet shop</td><td>Omninet can be reached</td></tr>
+            <tr><td>Shop &gt; USER</td><td>The Omninet account and the game mode</td><td>Always</td></tr>
+          </tbody>
+        </table>
+        <p>The Battle icon opens while a Digimon in the party can battle. LINK also holds battles between two of your own Digimon and
+        with real devices: see <a href="manual.html#battle">Link</a> in the Manual.</p>
       </div>
     </div>
 
@@ -64,29 +58,32 @@
         <div class="screen-row first">
           <img class="shot" src="../assets/manual/login.png" alt="Omninet login screen">
           <div>
-            <p>The <strong>OMNINET ACCOUNT</strong> screen opens when you choose Progress Mode, when Progress Mode starts without a signed-in account, and after <strong>DISCONNECT</strong> in Connect &gt; CONFIG.</p>
-            <p>In Progress Mode signing in is required. The screen has no Back button; <strong>Change to Free Play</strong> switches to Free Mode instead. Without a connection the screen says "No internet connection found."</p>
+            <p>The <strong>OMNINET</strong> screen opens when you choose Progress Mode, when Progress Mode starts without a signed-in account, and after
+              <strong>SIGN OUT</strong> in Shop &gt; USER.</p>
+            <p>In Progress Mode signing in is required; <strong>FREE MODE</strong> switches to Free Mode instead. The screen shows whether
+              Omninet is online.</p>
           </div>
         </div>
 
         <table class="data-table">
           <thead>
-            <tr><th>Option</th><th>You enter</th><th>Then</th></tr>
+            <tr><th>Tab</th><th>You enter</th><th>Then</th></tr>
           </thead>
           <tbody>
-            <tr><td>Create Account</td><td>Nickname (3 or more characters), email and password (6 or more characters)</td><td>A 6-digit code is sent to the email. Enter it on VERIFY EMAIL.</td></tr>
-            <tr><td>Login</td><td>Email and password</td><td>A 6-digit code is sent to the email. Enter it on VERIFY LOGIN.</td></tr>
-            <tr><td>Link Device</td><td>A 4-character code made in the Module Editor</td><td>The game joins the account that made the code. No email step.</td></tr>
+            <tr><td>REGISTER</td><td>Nickname (3 or more characters), email and password (6 or more characters)</td><td>A 6-digit code is sent to the email. Enter it; the last digit sends it.</td></tr>
+            <tr><td>SIGN IN</td><td>Email and password</td><td>The same.</td></tr>
+            <tr><td>LINK</td><td>A 4-character code made in the Module Editor</td><td>The game joins the account that made the code. No email step.</td></tr>
           </tbody>
         </table>
 
-        <p>An emailed code expires after 5 minutes; the screen counts down. <strong>Resend</strong> unlocks only once the code has expired ("Code expired - tap Resend"). Logging in to an account that was never activated sends a new code and opens VERIFY EMAIL ("Account not activated. New code sent.").</p>
+        <p>An emailed code expires after 5 minutes; the screen counts down. <strong>RESEND</strong> unlocks once the code has expired. Signing in to an account that was never activated sends a new
+        code ("Account not activated. New code sent.").</p>
 
-        <h4>Getting a Link Device code</h4>
+        <h4>Getting a LINK code</h4>
         <ol class="steps">
           <li>In the Module Editor, open <strong>Omninet &gt; Account</strong> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>) and log in.</li>
           <li>Press <strong>Link Game Device</strong>, then <strong>Generate Code</strong>. The editor shows the code and how long it stays valid.</li>
-          <li>In the game, choose <strong>Link Device</strong>, enter the code and press <strong>Confirm</strong>.</li>
+          <li>In the game, open the <strong>LINK</strong> tab, enter the code and press <strong>LINK</strong>.</li>
         </ol>
 
         <h3>After signing in</h3>
@@ -96,23 +93,12 @@
           <li>The coin balance comes from Omninet. Modules the account owns but the device lacks are downloaded.</li>
         </ul>
 
-        <h3>Connect &gt; CONFIG</h3>
+        <h3>Shop &gt; USER</h3>
         <div class="screen-row first">
-          <img class="shot" src="../assets/manual/connect_config.png" alt="Connect CONFIG screen with the Omninet and Discord sections">
+          <img class="shot" src="../assets/manual/connect_config.png" alt="The account panel">
           <div>
-            <table class="data-table">
-              <thead>
-                <tr><th>Item</th><th>Shows or does</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>Omninet Status</td><td>Checking..., Connected, Available (Omninet answers, no account signed in) or Offline</td></tr>
-                <tr><td>Omninet Account</td><td>Your nickname, or None</td></tr>
-                <tr><td>DISCONNECT</td><td>Signs this device out of Omninet and opens the sign-in screen</td></tr>
-                <tr><td>SWITCH MODE</td><td>Free Mode only: the account line reads "Free Mode" and this button opens the mode choice</td></tr>
-                <tr><td>Discord Status</td><td>Linked or Not linked; Account shows the Discord user name</td></tr>
-                <tr><td>LINK / UNLINK</td><td>Links a Discord account (see <a href="#discord">Discord battles</a>) or removes the link from this game</td></tr>
-              </tbody>
-            </table>
+            <p>In Progress Mode the panel shows your nickname, coins and contribution points, with <strong>SIGN OUT</strong> (it signs this
+            device out of Omninet and opens the sign-in screen) and <strong>GAME MODE</strong>. In Free Mode it has only GAME MODE.</p>
           </div>
         </div>
       </div>
@@ -132,16 +118,16 @@
             <tr><td>Omninet account</td><td>Required; checked at every start</td><td>None</td></tr>
             <tr><td>Internet</td><td>Needed at start, for the Shop and the Arena</td><td>Needed only for the Shop</td></tr>
             <tr><td>Modules</td><td>Those you own. The account's first module is free; later ones are bought with coins.</td><td>Every installed module</td></tr>
-            <tr><td>Shop</td><td>All sections, priced in coins</td><td>MODULES only, free downloads</td></tr>
+            <tr><td>Shop</td><td>All shelves, priced in coins</td><td>MODULES only, free downloads; the devices' own shops work</td></tr>
             <tr><td>Coins</td><td>Earned in play, kept on Omninet</td><td>None</td></tr>
-            <tr><td>Training minigames</td><td>Dummy; the others are bought in the Shop's GAMEPLAY section</td><td>All</td></tr>
+            <tr><td>Training minigames</td><td>Dummy; the iC's and the DinoKun's own; the others are bought on the Shop's GAMEPLAY shelf</td><td>All</td></tr>
             <tr><td>Arena</td><td>Yes</td><td>No</td></tr>
             <tr><td>WiFi and Discord battles</td><td>Yes</td><td>Yes</td></tr>
             <tr><td>Save</td><td>One per Omninet account</td><td>One on the device</td></tr>
           </tbody>
         </table>
 
-        <p>In Progress Mode the egg selection offers only modules you own. With none, the game opens the Shop's MODULES section.</p>
+        <p>In Progress Mode the egg selection offers only modules you own. With none, the game opens the Shop on its MODULES shelf.</p>
 
         <h3>Coins</h3>
         <p>In Progress Mode these events earn coins. Omninet sets the amounts.</p>
@@ -152,7 +138,7 @@
           <tbody>
             <tr><td>Unlocking a module item ("... unlocked!")</td><td>First time only</td></tr>
             <tr><td>Discovering a Digimon (a new Digidex entry)</td><td>First time per Digimon and version</td></tr>
-            <tr><td>Evolution, Jogress and Armor evolutions included</td><td>Every evolution</td></tr>
+            <tr><td>Evolution, Jogress included</td><td>Every evolution</td></tr>
             <tr><td>Beating an adventure area's boss</td><td>First clear of each area</td></tr>
             <tr><td>Finishing a module's whole adventure</td><td>First time only</td></tr>
             <tr><td>Arena battles and prizes</td><td>See <a href="#arena">Arena</a></td></tr>
@@ -161,9 +147,9 @@
 
         <h3>Changing mode</h3>
         <ul>
-          <li><strong>Settings &gt; GAMEPLAY &gt; Change Mode</strong> opens the mode choice.</li>
-          <li>In Free Mode, <strong>Connect &gt; CONFIG &gt; SWITCH MODE</strong> does the same.</li>
-          <li><strong>Change to Free Play</strong> on the sign-in screen switches to Free Mode at once.</li>
+          <li><strong>Settings &gt; Change Mode</strong> opens the mode choice, and so does <strong>Shop &gt; USER &gt; GAME MODE</strong>.</li>
+          
+          <li><strong>FREE MODE</strong> on the sign-in screen switches to Free Mode at once.</li>
         </ul>
         <p>When the device already has a signed-in account, choosing Progress Mode offers "Use &lt;name&gt;" or "Another account".</p>
         <div class="note"><strong>Each mode keeps its own save.</strong> Changing mode loads the other save. Digimon do not move between the Free Mode save and an account's save.</div>
@@ -177,14 +163,15 @@
         <div class="screen-row">
           <img class="shot" src="../assets/manual/shop.png" alt="Omninet shop">
           <div>
-            <p>The Shop lists what Omninet offers. Your coins show at the top right ("FREE" in Free Mode).</p>
+            <p>The Shop icon on the main screen opens SHOP: Omninet at the top, your party's device shops under it. Omninet has five shelves;
+              LEFT/RIGHT or L/R change shelf, UP/DOWN move along the goods.</p>
             <p>In Free Mode only <strong>MODULES</strong> opens, and every module downloads for free.</p>
           </div>
         </div>
 
         <table class="data-table">
           <thead>
-            <tr><th>Section</th><th>Contents</th><th>Bought</th></tr>
+            <tr><th>Shelf</th><th>Contents</th><th>Bought</th></tr>
           </thead>
           <tbody>
             <tr><td>MODULES</td><td>Modules published on Omninet</td><td>Once. The account's first module is free; later ones cost the price shown.</td></tr>
@@ -195,7 +182,10 @@
           </tbody>
         </table>
 
-        <p>A module's page shows its author, contributors, last update, description and price. Its button reads <strong>Purchase</strong>, <strong>Download</strong>, <strong>Update</strong> (a newer version is published) or <strong>Updated</strong> (installed and current). The price line shows "Free", "Price:" with the coins, "Already Owned" or, in Free Mode, "Installed"; during a download it shows the progress.</p>
+        <p>Each good has a button: <strong>BUY</strong> (a small panel shows the price and what you have, and asks), <strong>GET</strong>
+        (free, or owned and not on this device), <strong>UPDATE</strong> (a newer version is published), <strong>OWNED</strong> (nothing to do)
+        or <strong>CLOSED</strong>: the module needs a newer Omnipet, and the line at the bottom says which. A module shows its author,
+        version and description. What you buy downloads at once; wait for a download to finish before leaving the Shop.</p>
       </div>
     </div>
 
@@ -203,7 +193,7 @@
     <div class="content-section" id="arena" data-theme="connect">
       <h2 class="section-title">Arena</h2>
       <div class="section-content">
-        <p>The Arena is a season-long competition on Omninet. You register a team; Omninet fights its battles, those you start and those other players start against it, and the game plays each one back. The Arena needs Progress Mode and at least one Digimon in the party.</p>
+        <p>The Arena is a season-long competition on Omninet. You register a team; Omninet fights its battles, those you start and those other players start against it, and the game plays each one back. The Arena needs Progress Mode.</p>
 
         <h3>Seasons</h3>
         <table class="data-table">
@@ -212,7 +202,7 @@
           </thead>
           <tbody>
             <tr><td>Season</td><td>One week. One season runs at a time.</td></tr>
-            <tr><td>Team</td><td>1 to 3 Digimon. One team per player per season.</td></tr>
+            <tr><td>Team</td><td>The season sets the number of Digimon, 1 to 3. One team per player per season.</td></tr>
             <tr><td>Modules</td><td>Only modules published on Omninet</td></tr>
             <tr><td>Attacks</td><td>10 a day. The day starts at 00:00 UTC.</td></tr>
             <tr><td>Charge</td><td>2, for every Digimon. There is no charge minigame.</td></tr>
@@ -223,27 +213,27 @@
         </table>
         <p>A season may change these values and limit the Evolution Stages, Attributes or modules allowed. <strong>RULES</strong> shows the current season's values.</p>
 
-        <h3>The hub</h3>
+        <h3>The ARENA tab</h3>
         <div class="screen-row first">
-          <img class="shot" src="../assets/manual/arena_hub.png" alt="Arena hub">
+          <img class="shot" src="../assets/manual/arena_hub.png" alt="Battle: the ARENA tab">
           <div>
-            <p>The hub shows your team, its <strong>RANK</strong> (place / teams), <strong>SCORE</strong> and record (wins-losses-draws), the time left in the season and <strong>FIND BATTLE</strong> with the attacks left today.</p>
-            <p>Below it are the last result ("WIN vs &lt;nickname&gt; +25") and one information line. <strong>RULES</strong>, <strong>RANKS</strong>, <strong>HISTORY</strong> and <strong>BACK</strong> sit at the bottom.</p>
-            <p>Without a team the hub shows <strong>CREATE TEAM</strong>, or <strong>SEASON NOT STARTED</strong> when no season runs.</p>
+            <p>The top shows the season, your team's rank and points, and the time left. The large button changes with what you can do:</p>
+            <table class="data-table">
+              <thead>
+                <tr><th>Button</th><th>Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>SIGN IN</td><td>No account is signed in on this device.</td></tr>
+                <tr><td>CREATE TEAM</td><td>A season runs and you have no team in it.</td></tr>
+                <tr><td>BATTLE</td><td>Fight. It shows the attacks left today, or the time until new ones come.</td></tr>
+                <tr><td>RESULTS</td><td>Your season has ended: see the results and claim the coins.</td></tr>
+                <tr><td>RETRY</td><td>Omninet did not answer.</td></tr>
+              </tbody>
+            </table>
+            <p><strong>TEAM</strong>, <strong>RANKS</strong>, <strong>HISTORY</strong> and <strong>RULES</strong> are under it. With no season running the
+            tab says NO SEASON.</p>
           </div>
         </div>
-        <table class="data-table">
-          <thead>
-            <tr><th>Information line</th><th>Meaning</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>"Attacked 3x while away! See HISTORY."</td><td>Other players attacked your team since you last opened HISTORY.</td></tr>
-            <tr><td>"Defended 4x, won 2."</td><td>Your team's defences this season.</td></tr>
-            <tr><td>"Not attacked yet."</td><td>No one has attacked your team.</td></tr>
-            <tr><td>"No attacks left. New ones in 2h 10m."</td><td>Today's attacks are used up.</td></tr>
-            <tr><td>"Register a team to battle."</td><td>A season runs and you have no team in it.</td></tr>
-          </tbody>
-        </table>
 
         <h3>Registering a team</h3>
         <div class="screen-row first">
@@ -251,9 +241,11 @@
           <div>
             <ol class="steps">
               <li>Press <strong>CREATE TEAM</strong>.</li>
-              <li>Pick Digimon from your party. The status line gives the count ("Pick 1-3 pets.") and any season filter.</li>
-              <li>Press <strong>CONFIRM</strong>. The game says how long the team will be locked ("Locks them in the freezer until OCT 20 14:00. Press again.") and the button reads <strong>SURE?</strong>.</li>
-              <li>Press it again. The hub says "Team registered! Locked until ...".</li>
+              <li>Pick the season's number of Digimon from your party. The line at the bottom says how many are missing, and the filter plate which
+              Digimon the season allows.</li>
+              <li>Press <strong>REGISTER</strong>. The game says how long the team will be locked in the Freezer, and the button reads
+              <strong>SURE?</strong>.</li>
+              <li>Press it again: "Team registered! Locked until ...".</li>
             </ol>
           </div>
         </div>
@@ -273,11 +265,12 @@
         </table>
 
         <h4>The Freezer lock</h4>
-        <p>The team's Digimon stay in your save. They move to the Freezer, locked until the season's end time: their Freezer entry reads "Arena" with the time left instead of Add. Once that time has passed they can leave the Freezer. A Digimon fights one season per form; after a season it must evolve before it can join another.</p>
+        <p>The team's Digimon stay in your save. They move to the Freezer, locked until the season's end time: until then they cannot be taken out. A Digimon fights one season per form; after a season it must evolve before it can join another.</p>
 
         <h3>Battles</h3>
         <ul>
-          <li><strong>FIND BATTLE</strong> spends one attack. Omninet picks the opponent and fights the battle; the game plays it back and returns to the hub with the result.</li>
+          <li><strong>BATTLE</strong> spends one attack. Omninet picks the opponent and fights the battle; the game plays it, and shows the result at
+          its end.</li>
           <li>The opponent is the team you have met least today, then least this season. Every team is met once before any team is met twice in a day.</li>
           <li>Other players attack your team while you are away. Defences cost no attacks and move both teams' scores.</li>
           <li>Omninet works out each Digimon's power and HP from its species and its current status. Item bonuses do not count.</li>
@@ -289,30 +282,33 @@
         <div class="screen-row first">
           <img class="shot" src="../assets/manual/arena_standings.png" alt="Arena standings">
           <div>
-            <p><strong>RANKS</strong> lists the season's teams: rank, nickname, score and record. Your row is green and selected. The selected team's Digimon show under the list, the season's prizes at the top.</p>
+            <p><strong>RANKS</strong> lists the season's teams: rank, nickname, score and record. The chosen team's Digimon show under the list, the
+              season's prizes at the top.</p>
             <p>Teams that have fought rank above teams that have not; then score, wins and the earlier team decide.</p>
           </div>
         </div>
         <div class="screen-row">
           <img class="shot" src="../assets/manual/arena_rules.png" alt="Arena rules">
           <div>
-            <p><strong>RULES</strong> shows the season's name, start and end (local time), attacks per day, charge ("random" when each battle draws one), team size, prizes and filters, or "No restrictions - all pets eligible".</p>
-            <p>Filters list stages by number: 1 Baby I, 2 Baby II, 3 Child, 4 Adult, 5 Perfect, 6 Ultimate.</p>
+            <p><strong>RULES</strong> shows the season's start and end (local time), attacks per day, charge (RANDOM when each battle draws one), team
+              size, prizes and who can join, or ANY DIGIMON.</p>
+            
           </div>
         </div>
         <div class="screen-row">
           <img class="shot" src="../assets/manual/arena_history.png" alt="Arena battle history">
           <div>
-            <p><strong>HISTORY</strong> lists the team's battles. Each row gives the side (<strong>A</strong> you attacked, <strong>D</strong> you were attacked), the result (W, L or D), the score change, the opponent and the date.</p>
-            <p>The selected battle's opposing team shows under the list. <strong>WATCH</strong> replays it from your side.</p>
+            <p><strong>HISTORY</strong> lists the team's battles. Each row gives the side (a sword when you
+              attacked, a shield when you were attacked), the result (W, L or D), the score change, the opponent and the date.</p>
+            <p>The chosen battle's opposing team shows under the list. A plays it from your side.</p>
           </div>
         </div>
 
         <h3>Season end</h3>
         <ol class="steps">
-          <li>When the season ends, the hub says "&lt;season&gt; has ended.", shows the coins waiting and replaces FIND BATTLE with <strong>SEASON RESULTS</strong>.</li>
-          <li><strong>RESULTS</strong> shows the final rank (CHAMPION! for first, PODIUM! for second and third), score, record, coins and "Each pet: +N battles, W won".</li>
-          <li>Press any key or tap. The coins are added; the hub says "+N coins claimed!".</li>
+          <li>When the season ends, the ARENA tab's button reads <strong>RESULTS</strong>.</li>
+          <li>The results show the final rank, the record, the coins, and the battles and wins each Digimon gains.</li>
+          <li>Press <strong>CLAIM</strong>. The coins are added and the team can leave the Freezer.</li>
         </ol>
         <p>Each Digimon of the team adds the team's season record to its own battle and win counts, which evolution conditions that count battles use. You must open the results before registering a team in the next season.</p>
       </div>
@@ -327,8 +323,8 @@
         <h3>Linking your Discord account</h3>
         <ol class="steps">
           <li>In Discord, send the bot the command <code>!link</code>. It sends you a direct message: "Your Pairing Code: XXXX". If it cannot message you, it posts the code in the channel, hidden as a spoiler.</li>
-          <li>In Omnipet, open <strong>Connect &gt; CONFIG</strong> and press <strong>LINK</strong> under Discord.</li>
-          <li>Enter the 4 characters and press <strong>Confirm</strong>. CONFIG then shows "Status: Linked" and your Discord user name.</li>
+          <li>In Omnipet, open <strong>Battle &gt; LINK &gt; DISCORD</strong> and press <strong>LINK DISCORD</strong>.</li>
+          <li>Enter the 4 characters and press <strong>CONFIRM</strong>. The screen then shows LINKED AS and your Discord user name.</li>
         </ol>
         <div class="screen-row">
           <img class="shot" src="../assets/manual/link_dialog.png" alt="Discord pairing code entry">
@@ -343,23 +339,23 @@
                 <tr><td>"Discord is offline"</td><td>The Discord service cannot be reached, or the server runs without it.</td></tr>
               </tbody>
             </table>
-            <p><strong>UNLINK</strong> in CONFIG removes the link from this game. <code>!unlink</code> in Discord removes it on the bot's side.</p>
+            <p><strong>UNLINK</strong> (pressed twice) removes the link from this game. <code>!unlink</code> in Discord removes it on the bot's side.</p>
           </div>
         </div>
 
         <h3>Battling</h3>
         <div class="screen-row first">
           <div class="screen-stack">
-            <img class="shot" src="../assets/manual/discord_rooms.png" alt="Discord battle: Host Room and Browse Rooms">
-            <img class="shot" src="../assets/manual/discord_browse.png" alt="Discord battle: list of open rooms">
+            <img class="shot" src="../assets/manual/discord_rooms.png" alt="Discord battle: HOST A ROOM and the open rooms">
+            
           </div>
           <div>
             <ol class="steps">
-              <li>Open <strong>Connect &gt; DISCORD</strong>. The button works only when an account is linked and the service answers.</li>
-              <li>Choose up to four Digimon and press <strong>CONFIRM</strong>.</li>
-              <li>One player chooses <strong>Host Room</strong> and waits: "Room Created! Waiting for opponent...".</li>
-              <li>The other chooses <strong>Browse Rooms</strong>. Rooms are listed by the host's Discord name; <strong>Refresh</strong> searches again. Pick the room.</li>
-              <li>On the confirmation screen (ONLINE BATTLE) both players press <strong>START</strong>.</li>
+              <li>Open <strong>Battle &gt; LINK &gt; DISCORD</strong>.</li>
+              <li>Pick up to four Digimon in the strip at the bottom.</li>
+              <li>One player presses <strong>HOST A ROOM</strong> and waits. The other picks the room from the list, by the host's Discord name;
+              <strong>LOOK AGAIN</strong> searches again.</li>
+              <li>Both players press <strong>START</strong>.</li>
             </ol>
           </div>
         </div>
@@ -375,36 +371,37 @@
 
         <div class="screen-row">
           <div class="screen-stack">
-            <img class="shot" src="../assets/manual/wifi_select.png" alt="WiFi battle: choosing the Digimon">
-            <img class="shot" src="../assets/manual/wifi_menu.png" alt="WiFi battle: Host Battle or Join Battle">
+            
+            <img class="shot" src="../assets/manual/wifi_menu.png" alt="WiFi battle: HOST or JOIN, with the team below">
           </div>
           <div>
         <ol class="steps">
-          <li>Open <strong>Connect &gt; Local Battle</strong> and press the WiFi button. It turns on when the device has a local network address.</li>
-          <li>Choose up to four Digimon and press <strong>CONFIRM</strong>. The list holds the party Digimon that can battle; when Digimon are selected on the main screen, only those.</li>
-          <li>One player chooses <strong>Host Battle</strong>.</li>
-          <li>The other chooses <strong>Join Battle</strong> and picks the host's code from the list.</li>
-          <li>Both players press <strong>START</strong> on the confirmation screen.</li>
-        </ol>
+          <li>Open <strong>Battle &gt; LINK &gt; WIFI</strong>.</li>
+              <li>Pick up to four Digimon in the strip at the bottom.</li>
+              <li>One player presses <strong>HOST</strong>.</li>
+              <li>The other presses <strong>JOIN</strong> and picks the host from the list.</li>
+              <li>Both players press <strong>START</strong>.</li>
+            </ol>
           </div>
         </div>
 
         <div class="screen-row">
           <img class="shot" src="../assets/manual/wifi_host.png" alt="Hosting a WiFi battle">
           <div>
-            <p><strong>Host Battle</strong> shows a 4-character code, the device's IP address and "Waiting for opponent...". <strong>CANCEL</strong> stops hosting.</p>
+            <p><strong>HOST</strong> shows a 4-character code, the device's IP address and "Waiting for opponent...". <strong>CANCEL</strong> stops hosting.</p>
           </div>
         </div>
         <div class="screen-row">
           <img class="shot" src="../assets/manual/wifi_browse.png" alt="List of WiFi hosts">
           <div>
-            <p><strong>Join Battle</strong> searches the network for about three seconds and lists the hosts by code, with the host's Omninet nickname when it is signed in. <strong>Search again</strong> repeats the search.</p>
+            <p><strong>JOIN</strong> searches the network for about three seconds and lists the hosts by code, with the host's Omninet nickname when it is signed in. <strong>LOOK AGAIN</strong> repeats the search.</p>
           </div>
         </div>
         <div class="screen-row">
           <img class="shot" src="../assets/manual/battle_confirm.png" alt="Battle confirmation">
           <div>
-            <p>The confirmation screen (WIFI BATTLE, or ONLINE BATTLE for Discord) names the opponent and both teams. The status reads "Connecting...", then "Press START to battle", then "Waiting for opponent..." until the other player presses START too. <strong>CANCEL</strong> leaves.</p>
+            <p>The last screen, the same for WiFi and Discord, shows both teams. Each is marked ready once its player presses START, and the battle
+              begins when both are. <strong>CANCEL</strong> leaves.</p>
           </div>
         </div>
 
@@ -433,7 +430,7 @@
           </tbody>
         </table>
         <div class="tip"><strong>A game on another computer is not found?</strong> Allow Omnipet through that computer's firewall. Hosts answer searches on UDP port 47555; the battle itself uses a TCP port the system picks. More in <a href="troubleshooting.html">Troubleshooting</a>.</div>
-        <div class="note">The WiFi Com button in Local Battle stays off in 1.0. Battles with real devices use a DCom adapter: see Connect in the <a href="manual.html#connect">Manual</a>.</div>
+        <div class="note">The WIFICOM button is off for now. Battles with real devices use a D-Com adapter: see <a href="manual.html#battle">Link</a> in the Manual.</div>
       </div>
     </div>
 
@@ -442,11 +439,11 @@
       <h2 class="section-title">Contribution points</h2>
       <div class="section-content">
         <div class="screen-row">
-          <img class="shot" src="../assets/manual/shop_specials.png" alt="Shop Specials section">
+          <img class="shot" src="../assets/manual/shop_specials.png" alt="The SPECIALS shelf">
           <div>
             <p>Contribution points are a second balance, kept apart from coins and shown with a diamond icon.</p>
             <p>They are earned by contributing to the Digimon Database: each contribution gives 1 point, 2 for an entry flagged as needing data. Omninet credits the points to the account whose email matches the one sent with the contribution. Points for an email that has no account yet are kept until an account with that email exists.</p>
-            <p>They are spent in the Shop's <strong>SPECIALS</strong> section, which shows the balance at the top right and reads it again each time it opens. Each Special is priced in coins (coin icon) or in contribution points (diamond) and is bought once. A background Special is downloaded with the other bought backgrounds and chosen in Settings &gt; Backgrounds. SPECIALS needs Progress Mode.</p>
+            <p>They are spent on the Shop's <strong>SPECIALS</strong> shelf, which shows the balance at the top right. Each Special is priced in coins (coin icon) or in contribution points (diamond) and is bought once. A background Special is downloaded with the other bought backgrounds and chosen in Settings &gt; Backgrounds. SPECIALS needs Progress Mode.</p>
           </div>
         </div>
       </div>

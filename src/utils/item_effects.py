@@ -38,6 +38,8 @@ Digivice iC's (`PET_EFFECTS`, run by `apply_pet_effect`):
                  item is needed for (`ordinary_forms`), at random;
 * encounter      a ticket: starts the battle.json special encounter named
                  `target`.
+* digimental     the D-3's DigiMentals: the pet's own `item` route naming it
+                 (utils.evolution_items);
 * timer_evolve   the Digimon Twin's Timer: the evolution check runs now,
                  ignoring the time left. A route met evolves the pet; a lost
                  % roll fails it for good, Timer and normal evolution alike
@@ -80,7 +82,7 @@ FOOD_STATS = ("hunger", "strength") + need_meters.METERS
 
 #: Effects that act on the pets themselves rather than feeding them.
 PET_EFFECTS = ("cure", "bedding", "accessory", "closeup", "evolve", "random_evolve", "encounter",
-               "multiplier", "timer_evolve")
+               "multiplier", "timer_evolve", "digimental")
 
 #: The `multiplier` targets something here multiplies.
 MULTIPLIER_TARGETS = ("pp", "vp")
@@ -492,6 +494,9 @@ def fits(item, pet) -> bool:
         return bool(random_evolution_targets(pet))
     if effect == "timer_evolve":
         return timer_can_evolve(pet)
+    if effect == "digimental":
+        from utils import evolution_items
+        return evolution_items.has_open_route(pet, item)
     if effect == "multiplier":
         targets = [t for t in multiplier_targets(item) if t in MULTIPLIER_TARGETS]
         if targets == ["vp"]:
@@ -521,6 +526,15 @@ def apply_pet_effect(item, pet) -> bool:
         return _evolve_with(item, pet, name, version)
     if effect == "timer_evolve":
         return timer_evolve(item, pet)
+    if effect == "digimental":
+        from utils import evolution_items
+        if not evolution_items.has_open_route(pet, item):
+            return False
+        used, evolved = evolution_items.use(pet, item)
+        if evolved:
+            from utils.quest_event_utils import update_evolution_quest_progress
+            update_evolution_quest_progress("armor", pet.module)
+        return used
     if effect == "multiplier":
         if not fits(item, pet):
             return False
