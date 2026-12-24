@@ -28,6 +28,7 @@ from scenes.scene_tutorial import SceneTutorial
 from scenes.scene_error import SceneError
 from scenes.scene_login import SceneLogin
 from scenes.scene_sleep import SceneSleep
+from scenes.scene_care import SceneCare
 from scenes.scene_healing import SceneHealing
 from scenes.scene_status import SceneStatus
 from scenes.scene_maingame import SceneMainGame
@@ -181,10 +182,6 @@ class VirtualPetGame:
         if REVEAL.pending():
             REVEAL.update(None if runtime_globals.game_state_update else type(self.scene).__name__)
 
-        # Poll joystick actions (including analog stick directions)
-        #for action in runtime_globals.game_input.get_just_pressed_joystick():
-        #    self.scene.handle_event(action)
-
         if runtime_globals.game_state_update:
             self.change_scene()
 
@@ -200,6 +197,11 @@ class VirtualPetGame:
             if shake_action:
                 from input.input_event import create_simple_event
                 self.scene.handle_event(create_simple_event(shake_action))
+            # The light sensor, on only while the Air Signal wants it
+            wave = runtime_globals.game_input.poll_light()
+            if wave:
+                from input.input_event import create_simple_event
+                self.scene.handle_event(create_simple_event(wave))
         else:
             if runtime_globals.shake_detector.check_for_shake():
                 from input.input_event import create_simple_event
@@ -241,9 +243,6 @@ class VirtualPetGame:
                 # Draw pointer slightly offset so the tip points to the actual position
                 pointer_x = mouse_pos[0] - 2
                 pointer_y = mouse_pos[1] - 2
-                # Ensure pointer stays within screen bounds
-                #pointer_x = max(0, min(pointer_x, runtime_globals.SCREEN_WIDTH - self.mouse_pointer.get_width()))
-                #pointer_y = max(0, min(pointer_y, runtime_globals.SCREEN_HEIGHT - self.mouse_pointer.get_height()))
                 blit_with_cache(surface, self.mouse_pointer, (pointer_x, pointer_y))
 
         if self.rotated:
@@ -387,7 +386,7 @@ class VirtualPetGame:
 
     def _input_fingerprint(self):
         """What a press can visibly change: the scene, its view and phase, focus,
-        an open menu, the focused component's selection."""
+        the focused component's selection."""
         scene = self.scene
         parts = [id(scene), runtime_globals.game_state_update, runtime_globals.game_state,
                  getattr(runtime_globals, "main_menu_index", None), getattr(runtime_globals, "show_hearts", None)]
@@ -403,10 +402,7 @@ class VirtualPetGame:
             manager = getattr(owner, "ui_manager", None)
             if manager is None:
                 continue
-            menu = getattr(manager, "active_menu", None)
-            parts += [getattr(manager, "focused_index", None),
-                      id(menu) if menu is not None and getattr(menu, "visible", False) else None,
-                      getattr(menu, "selected_index", None) if menu is not None else None]
+            parts.append(getattr(manager, "focused_index", None))
             focusables = getattr(manager, "focusable_components", [])
             index = getattr(manager, "focused_index", -1)
             if 0 <= index < len(focusables):
@@ -444,6 +440,7 @@ class VirtualPetGame:
             "feeding": SceneInventory,
             "training": SceneTraining,      # UI rework 3.0
             "sleepmenu": SceneSleep,
+            "care": SceneCare,              # UI rework 3.0: the DinoKun's spa
             "healing": SceneHealing,        # UI rework 3.0
             "battle": SceneBattle,          # UI rework 3.0
             "battle_pvp": SceneBattlePvP,

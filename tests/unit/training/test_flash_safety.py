@@ -11,6 +11,12 @@ the region's average colour) must not swing up and down by 10% or more more
 than three times (six opposing changes) in any one second -- the WCAG 2.3.1
 general flash threshold. The impact screen's own two pictures, every 1/3 s,
 are 1.5 flashes a second, and pass.
+
+The play screens drawn by the minigames themselves are held to the same
+threshold where a test drives them headless: the DinoKun's Jokenpo and Study
+(2026-12-18), over a whole play, their poses, lamps, shakes, tiles and the
+background's walking paws; the Tamagotchi's Look This Way! (2026-12-21), its
+sway, eggs, arrow, buttons and drifting print.
 """
 
 import importlib
@@ -115,14 +121,13 @@ def banner_sets():
             yield info.name, module.SET
 
 
-def regions_over_time(banner, name, power=2):
+def regions_over_time(banner, name):
     """[region][sample] luminance of *banner* drawn over its time."""
     clock = [0]
     real = pygame.time.get_ticks
     pygame.time.get_ticks = lambda: clock[0]
     try:
         player = MinigameBanners(FakeManager(), {})
-        player.impact_power = power
         duration = DURATION.get(name, 3.0)
         beats = tuple(f * duration for f in READY_FRACTIONS) if name == "ready" else ()
         player._start(banner, duration, beats)
@@ -141,9 +146,46 @@ def regions_over_time(banner, name, power=2):
         pygame.time.get_ticks = real
 
 
+def play_regions(cls, drive, seconds=40.0):
+    """[region][sample] luminance of minigame *cls*'s play screen (its charge
+    phase, READY skipped) at 240x240, sixty times a second, *drive(mode,
+    ms)* playing it, until the play ends or *seconds* pass."""
+    import random
+    from unittest import mock
+    clock = [0]
+    real = pygame.time.get_ticks
+    pygame.time.get_ticks = lambda: clock[0]
+    patches = [mock.patch("training.training.get_training_targets", return_value=[]),
+               mock.patch.object(runtime_globals, "game_sound", mock.Mock(), create=True)]
+    for patch in patches:
+        patch.start()
+    try:
+        mode = cls(FakeManager(), rng=random.Random(3))
+        mode._finish_alert_phase()
+        frame = pygame.Surface((240, 240))
+        series = [[] for _ in range(GRID * GRID)]
+        for i in range(int(seconds * RATE)):
+            clock[0] = int(i * 1000 / RATE)
+            drive(mode, clock[0])
+            mode.update()
+            if mode.phase != "charge":
+                break
+            frame.fill((0, 0, 0))
+            mode.draw(frame)
+            small = pygame.transform.smoothscale(frame, (GRID, GRID))
+            for y in range(GRID):
+                for x in range(GRID):
+                    series[y * GRID + x].append(luminance(small.get_at((x, y))))
+        return series
+    finally:
+        pygame.time.get_ticks = real
+        for patch in patches:
+            patch.stop()
+
+
 class FlashSafetyTests(unittest.TestCase):
-    def check(self, banner, name, power=2):
-        for region, series in enumerate(regions_over_time(banner, name, power)):
+    def check(self, banner, name):
+        for region, series in enumerate(regions_over_time(banner, name)):
             worst = worst_second(changes(series))
             self.assertLessEqual(worst, MOST, f"region {region}: {worst} opposing changes in one second")
 
@@ -156,9 +198,7 @@ class FlashSafetyTests(unittest.TestCase):
                     self.check(banner, name)
 
     def test_the_impact_screen(self):
-        for power in (1, 2, 3):
-            with self.subTest(power=power):
-                self.check(DEFAULT_IMPACT, "impact", power)
+        self.check(DEFAULT_IMPACT, "impact")
 
     def test_the_checker_catches_a_fast_blink(self):
         class Strobe:
@@ -169,6 +209,57 @@ class FlashSafetyTests(unittest.TestCase):
 
     def test_the_impact_keeps_its_pace(self):
         self.assertAlmostEqual(minigame_banners.ImpactBanner.PERIOD, 1 / 3)
+
+    def check_play(self, series):
+        self.assertGreater(len(series[0]), RATE * 5, "the play ran")
+        for region, values in enumerate(series):
+            worst = worst_second(changes(values))
+            self.assertLessEqual(worst, MOST, f"region {region}: {worst} opposing changes in one second")
+
+    def test_jokenpo_play(self):
+        """Five rounds, a hand thrown 0.3 s into each choice, each hand in
+        turn (the pet's wins and losses both shown)."""
+        from training.jokenpo_rules import HANDS
+        from training.jokenpo_training import JokenpoTraining
+
+        def drive(mode, ms):
+            if mode.step == "choose" and mode.elapsed() >= 300:
+                mode.throw(HANDS[len(mode.match.rounds) % 3])
+        self.check_play(play_regions(JokenpoTraining, drive))
+
+    def test_look_play(self):
+        """Five rounds of Look This Way!, a side said 0.3 s into each choice,
+        left and right in turn (rounds right and wrong both shown)."""
+        from training.look_rules import SIDES
+        from training.look_training import LookTraining
+
+        def drive(mode, ms):
+            if mode.step == "choose" and mode.elapsed() >= 300:
+                mode.press(SIDES[len(mode.match.rounds) % 2])
+        self.check_play(play_regions(LookTraining, drive))
+
+    def test_higher_lower_play(self):
+        """Five rounds of HIGHER OR LOWER, a guess said 0.3 s into each
+        choice, lower and higher in turn (rounds right and wrong both shown,
+        the cards turning up)."""
+        from training.higher_lower_rules import GUESSES
+        from training.higher_lower_training import HigherLowerTraining
+
+        def drive(mode, ms):
+            if mode.step == "choose" and mode.elapsed() >= 300:
+                mode.press(GUESSES[len(mode.match.rounds) % 2])
+        self.check_play(play_regions(HigherLowerTraining, drive))
+
+    def test_study_play(self):
+        """Three pages, each answered 0.6 s in, right and wrong in turn."""
+        from training.study import Study
+
+        def drive(mode, ms):
+            if mode.step == "answer" and mode.elapsed() >= 600:
+                count, _spots, choices = mode.question()
+                right = mode.page % 2 == 0
+                mode.answer(count if right else next(c for c in choices if c != count))
+        self.check_play(play_regions(Study, drive))
 
 
 if __name__ == "__main__":

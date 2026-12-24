@@ -17,7 +17,7 @@ for the timing. The sprites are in
 * The LCD is four lanes of eight rows. The Digimon stands at the right
   (columns 24-30), in the second lane at first, and UP/DOWN move it a lane
   (the device's Select and Decide keys); with a mouse or a finger, two
-  arrow buttons beside it do. The course scrolls right past it a dot every
+  arrow plates in the margin beside the LCD do. The course scrolls right past it a dot every
   STEP_MS, the same in every stage.
 * Three stages, each one of four courses at random (the playbook's A-D),
   printed as screens of four 8-dot columns from the goal (left) to the
@@ -32,7 +32,7 @@ for the timing. The sprites are in
   or 50 P (the books), and all three cleared is the success that raises
   Reliability.
 
-The poops are the game's own (``assets/pet/poop1.png``, ``Poop2.png``, one
+The poops are the game's own (``assets/pet/poop_1.png``, ``poop_2.png``, one
 maze cell, 8 dots a side) at 1x (assets/minigames/poop_dodge/poop_1-2.png),
 their flies taking turns. The visible ones are found again only when the
 course has moved a dot or the flies have turned (``course_view``).
@@ -52,7 +52,7 @@ import random
 import pygame
 
 from core import runtime_globals
-from training.ic_minigame import (DOT, INK, LCD, LCD_X, LCD_Y, WHITE, YELLOW, AMBER, ICMinigame, blink,
+from training.ic_minigame import (DOT, FRAME, INK, LCD, LCD_X, LCD_Y, WHITE, YELLOW, AMBER, ICMinigame, blink,
                                   ease_out, hop)
 from ui.components.button import Button
 
@@ -186,11 +186,15 @@ START_SOUND = "ic_poop_start"
 STAGE_SOUND = "ic_poop_stage"
 PRIZES = (0, 10, 20, 50)
 
-#: The arrow buttons for a mouse or a finger: beside the Digimon, at the
-#: LCD's right edge (base coordinates of the 240-pixel layout).
-BUTTON_SIZE = 30
-BUTTON_X = 240 - BUTTON_SIZE - 1
-UP_Y, DOWN_Y = 40, 240 - BUTTON_SIZE - 40
+#: The arrows for a mouse or a finger (UI rework, 2026-11-29; they were the
+#: old framed Buttons, 30 px boxes over the LCD's frame and the Digimon's top
+#: lane): two plates in the iC's blue in the margin right of the LCD, beside
+#: the Digimon, the upper half's and the lower half's (base coordinates of the
+#: 240-pixel layout). Invisible Buttons take the presses (Head Charge's and
+#: Mogera's way); the minigame draws them, the UI manager's press lights them.
+BUTTON_W, BUTTON_H = 18, 56
+BUTTON_X = 240 - BUTTON_W - 1
+UP_Y, DOWN_Y = 48, 136
 
 
 def course_lanes(stage, name):
@@ -311,6 +315,10 @@ class PoopDodge(ICMinigame):
         if pos is not None and self.pointer_mode():
             for button, step in ((self.up_button, -1), (self.down_button, 1)):
                 if button is not None and button.rect.collidepoint(pos):
+                    # The game's one press on the plate (the tap never
+                    # reaches the UI manager, which gives it to what it took)
+                    from ui import press
+                    press.play(self.ui_manager, button.rect)
                     self.move(step)
                     return True
         return False
@@ -325,15 +333,44 @@ class PoopDodge(ICMinigame):
                                               runtime_globals.TOUCH_MODE)
 
     def _make_buttons(self):
-        """UP and DOWN for a mouse or a finger, as Head Charge has."""
-        self.up_button = Button(BUTTON_X, UP_Y, BUTTON_SIZE, BUTTON_SIZE, "",
-                                callback=lambda: self.move(-1),
-                                decorators=["ArrowUp"], shadow_mode="full")
-        self.down_button = Button(BUTTON_X, DOWN_Y, BUTTON_SIZE, BUTTON_SIZE, "",
-                                  callback=lambda: self.move(1),
-                                  decorators=["ArrowDown"], shadow_mode="full")
+        """UP and DOWN for a mouse or a finger, as Head Charge has: invisible
+        Buttons, drawn by the minigame (``arrow_plate``)."""
+        self.up_button = Button(BUTTON_X, UP_Y, BUTTON_W, BUTTON_H, "",
+                                callback=lambda: self.move(-1), draw_background=False)
+        self.down_button = Button(BUTTON_X, DOWN_Y, BUTTON_W, BUTTON_H, "",
+                                  callback=lambda: self.move(1), draw_background=False)
+        self._plates = {}
         for button in (self.up_button, self.down_button):
             self.ui_manager.add_component(button)
+
+    def arrow_plate(self, up, scale):
+        """An arrow's plate at the screen's scale: the iC's blue with a dark
+        rim, its corners cut, a light row on top and a shade at the bottom,
+        a white arrow head outlined in ink (cached)."""
+        key = (up, scale)
+        picture = self._plates.get(key)
+        if picture is None:
+            w, h = BUTTON_W, BUTTON_H
+            out = pygame.Surface((w, h), pygame.SRCALPHA)
+            face, deep = FRAME[0], FRAME[1]
+            out.fill(INK, (2, 0, w - 4, h))
+            out.fill(INK, (0, 2, w, h - 4))
+            out.fill(INK, (1, 1, w - 2, h - 2))
+            out.fill(face, (2, 2, w - 4, h - 4))
+            out.fill(tuple(min(255, c + (255 - c) * 2 // 5) for c in face), (3, 2, w - 6, 1))
+            out.fill(deep, (2, h - 4, w - 4, 2))
+            rows = 6
+            cx, top = w // 2, h // 2 - rows // 2 - 1
+
+            def head(colour, y0):
+                # A row a step wider each way from the tip
+                for k in range(rows):
+                    y = y0 + k if up else y0 + rows - 1 - k
+                    out.fill(colour, (cx - k - 1, y, 2 * k + 2, 1))
+            head(FRAME[2], top + 1)
+            head(WHITE, top)
+            picture = self._plates[key] = pygame.transform.scale(out, (w * scale, h * scale))
+        return picture
 
     #-----------------------------------------------------------------
     # The show's moments (drawing only)
@@ -515,7 +552,8 @@ class PoopDodge(ICMinigame):
     def draw_charge(self, surface):
         super().draw_charge(surface)
         if self.pointer_mode() and self.step == "run":
-            # Outside the LCD's clip: the buttons stand at its edge.
-            for button in (self.up_button, self.down_button):
-                button.update()
-                button.draw(surface)
+            # Outside the LCD's clip: the plates stand in its margin.
+            scale = max(1, int(runtime_globals.UI_SCALE))
+            for button, up in ((self.up_button, True), (self.down_button, False)):
+                picture = self.arrow_plate(up, scale)
+                surface.blit(picture, picture.get_rect(center=button.rect.center))

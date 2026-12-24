@@ -214,7 +214,8 @@ class EvolutionCutscene(unittest.TestCase):
                     expected = []
                 self.assertEqual(started, expected)
                 if "white" not in cutscene.starts:
-                    self.assertIn(style or kind, ("dud", "release"))
+                    # XWM's DigiXros has none (2026-12-01: the flash rule)
+                    self.assertIn(style or kind, ("dud", "release", "digixros"))
                     continue
                 white = cutscene.starts["white"] - cutscene._music_at
                 if kind == "evolution" and not own:
@@ -443,7 +444,14 @@ class EvolutionCutscene(unittest.TestCase):
                     self.assertFalse(picture.get_flags() & pygame.SRCALPHA, hero.name)
                     self.assertIsNotNone(picture.get_colorkey())
                     self.assertTrue(picture.get_flags() & pygame.RLEACCELOK)
-            if cutscene.x_orb is not None:
+            mini = cutscene.mini            # XWM's DigiXros (ui.evolution.xros_mini): its own pictures
+            if mini is not None:
+                for picture in list(mini.x) + [mini.base]:
+                    self.assertFalse(picture.get_flags() & pygame.SRCALPHA)
+                for picture in mini.x:
+                    self.assertIsNotNone(picture.get_colorkey())
+                    self.assertTrue(picture.get_flags() & pygame.RLEACCELOK)
+            if getattr(cutscene, "x_orb", None) is not None:
                 for key in ("dim", "lit", "bright"):
                     picture = cutscene.x_orb[key]
                     self.assertFalse(picture.get_flags() & pygame.SRCALPHA, key)
@@ -706,26 +714,43 @@ class Styles(unittest.TestCase):
         many = EvolutionCutscene(demo_show(index))
         self.assertEqual([h.name for h in [many.partner] + many.extras], ["Ballistamon", "Dorulumon", "Starmon"])
         self.assertAlmostEqual(many.lengths["arrive"], cut.lengths["arrive"] + 2 * ARRIVE_EACH)
+        self.assertAlmostEqual(ARRIVE_EACH, 0.4, msg="the devices' friend beat")
         self.assertEqual([s for _t, s in many.cues].count("menu"), 3, "a call as each arrives")
+        # XWM's DigiXros (ui.evolution.xros_mini, 2026-12-01): the materials
+        # stand on the right half of the panel, the leader lands on the left
+        mini = many.mini
+        panel = mini.cell.panel
+        for x in mini.spots:
+            self.assertLess(panel.centerx, x)
+            self.assertLess(x, panel.right)
+        self.assertLess(mini.leader_x, panel.centerx)
         for size in ((240, 240), (320, 240)):
+            many.t = many.starts["leader"] + 0.4
             many.draw(pygame.Surface(size))
-            rects = [pygame.Rect(pos, hero.size) for hero, pos, _c, _p in many._actors()]
-            self.assertEqual(len(rects), 4)
-            for a, b in zip(rects, rects[1:]):
-                self.assertLessEqual(a.right, b.left, size)
-            self.assertGreaterEqual(rects[0].left, 0)
-            self.assertLessEqual(rects[-1].right, size[0])
+            self.assertEqual([d for what, d in mini.shown if what == "material"],
+                             ["Ballistamon", "Dorulumon", "Starmon"], size)
+            self.assertIn(("leader", "Shoutmon"), mini.shown)
 
-    def test_a_permanent_digixros_brings_its_material_into_the_x(self):
+    def test_a_permanent_digixros_brings_its_material_in_on_its_beat(self):
         cut = self.cutscene(kind="digixros")
         self.assertEqual(cut.board.label, "DigiXros")
         self.assertEqual(cut.partner.name, "Ballistamon")
         self.assertTrue(cut.show.partner_frames, "drawn from the DMXW: XWM has no sprite of its own")
-        self.assertEqual(len(cut._actors(arrived=False)), 1, "the material comes on its own beat")
+        import pygame
+        surface = pygame.Surface((240, 240))
+        for at, materials in ((cut.starts["start"] + 0.1, []), (cut.starts["arrive"] + 0.1, ["Ballistamon"])):
+            cut.t = at
+            cut.draw(surface)
+            self.assertEqual([d for what, d in cut.mini.shown if what == "material"], materials,
+                             "the material comes on its own beat")
         sounds = [sound for _t, sound in cut.cues]
         self.assertEqual(sounds, ["xros_start", "menu", "xros_animation", "xros_evolution"])
-        self.assertEqual(self.beats(self.cutscene(kind="release")),
-                         ["enter", "focus", "xflash", "split", "pop", "name", "exit"])
+        # Its release (2026-12-03, ui.evolution.xros_mini): the DigiXros in
+        # reverse, the demo's Sparrowmon given back on its own beat
+        release = self.cutscene(kind="release")
+        self.assertEqual(self.beats(release), ["enter", "start", "xslash", "split", "leave", "back", "name", "exit"])
+        self.assertEqual([sound for _t, sound in release.cues], ["xros_start", "xros_animation", "menu", "fail"])
+        self.assertEqual(type(release.mini).__name__, "MiniRelease")
 
     def test_a_style_leaves_a_hatching_alone(self):
         from ui.evolution import demo_show
@@ -738,8 +763,8 @@ class Styles(unittest.TestCase):
 @unittest.skipUnless(has("DMC", "PEN20", "D-3", "DW1"), "modules/ is gitignored")
 class HookUp(unittest.TestCase):
     """Real evolutions play the cutscene (owner, 2026-10-31: timer evolutions,
-    jogress and item evolutions; utils.evolution_shows). A hatching keeps the
-    device jingle."""
+    jogress and item evolutions; utils.evolution_shows); a hatching plays the
+    hatching cutscene (owner, 2026-11-28)."""
 
     @classmethod
     def setUpClass(cls):
@@ -795,12 +820,25 @@ class HookUp(unittest.TestCase):
         self.assertIsNotNone(cutscene.snapshot, "it breaks up the main screen")
         self.shown(game)
 
-    def test_a_hatching_keeps_the_jingle(self):
+    def test_a_hatching_plays_the_hatching_cutscene(self):
+        """Owner, 2026-11-28: a real hatching plays its cutscene; the device
+        jingle sounds on its card, not at the hatch."""
         egg = self.pet("DMC", "DmC Ver 1")
+        self.gg.pet_list[:] = [egg]
+        game = self.env.game("game")
+        self.env.frames(game, 2)
+        del self.env.sounds[:]
         egg._apply_evolution({"to": "Botamon"})
         self.assertEqual(egg.name, "Botamon")
-        self.assertEqual(self.rg.evolution_shows, [])
-        self.assertIn("evolution", self.env.sounds)
+        self.assertNotIn("evolution", self.env.sounds, "the jingle waits for the card")
+        record, show = self.queued()
+        self.assertEqual((record["kind"], record["from"], record["to"], record["style"], record["music"]),
+                         ("hatch", "DmC Ver 1", "Botamon", "", ""))
+        self.env.frames(game, 1)
+        self.assertEqual(type(game.scene).__name__, "SceneEvolution")
+        self.assertEqual(game.scene.cutscene.kind, "hatch")
+        self.shown(game)
+        self.assertIn("evolution", self.env.sounds, "the jingle on the card")
 
     def test_a_jogress_plays_both_partners_into_the_new_form(self):
         from scenes.battle_views.jogress_view import JogressView
@@ -884,10 +922,23 @@ class HookUp(unittest.TestCase):
              ("digimental", "dark", "")),
             ({"item": "Courage DigiMental", "cutscene": "night"}, "item", "Courage DigiMental", ("item", "", "")),
             ({"jogress": "Single", "cutscene": "dark"}, "jogress", "", ("jogress", "", "")),
+            # The Mini Xros Wars' DigiXros: a material beaten, then taken
+            ({"defeat_tag": "Pickmon", "confirm": True}, "evolution", "", ("digixros", "", "")),
+            ({"defeat_tag": "Pickmon", "confirm": True, "cutscene": "night"}, "evolution", "",
+             ("digixros", "", "")),
+            ({"defeat_tag": "Pickmon"}, "evolution", "", ("evolution", "", "")),
         )
         for route, kind, item, expected in cases:
             with self.subTest(route=route, kind=kind):
                 self.assertEqual(route_show(dict(route, to="X"), kind, "D-3", item), expected)
+        # Its release (2026-12-03): the death route of a form that holds a
+        # DigiXros; any other form's death route is still the death
+        xros = [{"to": "Guilmon", "defeat_tag": "Pickmon", "confirm": True}, {"to": "Shoutmon", "at_death": 100}]
+        death = {"to": "Shoutmon", "at_death": 100}
+        self.assertEqual(route_show(death, "evolution", "XWM", routes=xros), ("release", "", ""))
+        for routes in ((), None, [{"to": "Y", "defeat_tag": "Pickmon"}, death], [{"to": "Y"}, death]):
+            with self.subTest(routes=routes):
+                self.assertEqual(route_show(death, "evolution", "PENGZ", routes=routes), ("evolution", "death", ""))
         # Holy on an item that is no DigiMental keeps the item's card.
         self.assertEqual(route_show({"to": "X", "item": "Grey Claws", "cutscene": "holy"}, "item", "DW1",
                                     "Grey Claws"), ("item", "holy", ""))
@@ -924,6 +975,34 @@ class HookUp(unittest.TestCase):
         self.assertEqual((show.style, show.music), ("night", "believer"))
         cut = EvolutionCutscene(show)
         self.assertEqual((cut.board.style, cut.song), ("night", "believer"))
+
+    def test_an_accepted_digixros_plays_xwms_own_with_the_material_beaten(self):
+        """The Mini Xros Wars (2026-12-01): a material beaten and taken plays
+        the DigiXros kind, the material its partner (XWM lacks Ballistamon's
+        sprite: the DMXW's is drawn), on the devices' beats and sounds."""
+        if not has("XWM", "DMXW"):
+            self.skipTest("modules/ is gitignored")
+        pet = self.pet("XWM", "Shoutmon")
+        route = next(e for e in pet.evolve if e.get("defeat_tag") == "Ballistamon")
+        self.gg.pet_list[:] = [pet]
+        game = self.env.game("game")
+        self.env.frames(game, 2)
+        pet.evolution_offer = route
+        self.assertTrue(pet.accept_offer())
+        record, show = self.queued()
+        self.assertEqual((record["kind"], record["from"], record["to"], record["partner"]["name"]),
+                         ("digixros", "Shoutmon", "Shoutmon X2", "Ballistamon"))
+        self.assertTrue(show.partner_frames)
+        self.env.frames(game, 1)
+        cutscene = game.scene.cutscene
+        self.assertEqual((cutscene.kind, cutscene.board.label), ("digixros", "DigiXros"))
+        self.assertIsNotNone(cutscene.mini)
+        self.assertTrue(cutscene.mini.x_borrowed, "the DMXW's own X")
+        del self.env.sounds[:]
+        self.shown(game)
+        self.assertEqual([s for s in self.env.sounds if s.startswith("xros") or s == "menu"],
+                         ["xros_start", "menu", "xros_animation", "xros_evolution"])
+        self.assertEqual(pet.name, "Shoutmon X2")
 
     def test_the_golden_digimentals_play_theirs_from_the_armor_menu(self):
         # D-3's DigiMental routes name theirs (d3_evolution_cutscenes_20261103):

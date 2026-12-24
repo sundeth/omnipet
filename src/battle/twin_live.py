@@ -25,6 +25,7 @@ turn holds both shots, the one that hit carrying ``hit`` and its damage.
 """
 import time
 
+from battle.dcom.twin_battle import PAUSE
 from battle.sim import twin_wire
 from battle.sim.models import AttackLog, BattleResult, DigimonStatus, TurnLog
 
@@ -41,17 +42,29 @@ def shot_value(shot):
 
 
 def turn_log(turn, our_name, their_name, us="device2"):
-    """A ``twin_wire.Turn`` (our side's) as the screen's ``TurnLog``."""
+    """A ``twin_wire.Turn`` (our side's) as the screen's ``TurnLog``. A side
+    in Panic that did not escape fires nothing (owner, 2026-12-07: "it
+    aniamtes no attack and the opposite device also dont receive any
+    attack"; the screen plays only the other's shot, which hits it), and is
+    named in ``panicked`` for its mark. One that escaped fires its Hyper,
+    which lands, and the other's shot misses: the turn's hit says so."""
     them = "device1" if us == "device2" else "device2"
     ours = AttackLog(turn.number, us, 0, 0, turn.hit == "them", shot_value(turn.our_shot), False,
                      hp_damage=twin_wire.SHOT_DAMAGE[turn.our_shot])
     theirs = AttackLog(turn.number, them, 0, 0, turn.hit == "us", shot_value(turn.their_shot), False,
                        hp_damage=twin_wire.SHOT_DAMAGE[turn.their_shot])
+    our_panic = getattr(turn, "our_panic", False)
+    their_panic = getattr(turn, "their_panic", False)
+    panicked = ([us] if our_panic else []) + ([them] if their_panic else [])
+    ours = None if our_panic and turn.hit == "us" else ours
+    theirs = None if their_panic and turn.hit == "them" else theirs
     our_status = [DigimonStatus(our_name, turn.our_hp, turn.our_hp > 0)]
     their_status = [DigimonStatus(their_name, turn.their_hp, turn.their_hp > 0)]
     if us == "device2":
-        return TurnLog(turn.number, their_status, our_status, [theirs, ours])
-    return TurnLog(turn.number, our_status, their_status, [ours, theirs])
+        return TurnLog(turn.number, their_status, our_status,
+                       [a for a in (theirs, ours) if a is not None], panicked)
+    return TurnLog(turn.number, our_status, their_status,
+                   [a for a in (ours, theirs) if a is not None], panicked)
 
 
 def empty_result(our_name, their_name, us="device2"):
@@ -93,9 +106,29 @@ class TwinLiveBattle:
         return self.side.finished or self.failed is not None
 
     @property
+    def clocked(self):
+        """Whether the device on the other side keeps its own time (a Twin
+        over DCom sends turn 1 about 8 s after the header, whatever our
+        screen does), so the screen must not hold turn 1's charge back with
+        its whole intro (scenes.scene_battle_pvp)."""
+        return bool(getattr(self.transport, "clocked", False))
+
+    def answer_left(self):
+        """Seconds left before the link answers the device's next turn with
+        a Single; None when nothing is due (see TwinDComTransport)."""
+        left = getattr(self.transport, "answer_left", None)
+        return left() if left is not None else None
+
+    @property
     def winner(self):
         """"us", "them", or None while it runs (or when it failed)."""
         return self.side.winner
+
+    @property
+    def panicked(self):
+        """Our Digimon is in Panic for the next turn (twin_wire.panic_chance):
+        its charge escapes only at 4 arrows (twin_charge.TwinCharge)."""
+        return bool(getattr(self.side, "panicked", False))
 
     # -- what the screen does
     def set_shot(self, shot):
@@ -118,6 +151,15 @@ class TwinLiveBattle:
         except Exception as exc:  # pylint: disable=broad-except
             self.fail("the link failed: %s" % exc)
             return []
+        if getattr(self.transport, "took_over", False):
+            # The link answered this turn with a Single (our charge was not
+            # over in time): the charge is spent, and its ROM must not follow
+            # (2026-12-05: one queued behind the Single answered the next
+            # turn too, and held the pause back).
+            self.transport.took_over = False
+            if self.wants_shot:
+                self.wants_shot = False
+                self._shot_at = self.clock()
         for turn in turns:
             # Settled by the link already (its side took it), the last one too.
             if turn is not None:
@@ -164,22 +206,68 @@ class TwinLiveBattle:
 
 class TwinDComTransport:
     """A Twin battle over a DCom adapter: the link's turn ROMs out, the
-    adapter's lines in (battle.dcom.twin_battle.TwinBattleLink)."""
+    adapter's lines in (battle.dcom.twin_battle.TwinBattleLink).
+
+    Between turns, and from the header to turn 1, the adapter is paused
+    until our charge's ROM goes out (``between_turns``; twin_battle has why).
+    Answering, a charge not over ``ANSWER_DEADLINE`` seconds after the last
+    turn came in (``FIRST_ANSWER_DEADLINE`` after the header) is answered
+    with a Single then, so the Twin's next turn finds a ROM loaded; the
+    charge is spent (``took_over``)."""
+
+    #: The Twin keeps its own time: the screen cuts its intro so turn 1's
+    #: charge is over before the Twin sends turn 1 (TwinLiveBattle.clocked).
+    clocked = True
+    #: The Twin's next turn comes 9.8 s or more after the last (the
+    #: 2026-11-04 sessions; 10 s on the 11-02 video and in the owner's battle
+    #: of 2026-12-04), and a paused adapter takes a ROM in about 1.1 s
+    #: (wificom's initial delay). Our screen plays a turn in about 4.3 s at
+    #: 60 frames a second, and the charge's shot is known 2.25 s into it (the
+    #: window closing): about 6.5 s.
+    ANSWER_DEADLINE = 8.5
+    #: Turn 1 comes 8.1 s after the header (every capture on record; on the
+    #: 11-02 video the Twin's OK!, READY and START, then its mash): the same
+    #: 1.1 s for the adapter and 0.2 s to spare.
+    FIRST_ANSWER_DEADLINE = 6.8
 
     def __init__(self, controller, link, clock=None, log=None):
         self.controller = controller
         self.link = link
         self.clock = clock or (lambda: time.monotonic())
         self.log = log
+        #: When the adapter was paused waiting for our charge (answering).
+        self._paused_at = None
+        #: Set when a deadline Single answered for our charge (read and
+        #: cleared by TwinLiveBattle.update: that charge is spent).
+        self.took_over = False
+
+    def answer_left(self):
+        """Seconds left before a Single answers the Twin's next turn; None
+        when nothing is due (we open, or our charge's ROM is out)."""
+        if self._paused_at is None or not self.link.awaiting_answer:
+            return None
+        deadline = self.ANSWER_DEADLINE if self.link.side.turns else self.FIRST_ANSWER_DEADLINE
+        return deadline - (self.clock() - self._paused_at)
 
     def _say(self, text):
         if self.log:
             self.log(text)
 
-    def send(self):
-        command = self.link.cable_command()
+    def _send(self, command):
         self._say("[TwinLive] TX: %s" % command)
         self.controller._send_raw(command + "\r")
+
+    def send(self):
+        self._paused_at = None
+        self._send(self.link.cable_command())
+
+    def between_turns(self):
+        """While the next turn is charged (turn 1's from the header): the
+        adapter paused (twin_battle)."""
+        command = self.link.between_turns_command()
+        self._paused_at = (self.clock() if command == PAUSE and self.link.awaiting_answer
+                           else None)
+        self._send(command)
 
     def send_shot(self, shot):
         self.link.set_shot(shot)
@@ -200,12 +288,21 @@ class TwinDComTransport:
             if isinstance(read, twin_wire.Turn):
                 turns.append(read)
                 if not self.link.finished:
-                    # Ready for the next turn with no presses (a Single)
-                    # until its charge re-arms it.
-                    self.send()
+                    self.between_turns()
+        left = self.answer_left()
+        if left is not None and left < 0:
+            self._say("[TwinLive] our charge is not over: a Single answers the Twin's turn")
+            self.send()       # the link's shot is a Single until a charge sets it
+            self.took_over = True
         return turns
 
     def close(self):
+        try:
+            # The adapter keeps running its last ROM once the port is shut:
+            # an opening one would go on sending turns to the Twin.
+            self._send(PAUSE)
+        except Exception:  # pylint: disable=broad-except
+            pass
         try:
             self.controller.disconnect()
         except Exception:  # pylint: disable=broad-except
@@ -216,6 +313,9 @@ class TwinWiFiComTransport:
     """A Twin battle over WiFi-Com: each round's ROM from the app is held
     until our charge is over, then answered by the toy (wificom.twin_toy)
     and the result published."""
+
+    #: The round's ROM waits for our charge: no clock to beat.
+    clocked = False
 
     def __init__(self, service, toy, log=None):
         self.service = service

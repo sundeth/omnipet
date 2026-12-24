@@ -4,7 +4,7 @@ Checklist TRN-02 (every minigame can be played to its end and won) and
 TRN-03 (every minigame applies its rewards by outcome); tracker ICX-09 (the
 iC training minigames: can be won, rewards). The Digivice iC's own games in
 training.training_modes.BONUS_MODES -- Building Smash, Poop Dodge, Shuffle
-(10X) and Digi Whack, Digi Mash, Gotcha! (20X) -- are started from the training
+(10X), Digi Whack, Digi Mash, Gotcha! (20X) and Digi Press (Burst) -- are started from the training
 scene's Bonus list (and once from the Battle scene's Specials hub, the way
 the module's Minigames tile opens them) with two iC pets and one from
 another module, and played headless the way the player plays them.
@@ -44,6 +44,8 @@ BUILDING_SMASH_PRIZES = (0, 10, 20, 50)
 POOP_DODGE_PRIZES = (0, 10, 20, 50)
 DIGI_WHACK_PRIZES = (0, 10, 30, 50)
 GOTCHA_PRIZES = (0, 10, 30, 50)
+#: Digi Press: rounds passed -> (grade, prize, success)
+DIGI_PRESS = {0: (0, 0, False), 1: (1, 10, False), 4: (2, 20, False), 8: (3, 50, True)}
 
 
 def shuffle_prize(finds):
@@ -379,6 +381,34 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
         run.finish(step=lambda: self.catch(1, press=tap)(run))
         self.check(run, 1, GOTCHA_PRIZES[1], False)
 
+    # =========================================================== Digi Press
+    @staticmethod
+    def spare(rounds, press=None):
+        """Press the skulls on the first bar and spare Botamon until *rounds*
+        are passed, then do the opposite."""
+        def step(run):
+            m = run.mode
+            if m.phase != "charge" or m.step != "round" or m.bars < 1:
+                return
+            skull = m.figure != "botamon"
+            if skull == (m.passed < rounds):
+                (press or (lambda: run.send("A")))()
+        return step
+
+    def test_digi_press_pays_the_rounds_passed(self):
+        for rounds, outcome in DIGI_PRESS.items():
+            with self.subTest(rounds=rounds):
+                run = self.play("digi_press", self.spare(rounds))
+                self.assertEqual(run.mode.passed, rounds)
+                self.check(run, *outcome)
+
+    def test_digi_press_by_touch(self):
+        self.input_mode = self.env.rg.TOUCH_MODE
+        run = self.start("digi_press")
+        tap = lambda: self.env.tap(run.game, run.mode.lcd_rect().center)  # noqa: E731
+        run.finish(step=lambda: self.spare(4, press=tap)(run))
+        self.check(run, *DIGI_PRESS[4])
+
     # ====================================================== the Specials hub
     def test_the_training_tiles_offer_them_and_they_pay(self):
         """The iC's minigames are among the Training scene's tiles (the
@@ -407,12 +437,71 @@ class BonusMinigameOutcomeTests(unittest.TestCase):
         run.finish(step=lambda: self.mash(31)(run))
         self.check(run, 3, 50, True)
 
+    # ========================================================== Air Signal
+    # The Burst's: a training that earns Burst Points (burst_utils.earn: the
+    # owner's 0/5/10/40 for 0/1/8/15 blocks) and moves nothing else but the iC's cost of a training
+    # (training_uses_battle_cost: a hunger heart); only a Digimon with BP
+    # plays it. The party: a Burst Agumon holding 100 of 200 BP, a 10X
+    # Agumon and a DMC Digimon.
+    BURST_PARTY = [("IC", {"version": 3, "bp": 100}), ("IC", {"version": 1}), "DMC"]
+
+    def air_signal(self, presses):
+        """A hand over the sensor whenever a wave would score (a pillar over
+        the middle, or the free waving at 8 or more), for the first *presses*
+        points, then none."""
+        def step(run):
+            signal = run.mode.count_bar
+            if run.mode.phase == "charge" and signal.result < presses and signal.would_score():
+                run.send("A")
+        return step
+
+    def play_air_signal(self, presses):
+        from utils import burst_utils
+        self.env.reset(seed=11, input_mode=self.input_mode)
+        self.quests.reset_mock()
+        md.make_party(self.env, self.BURST_PARTY)
+        run = md.MinigameRun(self.env, "air_signal", bonus=True)
+        burst = [pet for pet in run.party if burst_utils.has_bp(pet)]
+        self.assertEqual(run.pets, burst, "only the Burst Digimon plays")
+        run.finish(step=lambda: self.air_signal(presses)(run))
+        self.assertTrue(run.left(), "the Air Signal did not hand the screen back")
+        self.assertEqual(run.applied, 1, "the result was applied more than once")
+        result = run.mode.result
+        self.assertEqual(run.result.won, result > 0)
+        self.assertEqual(run.result.paid, [], "it pays no money")
+        pet = burst[0]
+        self.assertEqual(pet.bp, min(200, 100 + burst_utils.award(result)), "BP earned")
+        for other in run.party:
+            before, after = run.before[other], run.after[other]
+            with self.subTest(module=other.module, version=other.version):
+                cost = 1 if other is pet else 0
+                self.assertEqual(after["hunger"], max(0, before["hunger"] - cost),
+                                 "the player pays the iC's heart, the others nothing")
+                for field in ("effort", "strength", "weight", "trophies", "gcell_points",
+                              "reliability", "disturbance_penalty", "vital_activities"):
+                    self.assertEqual(after[field], before[field], f"{field}: it only earns BP")
+            if other is not pet:
+                self.assertEqual(getattr(other, "bp", 0), 0, "a Digimon without BP earns none")
+        self.assertFalse(self.quests.called, "not a TRAINING quest step")
+        self.assertEqual(self.env.error_logs(), [], "errors logged during the play")
+        return result
+
+    def test_air_signal_every_point_fills_the_burst_points(self):
+        self.assertEqual(self.play_air_signal(99), 15)
+
+    def test_air_signal_a_short_play_earns_its_points(self):
+        self.assertEqual(self.play_air_signal(5), 5)
+
+    def test_air_signal_no_hand_earns_nothing(self):
+        self.assertEqual(self.play_air_signal(0), 0)
+
     # ======================================================== every minigame
     def test_every_playable_bonus_minigame_has_an_outcome_test(self):
         from training.training_modes import BONUS_MODES
         playable = sorted(k for k, spec in BONUS_MODES.items() if spec["cls"] is not None)
-        self.assertEqual(playable, ["building_smash", "digi_mash", "digi_whack",
-                                    "gotcha", "poop_dodge", "shuffle"])
+        # Study (the DinoKun's) has its outcome tests in test_kun_training_outcomes.py
+        self.assertEqual(playable, ["air_signal", "building_smash", "digi_mash", "digi_press", "digi_whack",
+                                    "gotcha", "poop_dodge", "shuffle", "study"])
 
 
 if __name__ == "__main__":

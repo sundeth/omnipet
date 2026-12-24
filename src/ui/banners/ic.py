@@ -342,9 +342,6 @@ CARDS = {
 }
 #: The ink's shadow on the paper (the LCD's dots stand off their ground), 1x
 CARD_SHADOW = 2
-#: The LCD's response: how long a card shows faint as it comes up (the
-#: recordings: one or two frames of a 30 a second film)
-CARD_RISE = 0.05
 _dots = {}
 
 
@@ -590,7 +587,7 @@ def warm(player, still):
         return
 
 
-def start_card(player, surface, since, still, counted=True):
+def start_card(player, surface, since, still):
     """START, the device's: READY's picture turned inside out (the LCD dark,
     the word and the rules clear), cut in whole and standing: the colour
     change is READY's fourth step. Ours on it (not with Flashy Effects off):

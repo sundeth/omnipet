@@ -132,8 +132,10 @@ class XrosView:
         if not isinstance(event, tuple) or len(event) != 2:
             return False
 
-        # Input is blocked while the transformation plays.
+        # While the transformation plays, A, B, START, a click or a tap skip
+        # it (to the reveal, then to the end); nothing else gets through.
         if self.animation:
+            self.animation.handle_event(event)
             return True
 
         if not self.selector:

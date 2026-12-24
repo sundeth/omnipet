@@ -24,6 +24,11 @@ module that wants them:
                         the module's care_poop_mistake_time, over its life.
                         Such a route is tried at once, not on the timer, and
                         taking it spends the virus (World's Sukamon at 16)
+    life_mistakes       [min, max] care mistakes over the pet's whole life,
+                        beside ``mistakes``, its form's (the original
+                        Tamagotchi: care_rules.note_mistake)
+    discipline_mistakes [min, max] misbehaving calls left to run out, over
+                        its whole life (utils.discipline)
     unlock              a module unlock (module.json ``unlocks`` name) the
                         player must hold: progress any Digimon makes. DMGZ's
                         Koromon cannot fight, so its area-7 routes ask for
@@ -54,6 +59,18 @@ module that wants them:
     digisoul_dna        the types a route takes, its group: the route is
                         taken when its group leads the DNA fed
                         (``dna_route_leads``).
+
+  Diet groups (any module; the DinoKun's line by what it eats, owner
+  2026-12-17)
+    diet                [[group, percent], ...]: each group's least share of
+                        the grouped meals this form has eaten; every pair
+                        must hold. A pet that has eaten nothing grouped
+                        meets none
+    total_diet          the same over the pet's whole life
+    An item's ``diet_group`` (1-8) names its group; the standard Food counts
+    as its module's ``diet_food_group`` (``meal_group``). Every meal a pet
+    takes adds 1 to its group (``count_meal``): ``diet_counts`` restart at
+    each evolution, ``total_diet_counts`` never do.
 """
 
 from core import constants
@@ -62,8 +79,6 @@ UNBOUNDED = 999999
 FORM_48_HOURS = 2880
 DEFAULT_WIN_RATIO_CHANCE = [[0, 100]]
 
-#: Criteria that read the battle record.
-BATTLE_RECORD_KEYS = ("battles", "win_ratio", "win_count", "total_battles", "total_win_ratio")
 #: Criteria that read the win rate: a pet with a route using one fails for
 #: good when the timer's try takes no route.
 WIN_RATE_KEYS = ("win_ratio", "total_win_ratio")
@@ -199,6 +214,69 @@ def dna_route_leads(routes, evo, dna):
 
 
 # --------------------------------------------------------------------------
+# Diet groups
+# --------------------------------------------------------------------------
+
+#: The groups an item may name (the editor's eight colour chips).
+DIET_GROUPS = tuple(range(1, 9))
+
+
+def meal_group(item, module=None):
+    """The diet group a meal of *item* counts in, 0 for none: its own
+    ``diet_group``, or for the standard Food (a core item filling Hunger)
+    the eating pet's *module*'s ``diet_food_group``."""
+    try:
+        group = int(getattr(item, "diet_group", 0) or 0)
+    except (TypeError, ValueError):
+        group = 0
+    if not group and getattr(item, "module", "") == "core" and getattr(item, "status", "") == "hunger":
+        try:
+            group = int(getattr(module, "diet_food_group", 0) or 0)
+        except (TypeError, ValueError):
+            group = 0
+    return group if group in DIET_GROUPS else 0
+
+
+def diet_counts(pet, attr="diet_counts"):
+    """The pet's meals by group, {group: count}, for its form
+    (``diet_counts``) or its life (``total_diet_counts``). Keys are read as
+    numbers, whatever a save kept them as."""
+    counts = {}
+    for key, value in (getattr(pet, attr, None) or {}).items():
+        try:
+            counts[int(key)] = counts.get(int(key), 0) + int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    return counts
+
+
+def count_meal(pet, group):
+    """One meal of *group* eaten: +1 to the form's and the life's counts."""
+    if group not in DIET_GROUPS:
+        return
+    for attr in ("diet_counts", "total_diet_counts"):
+        counts = diet_counts(pet, attr)
+        counts[group] = counts.get(group, 0) + 1
+        setattr(pet, attr, counts)
+
+
+def diet_met(counts, pairs):
+    """Whether every [group, percent] in *pairs* holds for *counts*: the
+    group's meals are at least that share of all the grouped meals. No pairs
+    ask for nothing; no grouped meal meets no pair."""
+    pairs = [p for p in pairs or () if isinstance(p, (list, tuple)) and len(p) >= 2]
+    if not pairs:
+        return True
+    total = sum(counts.values())
+    if total <= 0:
+        return False
+    for group, percent in pairs:
+        if counts.get(int(group), 0) * 100 < int(percent) * total:
+            return False
+    return True
+
+
+# --------------------------------------------------------------------------
 # Criteria
 # --------------------------------------------------------------------------
 
@@ -223,7 +301,16 @@ def extra_criteria_fail(pet, evo, poops_on_screen):
         defeats = (getattr(pet, "tag_defeats", None) or {}).get(evo["defeat_tag"], 0)
         if not in_range(defeats, amount):
             return True
+    # The mistakes of the pet's whole life (care_rules.note_mistake,
+    # utils.discipline), beside `mistakes`, its form's.
+    for life in ("life_mistakes", "discipline_mistakes"):
+        if life in evo and not in_range(getattr(pet, life, 0) or 0, evo[life]):
+            return True
     if evo.get("unlock") and not unlock_held(pet, evo["unlock"]):
+        return True
+    if evo.get("diet") and not diet_met(diet_counts(pet, "diet_counts"), evo["diet"]):
+        return True
+    if evo.get("total_diet") and not diet_met(diet_counts(pet, "total_diet_counts"), evo["total_diet"]):
         return True
     return False
 

@@ -30,7 +30,6 @@ class AdventureBattleView:
     def __init__(self, ui_manager: UIManager, change_view_callback, module, area, round_num,
                  is_special_encounter=False, encounter_name=None, journey=None):
         self.ui_manager = ui_manager
-        self.change_view = change_view_callback
         self.module = module
         self.area = area
         self.round_num = round_num

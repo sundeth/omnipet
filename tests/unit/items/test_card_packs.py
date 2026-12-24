@@ -93,11 +93,11 @@ class CapAndTrainingTests(Fixture):
         runtime_globals.game_modules["Other"] = other
         pets = [SimpleNamespace(module="Test"), SimpleNamespace(module="Test"),
                 SimpleNamespace(module="Other"), SimpleNamespace(module="NoCurrency")]
-        notes = currency_utils.pay_training([
-            (pets[0], True, 1), (pets[1], True, 3), (pets[2], False, 3), (pets[3], True, 3)])
+        paid = currency_utils.pay_earnings(currency_utils.training_earnings([
+            (pets[0], True, 1), (pets[1], True, 3), (pets[2], False, 3), (pets[3], True, 3)]))
         self.assertEqual(currency_utils.get_balance("Test", "Fight Money"), 50, "Excellent, once")
         self.assertEqual(currency_utils.get_balance("Other", "Coins"), 1, "a failed pet is Bad")
-        self.assertEqual(notes, ["+50P", "+1 Coins"])
+        self.assertEqual(paid, [("Test", "Fight Money", 50), ("Other", "Coins", 1)])
 
 
 class PackTests(Fixture):

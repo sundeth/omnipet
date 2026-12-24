@@ -5,8 +5,9 @@ Evolution cutscenes for real evolutions
 Timer evolutions (and the routes that act on their own: immediate, death, an
 offer the player accepts), item evolutions (the Armor / Item menu, the
 inventory's evolving items) and jogress (local and serial) play the evolution
-cutscene (owner, 2026-10-31). Hatching and the tutorial keep the device
-jingle. Evolutions while the game was closed are not replayed: Android applies
+cutscene (owner, 2026-10-31), and a hatching its hatching cutscene (owner,
+2026-11-28). The tutorial keeps the device jingle. Evolutions while the game
+was closed are not replayed: Android applies
 only the final state (`GamePet.android_apply_offline`).
 
 `evolve` evolves a pet and queues its show in
@@ -26,7 +27,9 @@ their evolution sequences): its ``cutscene`` (`CUTSCENES` by the kind of
 route; absent, the default, never written) and, with one chosen, its
 ``music`` (a song name, as a temporary evolution's). A death route plays the
 death, and a DigiSoul DNA route the DigiSoul charge, by themselves: an
-easter egg and a sequence that needs the DigiSoul fed, neither offered.
+easter egg and a sequence that needs the DigiSoul fed, neither offered. The
+one exception: the Mini Xros Wars' death route undoes a DigiXros, and plays
+its release (owner, 2026-12-03).
 """
 from core import game_globals, runtime_globals
 from utils import evolution_rules
@@ -73,17 +76,31 @@ def item_kind(module_name, item_name):
     return "digimental" if getattr(item, "effect", "") == "digimental" else "item"
 
 
-def route_show(route, kind="evolution", module_name="", item=""):
+def is_xros_route(route):
+    """A permanent DigiXros (the Mini Xros Wars): a `defeat_tag` route with
+    `confirm`, a material beaten and taken."""
+    return bool((route or {}).get("defeat_tag")) and evolution_rules.asks_first(route)
+
+
+def route_show(route, kind="evolution", module_name="", item="", routes=()):
     """How *route* (a monster.json route, or None) taken as *kind* is shown:
     (kind, style, music). *kind* "evolution", "item" (an item route: it
     turns "digimental" for "armor", and for "holy" or "dark" when *item* is
     a DigiMental, so the card says so) or "jogress". A death route plays the
-    death and a DigiSoul DNA route the DigiSoul charge, whatever it names;
-    otherwise its `cutscene` if the kind offers it (`CUTSCENES`), else the
-    default, and its `music` only with a cutscene chosen."""
+    death, unless the form it leaves (*routes*: its routes) holds a
+    DigiXros: then it is the DigiXros undone, kind "release" (the Mini Xros
+    Wars' revert to the starter; owner, 2026-12-03). A DigiSoul DNA route
+    plays the DigiSoul charge, whatever it names; a DigiXros (`is_xros_route`)
+    its own, kind "digixros" (owner, 2026-12-01); otherwise its `cutscene` if
+    the kind offers it (`CUTSCENES`), else the default, and its `music` only
+    with a cutscene chosen."""
     route = route or {}
     if evolution_rules.is_death_route(route):
+        if any(is_xros_route(other) for other in routes or ()):
+            return "release", "", ""
         return "evolution", "death", ""
+    if kind == "evolution" and is_xros_route(route):
+        return "digixros", "", ""
     if kind == "evolution" and route.get("digisoul_dna"):
         return kind, "digisoul", ""
     group = "item" if kind in ("item", "digimental") else kind
@@ -124,6 +141,26 @@ def route_between(module, from_name, to_name, version=None):
     return None
 
 
+def xros_materials(module, starter, fused, version=None):
+    """The material a release gives back: what the DigiXros into *fused*
+    took, as the module records it, the `defeat_tag` of *starter*'s DigiXros
+    route into it ([] none). Where two materials grant the form (XWM's first
+    rung: Pickmon or Chibickmon) the one beaten is not kept: [] too."""
+    data = ((module.get_monster(starter, version) or module.find_monster(starter)) if module else None) or {}
+    tags = []
+    for evo in data.get("evolve") or ():
+        if evo.get("to") == fused and is_xros_route(evo) and str(evo["defeat_tag"]) not in tags:
+            tags.append(str(evo["defeat_tag"]))
+    return tags if len(tags) == 1 else []
+
+
+def release_partner(module_name, starter, fused, version=None):
+    """A release's partner for its `record`: the material given back (a
+    `form`), or None."""
+    tags = xros_materials(runtime_globals.game_modules.get(module_name or ""), starter, fused, version)
+    return {"name": tags[0], "module": module_name or "", "stage": 0} if tags else None
+
+
 def party_slot(pet):
     """*pet*'s place in the party, or -1."""
     party = list(getattr(game_globals, "pet_list", None) or [])
@@ -134,27 +171,66 @@ def evolve(pet, name, version, kind="evolution", partner=None, item="", reward=T
     """``pet.evolve_to(name, version)`` with its cutscene: *kind* "evolution",
     "item", "digimental" or "jogress"; *partner* a jogress partner's `form`
     taken before it changed; *item* the item used; *route* the route taken,
-    whose cutscene it plays (`route_show`). A hatching keeps the device
-    jingle and queues nothing. Returns evolve_to's result."""
+    whose cutscene it plays (`route_show`). An egg's evolution is a hatching:
+    it plays the hatching cutscene (kind "hatch", no style or song; the
+    device jingle sounds on its card). Returns evolve_to's result."""
     before = form(pet)
     # What the show needs from before the change: the DigiSoul fed (an
     # evolution clears it) and where the pet stands.
     dna, slot = list(getattr(pet, "dna", None) or []), party_slot(pet)
     style, music = "", ""
-    if route is not None:
-        kind, style, music = route_show(route, kind, before["module"], item)
-    shown = kind != "evolution" or before["stage"] != 0
-    if not pet.evolve_to(name, version, reward=reward, jingle=not shown):
+    hatching = kind == "evolution" and before["stage"] == 0
+    if hatching:
+        kind = "hatch"
+    elif route is not None:
+        # The form's routes, before it changes: a death route from a form
+        # that holds a DigiXros is its release
+        kind, style, music = route_show(route, kind, before["module"], item, routes=getattr(pet, "evolve", None))
+        if kind == "digixros" and partner is None:
+            # The material beaten: its tag is its name (XWM's build)
+            partner = {"name": str(route.get("defeat_tag") or ""), "module": before["module"], "stage": 0}
+        elif kind == "release" and partner is None:
+            partner = release_partner(before["module"], name, before["name"], version)
+    if not pet.evolve_to(name, version, reward=reward, jingle=False):
         return False
-    if shown:
-        show = record(kind, before["module"], before["name"], pet.name, getattr(pet, "stage", 0),
-                      partner=partner, item=item, style=style, music=music)
-        if style == "death":
-            show["pet"] = slot
-        elif style == "digisoul":
-            show["digisoul"] = fed_digisoul(route, dna)
-        runtime_globals.evolution_shows.append(show)
+    show = record(kind, before["module"], before["name"], pet.name, getattr(pet, "stage", 0),
+                  partner=partner, item=item, style=style, music=music)
+    if style == "death" or kind == "release" or drawn_chi(pet):
+        # (a Tamagotchi's plays on the main screen, ui.evolution.chi_evolution)
+        show["pet"] = slot
+    elif style == "digisoul":
+        show["digisoul"] = fed_digisoul(route, dna)
+    runtime_globals.evolution_shows.append(show)
     return True
+
+
+def drawn_chi(pet):
+    """Whether *pet* is drawn in the `_chi` format (a Tamagotchi): its death
+    is its farewell (ui.evolution.chi_farewell), its form changes and its
+    hatching its own (ui.evolution.chi_evolution)."""
+    from utils import chi_format, pet_formats
+    try:
+        return pet_formats.of_pet(pet) is chi_format.FORMAT
+    except Exception:
+        return False
+
+
+def plays_farewell(pet):
+    """Whether *pet*'s death is its farewell: a pet drawn in the `_chi`
+    format (a Tamagotchi; ui.evolution.chi_farewell)."""
+    return drawn_chi(pet)
+
+
+def farewell(pet):
+    """Queue *pet*'s farewell, as it dies (owner, 2026-12-21: "a custom
+    animation for death"): kind "farewell", with where it stood in the
+    party, its age, its weight and the format it is drawn in."""
+    show = record("farewell", getattr(pet, "module", ""), getattr(pet, "name", ""), "",
+                  getattr(pet, "stage", 0))
+    show.update(pet=party_slot(pet), age=int(getattr(pet, "age", 0) or 0),
+                weight=int(getattr(pet, "weight", 0) or 0), format=getattr(pet, "sprite_format", None))
+    runtime_globals.evolution_shows.append(show)
+    return show
 
 
 def pending():

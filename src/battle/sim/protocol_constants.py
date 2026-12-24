@@ -60,9 +60,6 @@ DCOM_OP = "V"
 DCOM_TURN_GO_FIRST = 1
 DCOM_TURN_LISTEN = 2
 
-#: DCom exchanges 16-bit packets: 4 hex digits each on the serial line.
-DCOM_PACKET_HEX = 4
-
 
 def shot_to_wire(sprite_id: int, field_max: int, sprite_count: int = 0, bank=None) -> int:
     """An Omnipet attack sprite id as the devices number them.
@@ -140,9 +137,9 @@ class DMOG:
     mirrored (bit-inverted) copies of each field inside the packet.
     Packet 1: mirrors byte + (Boost(4) | Slot(4)); Packet 2: mirrors byte +
     (Version(4) | Outcome(4)). Outcome: 1 = victory, 2 = defeat.
-    The power->slot table and the slot-vs-slot win-probability matrix are
-    hardcoded in BattleSimulator._get_dm_slot_from_power /
-    _get_dm_win_probability.
+    The power->slot table and the slot-vs-slot win-probability matrix live
+    on this class (`POWER_TO_SLOT`, `SLOT_WIN_ODDS`); the versus simulator
+    reads them through BattleSimulator._get_dm_win_probability.
     """
     NAME = "DMOG"
     DISPLAY_NAME = "DM (Original Digital Monster)"
@@ -550,8 +547,9 @@ class PENOG:
     #: even**: the toy rolls this from a slot matchup table that "does not
     #: appear to have been officially published", and we open this exchange,
     #: so there is nothing to weigh ourselves against. The versus simulator
-    #: knows both sides and uses the real power ratio instead.
-    HIT_RATE_MODEL = 'battle_rules/PENOG.json'  # Deliberately approximate; see its provenance.
+    #: knows both sides and uses the real power ratio instead. The model is
+    #: data/battle_rules/PENOG.json (penog_rules.py), deliberately
+    #: approximate; see its provenance.
 
     # Field widths, for clamping a pet onto the wire (see pet_to_digimon).
     # No index, power or attribute goes out -- the slot carries all three --
@@ -729,6 +727,186 @@ class DMM:
     CARRIES_STAGE = False
 
 
+class XWM:
+    """Digimon Mini Xros Wars -- the Mini's four packets, on a wire of its own.
+
+    **A Mini and an Xros Mini cannot battle each other.** The packets have
+    the Mini's shape, but everything a device checks differs: dmcomm drives
+    this one as signal `Y` (the line idles low, where every other prong
+    device idles high; start bit 11 ms low and 6 ms high against `X`'s 2.2
+    and 1.6), every packet ends in **7** where the Mini's end in 9, and the
+    sixteen digits of a side sum to **C** where the Mini's sum to 4. The
+    owner's Black device (2026-12-10, captures 281-292 in the Digimon
+    Database's XWM ledger) answered every time in this framing and never in
+    the Mini's. See ``utilities/XWM/XWM_RESEARCH.md``.
+
+    Packets (16 bits each), one side's four (dmcomm's xros_mini page, BladeSabre,
+    and the captures):
+      1: Version(4)    | Slot(8)             | EOL 7
+      2: 0(4)          | Power(8)            | EOL 7
+      3: 0(2)          | Shot Sizes(10)      | EOL 7
+      4: Check(4)      | ???(3) | HitMe(5)   | EOL 7
+
+    * **Version** is the shell: Red (Xros Heart) 1, Blue (Blue Flare) 2,
+      Black (Twilight) 3 [measured on the Red by dmcomm, on the Black by us].
+    * **Slot** is the device's own number for the Digimon: the starter 1 and
+      the DigiXros forms 10 + their rung, 11-18 [measured: rungs 0 and 4-7].
+      The nine materials are never on the wire (the device fights them only
+      in an X Battle); the module numbers them 2-10, below the forms, as
+      dmcomm's "raisable Digimon start at 11" leaves room for [inference].
+    * **Power** is 5 + 16 x the rung, plus the Strength (+1 a point, to +15)
+      [measured on the starter and rungs 4-7]. Rungs never overlap, so the
+      Power alone says the rung, and the Strength is what is left.
+      Packet 2's top nibble was 0 on every side read: no projectile, the
+      roster drawing the Mini's one pair.
+    * **No attribute.** Packet 3's top two bits were 0 on every side read,
+      and dmcomm: "No attribute". So the triangle is worth nothing here.
+    * **Shot Sizes** are the Mini's: five rounds of two bits, round 1 in the
+      lowest pair, each the shot size - 1 (capture 284's 3857 is 2 2 1 3 4).
+    * **HitMe** is the reverse of the Mini's Hit: a set bit is a round the
+      SENDER is hit (dmcomm's test code sends 1F, "loses every round"). The
+      second side inverts the first's, and the first ignores wrong bits in
+      the reply (dmcomm). `battle_simulator.XWMDevice` turns it into the
+      Mini's sense at the packet's edge, so the exchange and the replay
+      share the Mini's code.
+
+    The charge is the Mini's Count Bar, dealt by index, Strength and count
+    (data/attack_patterns/XWM.json, 2026-12-15): a pattern for each band of
+    three rungs' indexes (the owner, 2026-12-10: "so 3 groups of 3"), each
+    Strength range (0-3, 4-6, 7-9, 10-12, 13-15) and each count.
+    """
+    NAME = "XWM"
+    DISPLAY_NAME = "XWM (Mini Xros Wars)"
+    MENU_LABEL = "XWM (Mini Xros Wars)"
+    PACKET_COUNT = 4
+    #: 7 on every packet of every side read (captures 281-292, dmcomm's code).
+    EOL = 0x7
+    #: Sixteen digits summing to C: dmcomm's `@C`, and every side read.
+    CHECKSUM_REMAINDER = 0xC
+    DCOM_WIRE = "XWM"
+    #: dmcomm's signal letter for the Xros Mini.
+    DCOM_OP = "Y"
+    #: **The DCom wait answers** (Y2, packet 4 the adapter's
+    #: DCOM_FINAL_SEGMENT), as on every line whose opener states the hits
+    #: (PacketExchange.cable_opens). From 2026-12-15 to 12-19 it opened
+    #: instead, and the owner's device showed ERROR on being touched to the
+    #: adapter in every battle: between two Y1 tries a stock adapter sleeps
+    #: five seconds (dmcomm.ino's gofirst_repeat_ms) and hears nothing, and
+    #: a device may send its packet 1 into that silence (it did on 12-17 and
+    #: 12-19). Waiting to answer, the adapter listens all the time.
+    DCOM_TURN = DCOM_TURN_LISTEN
+    #: START opens instead, for a device left waiting on CONNECT, which
+    #: answers (every capture: 259 by xwm_capture, 281-292 in the Database's
+    #: ledger): one fixed Y1 ROM, packet 4's HitMe rolled before the device
+    #: speaks (exchange.XwmOpener, the iC's IcOpener's pattern). A device
+    #: that opens against it is read too (XwmOpener.device_opened).
+    DCOM_OPENS_PREROLLED = True
+    #: Our packet 4 when answering: the check, the device's three bits
+    #: copied, its five HitMe bits inverted -- the Mini's `@4^1^F9` on this
+    #: wire's remainder and EOL.
+    DCOM_FINAL_SEGMENT = "@C^1^F7"
+    #: The Mini's bar: the device's screens are the Mini's (utilities/XWM/ui,
+    #: the same battle screens), and its battle is "the DMM's" (owner,
+    #: 2026-12-10). Not measured on this device.
+    FIXED_HP = 6
+    DAMAGE_LIMIT = 4
+    #: **Seven rounds, then a draw** (nhoko, the video): "a battle that ends
+    #: with neither side out is a draw". The game has no draw yet: a battle
+    #: standing after round 7 goes to the side with more HP left, level
+    #: bars to the side that opened (DComBattleSimulator's rule). Round 6 is
+    #: round 1 again, as on the Mini.
+    MAX_ROUNDS = 7
+    #: The adventure's rounds (GlobalBattleSimulator): the same seven.
+    ADVENTURE_ROUNDS = 7
+    #: The Mini's Single, Double, Triple and Hyper, the Hyper a one-shot kill.
+    HIT_DAMAGE = {1: 1, 2: 2, 3: 3, 4: 6}
+    TURNS = 5
+    MINIGAME = "Count Bar"
+    CHARGE_SCALE = "taps"
+    MAX_CHARGE = 31
+    #: Mid-table, as the Mini's.
+    VERSUS_CHARGE = 12
+    ATTACK_ANIMATION = "count_bar"
+    #: The Mini's pair, main 1 and Hyper 2, for every Digimon (owner,
+    #: 2026-12-10: "same attack sprites" as the DMM). Nothing on the wire
+    #: names a sprite, so an opponent draws these whatever it is.
+    ENEMY_ATTACK_SPRITES = (1, 2)
+    SHOT_IS_OMNIPET_NUMBERED = True
+    #: The three shells.
+    VERSION_RANGE = (1, 3)
+    DEFAULT_VERSION = 1
+    #: An outsider goes out as a Red: dmcomm's test code (`Y1-1017-...`),
+    #: version 1 slot 1, is the one the Black answered. Its slot is the one
+    #: its Power belongs to (`outsider`), slot 1 only for a starter's Power.
+    COMPATIBILITY_VERSION = 1
+    COMPATIBILITY_INDEX = 1
+    MAX_INDEX = 0xFF
+    MAX_POWER = 0xFF
+    #: No projectile field: packet 2's top nibble goes out 0.
+    MAX_SHOT = 0xF
+    #: No attribute on this wire: every attribute goes out as 0, the top
+    #: two bits of packet 3 every side read, and comes back as none (Free).
+    ATTRIBUTE_MAP = {0: 0, 1: 0, 2: 0, 3: 0}
+    ATTRIBUTE_BEATS = {}
+    ATTRIBUTE_ADVANTAGE = 0
+    #: Read as the attribute when parsing, whatever the two bits say.
+    NO_ATTRIBUTE = 3
+    CARRIES_STAGE = False
+    #: A form's Power with no Strength: RUNG_BASE + RUNG_STEP x its rung
+    #: (build_xwm.py's rule, from the captures). The Power sent is that plus
+    #: at most 15, so `rung_for_power` reads the rung back exactly.
+    RUNG_BASE, RUNG_STEP = 5, 16
+    #: The most Strength adds to a Power.
+    MAX_STRENGTH = 15
+    #: The starter and the eight DigiXros rungs.
+    MAX_RUNG = 8
+    #: The starter's slot, and the forms' 10 + rung.
+    STARTER_SLOT = 1
+    FORM_SLOT_BASE = 10
+
+    @classmethod
+    def rung_for_power(cls, power):
+        """The rung a Power is sent from (0 the starter, 1-8 the forms):
+        Strength adds at most 15 and the rungs are 16 apart. A Power from
+        another module's Digimon gets the rung it would be on this device,
+        within 0-8."""
+        try:
+            power = int(power)
+        except (TypeError, ValueError):
+            return 0
+        return max(0, min(cls.MAX_RUNG, (power - cls.RUNG_BASE) // cls.RUNG_STEP))
+
+    @classmethod
+    def rung_slot(cls, rung):
+        """The wire slot of a rung's raised Digimon: the starter's, or the
+        form's 10 + rung."""
+        return cls.STARTER_SLOT if rung == 0 else cls.FORM_SLOT_BASE + rung
+
+    @classmethod
+    def outsider(cls, power):
+        """(slot, Power) another module's Digimon goes out with: a pair a
+        device can send, its Power kept within the line's 5-148 and the slot
+        the one that Power belongs to.
+
+        Slot 1 at any Power was refused (2026-12-19): the owner's Red opened
+        against a Gabumon sent as slot 1, Power 42, and stopped right after
+        hearing packet 2 (``r:1017 s:1017 r:0057 s:02A7 t``). A starter's
+        Power is 5-20, and the packets 2 it has accepted from slot 1 were 5
+        and 9. [One battle: that the pair was the reason is inference.]"""
+        top = cls.RUNG_BASE + cls.RUNG_STEP * cls.MAX_RUNG + cls.MAX_STRENGTH
+        power = max(cls.RUNG_BASE, min(top, int(power or 0)))
+        return cls.rung_slot(cls.rung_for_power(power)), power
+
+    @classmethod
+    def slot_rung(cls, slot):
+        """The rung a wire slot names (the starter 0, forms 1-8), or None
+        for a slot no raised Digimon sends."""
+        if slot == cls.STARTER_SLOT:
+            return 0
+        rung = int(slot or 0) - cls.FORM_SLOT_BASE
+        return rung if 1 <= rung <= cls.MAX_RUNG else None
+
+
 class IC:
     """Digivice iC -- the iC family's own battle, 5 packets on the IR wire.
 
@@ -898,6 +1076,39 @@ class IC:
     #: (its DigiShop events and unlock), so the parser reports it as that.
     DIGIWINDOW_INDEX = 0x57
     DIGIWINDOW_DEVICE = 4
+    #: **A Digimon Twin in its D-VICE link** answers as a 20X too (version
+    #: 1) with index 0x46, which no iC roster has (the Database's captures
+    #: 511, 512, 583 and 657: P1 ``1467``, its P2-P4 an echo of the iC's,
+    #: no hits). The iC side of that link is a connection with a Twin, not
+    #: with a 20X: its events name the TWIN format (the IC module's
+    #: "DigiShop 16 (Twin)") and no device number opens a DigiShop for good
+    #: (the owner's 20X against a Twin: "nothing, then DigiShop 16";
+    #: IC_RESEARCH_AND_TODO "The 20X's connections").
+    #:
+    #: **The owner's real pair, 2026-12-05** (utilities/TWIN/captures/
+    #: 20261205.jsonl, one side heard a link): the Twin waits, the iC opens
+    #: (flags 11), and the Twin echoes P2-P5 -- its P5 carries the iC's OWN
+    #: hits, not their inverse, with the Twin's check. The shots each side
+    #: took fit the Twin landing where the iC's hit bit is 0 (00111: the iC
+    #: hit twice; 11011: once), and the iC won both. On the Burst a win
+    #: opened DigiShop 4 (the IC module's "DigiShop 4 (Twin)").
+    #:
+    #: **The Twin's index is the opener's plus 0x40** (2026-12-06, the
+    #: owner's Twin against Omnipet opening as an iC: our ``C017``, index 1,
+    #: answered ``1417``, index 0x41; the Burst's index 6 is answered 0x46).
+    #: No iC roster index reaches 0x40 (the 10X's and 20X's stop at 0x27, the
+    #: Burst always sends 6), so on version 1 the bit marks a Twin -- but for
+    #: the DigiWindow's own 0x57, which a Twin also sends to an opener of
+    #: index 0x17: there only the echo of the opener's P2-P4 tells them apart
+    #: (DComBattleSimulator._twin_dvice).
+    TWIN_DVICE_VERSION = 1
+    TWIN_DVICE_INDEX_BIT = 0x40
+    #: What it answers a Burst (index 6) with, as every capture so far.
+    TWIN_DVICE_INDEX = 0x46
+    #: **Packet 1's two flag bits as a real iC opener sets them**: 11, on a
+    #: 10X (2026-09-21, C087) and on a Burst (2026-12-05, E067). An answering
+    #: iC's are 00 (the Database's captures; the Twin's 1467).
+    OPENER_FLAGS = 0b11
     #: **Sixteen, read off the device.** The Mini's 6 is not this bar: it is
     #: the compatibility mode's, printed as one of the rules that CHANGE for
     #: those battles, and `IC_RESEARCH_AND_TODO.md` recorded the module's
@@ -1007,15 +1218,14 @@ class IC:
     #: The first two readings, keyed by the index packet 1 carries; kept as
     #: the record the finding started from.
     OBSERVED_PACKET3_BY_INDEX = {8: 0x0167, 10: 0x0377}
-    #: **The attribute is not in this layout.** Packet 3's top two bits are
-    #: where the Mini keeps it, and they read 0 on every iC side -- including
-    #: a Data Starmon and a Free Aquilamon, both of which state their real
-    #: attribute on the compatibility wire. So `ATTRIBUTE_ADVANTAGE` below is
-    #: being spent on a field that has never moved, and every opponent on
-    #: this wire is fought as a Virus. Left in place rather than removed,
-    #: because turning the triangle off is also a guess -- but do not treat
-    #: the attribute of an IC opponent as read.
-    ATTRIBUTE_IS_UNLOCATED = True
+    # **The attribute is not in this layout.** Packet 3's top two bits are
+    # where the Mini keeps it, and they read 0 on every iC side -- including
+    # a Data Starmon and a Free Aquilamon, both of which state their real
+    # attribute on the compatibility wire. So `ATTRIBUTE_ADVANTAGE` below is
+    # being spent on a field that has never moved, and every opponent on
+    # this wire is fought as a Virus. Left in place rather than removed,
+    # because turning the triangle off is also a guess -- but do not treat
+    # the attribute of an IC opponent as read.
     MAX_INDEX = 0xFF
     MAX_POWER = 0xFF
     MAX_SHOT = 0xF
@@ -1183,10 +1393,24 @@ class IC:
     #: ShineGreymon 20 and MirageGaogamon 22, 2026-09-30) -- except the Baby
     #: I (0; it never battles) and 10X Koromon (5, ASSUMED: every Baby II
     #: read sends 5; owner, 2026-11-06: "use 10X and 20X data to assume the
-    #: missing ones"). 10X 14 holds no Digimon. The Burst (2) has one
-    #: reading so far: Candlemon at 6 sends 21 (the Database's IC capture
-    #: 2672, 2026-11-20), a Child below the 10X/20X failure forms' 22-23;
-    #: its other slots take their stage's value.
+    #: missing ones"). 10X 14 holds no Digimon. The Burst (2) is keyed by
+    #: the module's slot, not the wire's index: it sent index 6 for every
+    #: form read (2026-11-26). Candlemon at 9 sends 21 (the Database's IC
+    #: capture 2672, 2026-11-20), a Child below the 10X/20X failure forms'
+    #: 22-23, ShellNumemon at 15 sends 50 (2685) and MegaSeadramon at 21
+    #: sends 112 (2732, 2026-12-01: the 10X/20X Perfect failure forms'
+    #: 104-112), MirageGaogamon at 24 179 (2932, 2026-12-03). The Burst
+    #: has no prongs, so no Mini mode (owner, 2026-12-03): the same number
+    #: on its wire serves something else, perhaps the Twin (owner). Its Burst
+    #: forms, read once each after the Air Signal: Leviamon at 50 223 (2930,
+    #: 9 blocks), Boltmon at 51 231 (2931, 12 blocks; 239 as the F-Burst's,
+    #: in an Aura, 2927), MirageGaogamon: Burst Mode at 53 255 (2934-2936,
+    #: at a Burst Evolution 1 and a Full Burst alike: the byte's top). An
+    #: Air Signal Aura adds 15 to the value (MegaSeadramon 112 -> 127, 2747;
+    #: MirageGaogamon 179 -> 194, 2933 and 2937), which nothing here sends:
+    #: the Air Signal is not played in a battle with another device or
+    #: player (owner, 2026-12-03). Its other slots take
+    #: their stage's value; Agumon's 28 (2695) is left to the owner.
     #:
     #: The two lines share one shape: the main lines' Children send 25,
     #: Adults 56, Perfects 114, Ultimates 179-180; each stage's Reliability
@@ -1207,7 +1431,8 @@ class IC:
             14: 114, 15: 112, 16: 114, 17: 114, 18: 104,
             19: 179, 20: 179, 21: 178, 22: 179, 23: 180,
             24: 240, 25: 224, 26: 208, 27: 168, 28: 224},
-        2: {6: 21, 15: 50},
+        2: {9: 21, 15: 50, 21: 112, 24: 179,
+            50: 223, 51: 231, 53: 255},
     }
     #: What a slot nobody has read sends (most of the Burst, a compatibility pet):
     #: the main lines' value for the stage, which most forms send.
@@ -1858,7 +2083,6 @@ class DMC:
     #: 1, it sends 2 (the one carrying the verdict), we send 3. That is also
     #: the order the document gives, "in the above order for each packet".
     DCOM_TURN = DCOM_TURN_LISTEN
-    DEVICE_IS_PLAYER_ONE = True
     MINIGAME = "None"
     #: Bytes per packet on this wire, against 2 everywhere else, and they go
     #: out WHOLE -- the Color protocol carries a 16-byte packet as one group
@@ -2251,6 +2475,7 @@ VERSION_RANGES = {
     'DMOG': DMOG.VERSION_RANGE,
     'PENOG': PENOG.VERSION_RANGE,
     'DMM': DMM.VERSION_RANGE,
+    'XWM': XWM.VERSION_RANGE,
     'IC': IC.VERSION_RANGE,
     'DM20': DM20.VERSION_RANGE,
     'PEN20': PEN20.VERSION_RANGE,
@@ -2275,7 +2500,7 @@ VERSION_RANGES = {
 #: layout read across (`IC` and `utilities/IC/protocol.txt`), so selecting
 #: it is how the first iC-to-iC exchange gets recorded, not a claim that
 #: the layout is settled. It also needs infrared: see `IC.DCOM_OP`.
-BATTLE_FORMATS = ('DMOG', 'PENOG', 'DMM', 'IC', 'TWIN', 'DM20', 'PEN20', 'DMX',
+BATTLE_FORMATS = ('DMOG', 'PENOG', 'DMM', 'IC', 'TWIN', 'XWM', 'DM20', 'PEN20', 'DMX',
                   'PENZ', 'DMC', 'PENC', 'DMXW')
 
 #: Device lines the protocol menu shows before they have a battle format, by
@@ -2288,7 +2513,6 @@ UPCOMING_LINES = {
     'PENPROG': 'PENPROG (Progress)',
     'PENX': 'PENX (Pendulum X)',
     'ACCEL': 'ACCEL (Digimon Accel)',
-    'XWM': 'XWM (Mini Xros Wars)',
 }
 
 #: Upcoming lines offered anyway. TWIN is the next module being worked on;
@@ -2358,6 +2582,7 @@ def versus_protocol(battle_format: str):
         'DMOG': BattleProtocol.DMOG_BS,
         'PENOG': BattleProtocol.PENOG_BS,
         'DMM': BattleProtocol.DMM_BS,
+        'XWM': BattleProtocol.XWM_BS,
         'IC': BattleProtocol.IC_BS,
         'PENC': BattleProtocol.DMC_BS,
         'DM20': BattleProtocol.DM20_BS,
@@ -2377,7 +2602,7 @@ def versus_protocol(battle_format: str):
 #: DCOM_WIRE must appear here; get_wire refuses an unknown one rather than
 #: falling back, because a wrong wire is six DMX packets at a Color device
 #: that will never answer them.
-WIRE_FORMATS = {'DMOG': DMOG, 'PENOG': PENOG, 'DMM': DMM, 'IC': IC,
+WIRE_FORMATS = {'DMOG': DMOG, 'PENOG': PENOG, 'DMM': DMM, 'XWM': XWM, 'IC': IC,
                 'DM20': DM20, 'DMX': DMX, 'PEN20': PEN20, 'DMC': DMC}
 
 #: Format names that changed. Read but never written; a module saved after
@@ -2398,7 +2623,7 @@ def canonical_format(name):
 def get_constants(protocol_name: str):
     """Constants class for a battle format name, or None if unknown."""
     return {
-        'DMOG': DMOG, 'PENOG': PENOG, 'DMM': DMM, 'IC': IC,
+        'DMOG': DMOG, 'PENOG': PENOG, 'DMM': DMM, 'XWM': XWM, 'IC': IC,
         'DM20': DM20, 'PEN20': PEN20,
         'DMX': DMX, 'PENZ': PENZ, 'DMC': DMC, 'PENC': PENC, 'DMXW': DMXW,
         'TWIN': TWIN,

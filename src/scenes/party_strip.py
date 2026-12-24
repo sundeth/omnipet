@@ -21,6 +21,8 @@ What a scene brings (one strip, no copy of this logic per scene):
     takers(chosen)  who of *chosen* takes part now (an item's takers, the
                     Digimon that can train); they are lit, the rest dimmed
     hearts(pet)     the heart fill under a Digimon, or None (optional)
+    heart_art(pet)  its module's own pictures of that meter, or None for
+                    hearts (optional; utils.art_overrides.meter_art)
     meter(pet)      instead of hearts, what goes under a Digimon: ("hearts",
                     fill), ("gauge", 0..1) or ("badge", picture), or None
     pose(pet)       frames a Digimon plays instead of its idle ones, or None
@@ -39,6 +41,7 @@ import os
 
 from core import game_globals, runtime_globals
 from ui.components.pet_selector import PetSelector
+from utils import pet_formats
 from utils.pet_utils import get_selected_pets, scene_strategy, set_scene_strategy
 
 #: Where the strip stands (1x): five pets and the mode cell fit; more scroll.
@@ -101,13 +104,15 @@ def _has(pets, pet):
 
 class PartyStrip:
     def __init__(self, takers, hearts=None, theme=None, note=None, mode_notes=None,
-                 verb="take part", rect=RECT, meter=None, pose=None, scene="training", need=True):
+                 verb="take part", rect=RECT, meter=None, pose=None, scene="training", need=True,
+                 heart_art=None):
         #: The scene whose ALL / NEED strategy the strip shows and sets
         self.scene = scene
         #: Whether the scene has the NEED mode (ONLY); a battle has not
         self.need = need
         self.takers = takers
         self.hearts = hearts
+        self.heart_art = heart_art
         self.meter = meter
         self.pose = pose
         self.theme = theme
@@ -176,7 +181,8 @@ class PartyStrip:
             selector.set_gauges({i: m[1] for i, m in meters.items() if m[0] == "gauge"})
             selector.set_badges({i: m[1] for i, m in meters.items() if m[0] == "badge"})
         elif self.hearts is not None:
-            selector.set_hearts({i: self.hearts(pet) for i, pet in enumerate(party)})
+            selector.set_hearts({i: self.hearts(pet) for i, pet in enumerate(party)},
+                                {i: self.heart_art(pet) for i, pet in enumerate(party)} if self.heart_art else None)
         if self.pose is not None:
             selector.set_poses({i: self.pose(pet) for i, pet in enumerate(party)})
         if self.theme is not None:
@@ -261,7 +267,8 @@ class PartyStrip:
         selector = self.selector
         if selector.pets:
             if selector.focused_cell == selector.mode_index:
-                selector.description = self.mode_notes.get(selector.mode, "")
+                # {one}/{many}: Digimon, Tamagotchi, DinoKun or pets (utils.pet_formats)
+                selector.description = pet_formats.worded(self.mode_notes.get(selector.mode, ""), selector.pets)
             elif 0 <= selector.focused_cell < len(selector.pets):
                 selector.description = self.pet_note(selector.pets[selector.focused_cell])
         self._tick += 1

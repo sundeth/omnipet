@@ -37,8 +37,6 @@ class LinkDialogView:
         self.picture = FormPicture(self._paint)
         self.ui_manager.add_component(self.picture)
         self.form = CodeForm(self.ui_manager, 66, 4, self._on_confirm, HINT, 158)
-        self.code_entry = self.form.entry
-        self.confirm_button = self.form.confirm
         runtime_globals.game_console.log("[LinkDialogView] UI setup complete")
 
     @staticmethod

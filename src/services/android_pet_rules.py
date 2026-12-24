@@ -10,7 +10,7 @@ android_offline.py. This is not a background service.
 from datetime import datetime
 from core import constants, pet_stats
 from utils.data_compat import availability as read_availability, get_data
-from utils import ailments, care_rules, evolution_rules, gcell_rules, lifespan_rules, sleep_rules
+from utils import ailments, burst_utils, care_rules, discipline, evolution_rules, gcell_rules, lifespan_rules, need_meters, room_temperature, sleep_rules
 
 
 class AndroidPetRules:
@@ -55,6 +55,11 @@ class AndroidPetRules:
         self.stomach = data.get("stomach")
         self.hunger_loss = data.get("hunger_loss")
         self.strength_loss = data.get("strength_loss")
+        need_meters.read_form(self, data)
+        # What makes it misbehave, and how long it stays well by itself
+        # (utils.discipline, utils.ailments)
+        discipline.read_form(self, data)
+        self.sickness_time = max(0, int(data.get("sickness_time", 0) or 0))
         self.power = data.get("power")
         # GamePet.set_data: an offline evolution takes the new form's RPM and
         # injury chance too (it kept the old form's before).
@@ -64,6 +69,11 @@ class AndroidPetRules:
         self.attribute = data.get("attribute")
         self.digisoul = data.get("digisoul", "")
         self.energy = data.get("energy")
+        # GamePet.set_data: the new form's Burst Points maximum, the BP held
+        # carried over (burst_utils.carry_over)
+        previous_bp_max = getattr(self, "burst_points", 0) or 0
+        self.burst_points = max(0, int(data.get("burst_points", 0) or 0))
+        self.bp = burst_utils.carry_over(previous_bp_max, getattr(self, "bp", None), self.burst_points)
 
         self.heal_doses = data.get("heal_doses", 1)
         self.hp = data.get("hp", 0)
@@ -74,7 +84,7 @@ class AndroidPetRules:
         self.condition_hearts_max = int(data.get("condition_hearts", 0))
         self.jogress_available = int(get_data(data, "jogress_available", 0))
 
-        # Battle-only temporary evolutions (Mode Change / Xros) and availability
+        # Battle-only temporary evolutions (Mode Change / Xros / Burst) and availability
         # ("Normal" default; "Unobtainable" / "Friend" pets aren't hatchable).
         self.temp_evolve = data.get("temporary-evolution") or []
         self.availability = read_availability(data)
@@ -111,6 +121,13 @@ class AndroidPetRules:
         # Countdown counters: start at max, tick down 1/min, trigger & reset at 0
         self._cd_hunger = self.hunger_loss or 0
         self._cd_strength = self.strength_loss or 0
+        # Thirst and Happiness clocks (GamePet; utils.need_meters)
+        need_meters.reset_form(self)
+        # Discipline, the life's mistakes and old age (utils.discipline,
+        # care_rules, lifespan_rules)
+        discipline.reset_form(self)
+        care_rules.migrate_life(self.__dict__)
+        lifespan_rules.reset(self)
         # The poop countdown runs on through an evolution (GamePet.reset_variables).
         if self._cd_poop > 0 and self.poop_timer:
             self._cd_poop = min(self._cd_poop, self.poop_timer)
@@ -122,6 +139,8 @@ class AndroidPetRules:
         self.form_minutes = 0
         self.evolution_failed = False
         self.tag_defeats = {}
+        # Meals by diet group in this form (GamePet; the `diet` routes).
+        self.diet_counts = {}
         self.special_encounter = False
         # Battles lost in a row in this form (GamePet; death_losses_in_row).
         self.losses_in_row = 0
@@ -212,6 +231,11 @@ class AndroidPetRules:
         if module.death_strength_timer > 0 and getattr(self, 'strength_empty_minutes', 0) >= module.death_strength_timer:
             result = True
             death_cause = "strength"
+        # Thirst or Happiness empty too long (GamePet; utils.need_meters)
+        meter_cause = need_meters.death_cause(self, module)
+        if meter_cause:
+            result = True
+            death_cause = meter_cause
 
         # 4. Stage IV ou V + 5+ erros após fim do tempo de evolução
         if self.stage in [4, 5] and module.death_stage45_mistake > 0 and self.mistakes >= module.death_stage45_mistake:
@@ -314,7 +338,7 @@ class AndroidPetRules:
         """GamePet._death_saved: what was killing the pet is undone, and it
         is immune for an hour."""
         cause = getattr(self, 'death_cause', '')
-        if ailments.undo(self, cause):
+        if ailments.undo(self, cause) or need_meters.undo(self, cause):
             pass
         elif cause == "hunger":
             self.care_food_mistake_timer = 0
@@ -390,13 +414,6 @@ class AndroidPetRules:
         ``digisoul_dna``, the types any of which it takes (GamePet's rule)."""
         dna_types = evolution.get("digisoul_dna")
         return isinstance(dna_types, (list, tuple)) and len(dna_types) > 0
-
-    def get_dna_total(self, dna_types=None):
-        """How many of the remembered DNA feeds are of *dna_types*."""
-        wanted = None if dna_types is None else {str(t).casefold() for t in dna_types}
-        dna = getattr(self, "dna", None)
-        return sum(1 for d in (dna if isinstance(dna, list) else [])
-                   if wanted is None or d.casefold() in wanted)
 
     def _dna_evolution_requirement_met(self, evolution):
         """A DNA route is taken when its group of types leads the DNA fed
@@ -643,6 +660,7 @@ class AndroidPetRules:
         drain = minutes_passed * evolution_rules.needs_factor(self, module)
         hunger_drain = max(drain, minutes_passed * lifespan_rules.needs_factor(self, module))
 
+        lost = 0            # points of the meters lost, for utils.discipline
         # Hunger countdown
         if self._cd_hunger > 0 and not sleeping:
             if self.overfeed_timer == 0:
@@ -650,14 +668,17 @@ class AndroidPetRules:
                 while self._cd_hunger <= 0:
                     if self.hunger > 0:
                         self.hunger -= 1
+                        lost += 1
                     else:
                         self.starvation_counter += 1
-                    self._cd_hunger += self.hunger_loss
+                        care_rules.call_again(self, module, "care_food_mistake_timer")
+                    self._cd_hunger += lifespan_rules.aged(self, self.hunger_loss)
         # Strength countdown, on a device that has the meter
         if self._cd_strength > 0 and not strength_sleeping and self.tracks_strength():
             self._cd_strength -= drain
             while self._cd_strength <= 0:
                 if self.strength > 0:
+                    lost += 1
                     # Above 4 falls to 4 at once, unless the module caps the
                     # meter itself (pet_stats.drained_strength, as GamePet).
                     self.strength = pet_stats.drained_strength(
@@ -667,7 +688,13 @@ class AndroidPetRules:
                         self._gcell_event("empty_strength")
                 else:
                     self.debilitation_counter = getattr(self, 'debilitation_counter', 0) + 1
-                self._cd_strength += self.strength_loss
+                    care_rules.call_again(self, module, "care_strength_mistake_timer")
+                self._cd_strength += lifespan_rules.aged(self, self.strength_loss)
+        # Thirst and Happiness, awake only (GamePet; utils.need_meters)
+        lost += need_meters.drain(self, module, drain, sleeping)
+        # Hearts lost make it think of misbehaving (utils.discipline)
+        if discipline.point_lost(self, module, lost):
+            self.world.log(f"{self.name} is misbehaving (Discipline {discipline.value(self)}%)")
         if self.overfeed_timer > 0:
             self.overfeed_timer -= 1
 
@@ -725,6 +752,29 @@ class AndroidPetRules:
                 if self.care_strength_mistake_timer == module.protein_care_mistake_time:
                     self.add_care_mistake("strength")
                     sound_alert = True
+
+        # Thirst and Happiness calls and empty minutes (GamePet)
+        for meter in need_meters.tick(self, module, sleeping):
+            self.add_care_mistake(meter)
+            sound_alert = True
+
+        # The room too hot or too cold (GamePet)
+        mistake, sick = room_temperature.tick(self, module, self.world.room, sleeping)
+        if mistake:
+            self.add_care_mistake("temperature")
+            sound_alert = True
+        if sick:
+            self.add_ailment("sick")
+
+        # A misbehaving call left to run out: no care mistake, but a
+        # discipline one (utils.discipline)
+        if discipline.tick(self, module, sleeping):
+            self.world.log(f"[!] {self.name} was not scolded! Discipline mistakes: {self.discipline_mistakes}")
+            sound_alert = True
+
+        # A form that falls sick by itself (sickness_time, utils.ailments)
+        if ailments.tick_sickness(self, sleeping):
+            self.add_ailment("sick")
         
         # The meters' empty minutes, for the death timers: counted while
         # awake as the calls are, paused asleep, cleared once refilled.
@@ -812,8 +862,6 @@ class AndroidPetRules:
             self.world.log(f"[Vital] {self.name} lost {vital_loss} vital values (poor condition). Total: {self.vital_values}")
 
     def add_care_mistake(self, mistake_type):
-        module = self.world.get_module(self.module)
-        
         if self.use_condition_hearts:
             if self.condition_hearts > 0:
                 self.condition_hearts -= 1
@@ -828,7 +876,9 @@ class AndroidPetRules:
         self._gcell_event("care_mistake")
 
     def need_care(self):
-        return self.stage != 0 and self.state not in ("dead","nap") and (self.hunger == 0 or self.strength_empty() or ailments.ailing(self) or self.should_sleep()) 
+        return self.stage != 0 and self.state not in ("dead","nap") and (
+            self.hunger == 0 or self.strength_empty() or ailments.ailing(self) or self.should_sleep()
+            or bool(need_meters.needed(self, self.world.get_module(self.module))))
 
     def call_sign(self):
         if self.stage == 0 or self.state in ("dead","nap"):
@@ -836,6 +886,12 @@ class AndroidPetRules:
         if self.hunger == 0 and self.care_food_mistake_timer < self.world.get_module(self.module).meat_care_mistake_time:
             return True
         elif self.strength_empty() and self.care_strength_mistake_timer < self.world.get_module(self.module).protein_care_mistake_time:
+            return True
+        elif need_meters.calling(self, self.world.get_module(self.module)):
+            return True
+        elif discipline.misbehaving(self):
+            return True
+        elif room_temperature.calling(self, self.world.get_module(self.module), self.world.room):
             return True
         elif (self.should_sleep() and self.care_sleep_mistake_timer < self.world.get_module(self.module).sleep_care_mistake_timer
               and not sleep_rules.call_held(self, self.world.get_module(self.module))):
@@ -1003,6 +1059,10 @@ class AndroidPetRules:
             return f"{blocked}={ailments.doses(self, blocked)}"
         if care_rules.burpmon(self):
             return "burpmon"
+        if discipline.misbehaving(self):
+            return "misbehaving"
+        if care_rules.sits_out(module, bool(getattr(self.world, "non_combat_battles", False))):
+            return "non-combat"
         if self.stage <= 1:
             return f"stage={self.stage}"
         if self.power <= 0:

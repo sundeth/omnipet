@@ -17,7 +17,8 @@ from core import runtime_globals
 from models.animation import PetFrame
 from training.training import Training
 from ui.ui_manager import UIManager
-from ui.minigames.shake_punch import ShakePunch
+from utils.sprite_utils import resize_pet_frame
+from ui.minigames.shake_punch import ShakePunch, training_picture
 from battle import combat_constants
 import core.constants as constants
 
@@ -109,6 +110,11 @@ class ShakeTraining(Training):
             for pet in self.pets:
                 pet.award_trophies(1)
             runtime_globals.game_console.log("[TROPHY] Shake training great score achieved! Trophy awarded.")
+
+    def charge_picture(self, pet):
+        """A Vital Bracelet Digimon trains on its card's own two drawings."""
+        picture = training_picture(pet)
+        return picture and resize_pet_frame(picture, self._pet_sprite_size)
 
     def draw_charge(self, surface):
         if self.shake_punch:

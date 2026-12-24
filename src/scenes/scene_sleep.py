@@ -19,12 +19,24 @@ asleep. Each Digimon has its own light (each is its own device's screen).
                    bedtime or wake time under them
     the switch     one switch on a wall plate (owner, 2026-11-20: two "looks
                    complicated"), for the strip's choice (ALL / ONLY / SEL,
-                   its label; ONLY = those whose bedtime is on with their
-                   lights still on, and the scene opens in it when anyone
-                   calls). It shows ON while any Digimon it acts on has its
-                   light on; a press switches them all. With the Settings
-                   bedtime (Settings > Wake / Sleep) it works for everyone,
-                   marked SETTINGS.
+                   the strip's mode cell; ONLY = those whose bedtime is on
+                   with their lights still on, and the scene opens in it
+                   when anyone calls), a light bulb over it and "Light"
+                   under the bulb (owner, 2026-12-18). It shows ON while
+                   any Digimon it acts on has its light on; a press
+                   switches them all. With the Settings bedtime (Settings >
+                   Wake / Sleep) it works for everyone, marked SETTINGS.
+    the AC         while a Digimon in the party feels the room's temperature
+                   (utils.room_temperature: the DinoKun), the room's AC on a
+                   plate of its own beside the light's (an AC unit over it,
+                   "AC"; owner, 2026-12-18: "move the AC switch to scene
+                   sleep", then "a completely separate switch, not combined
+                   with the lights"); the clock adds the room's
+                   temperature, and the sky its weather: snow while it is
+                   too cold for one of them; while too hot the sky's
+                   picture itself shimmers, as air over hot asphalt (owner,
+                   2026-12-18), its rows sliding sideways in bands, more
+                   near the ground
     the strip      a cell dark while its Digimon's light is off; Zz only
                    asleep (amber while tired, awake in the light); a fridge
                    for the frozen; under each, what the next press does to it
@@ -32,7 +44,7 @@ asleep. Each Digimon has its own light (each is its own device's screen).
 
 The scene stays open after a press; EXIT or B leaves.
 """
-import os
+import math
 import random
 import time
 from datetime import datetime
@@ -47,7 +59,7 @@ from scenes.party_strip import PartyStrip, chosen_pets
 from ui import lcd_font, pixel_art, sleep_art
 from ui.components.component import UIComponent
 from ui.scene_palette import dim, scene_palette
-from utils import sleep_rules
+from utils import pet_formats, room_temperature, sleep_rules
 from utils.asset_utils import image_load, ui_sprite_path
 from utils.module_utils import get_module
 from utils.pet_utils import scene_strategy, set_scene_strategy
@@ -69,11 +81,35 @@ DECKS = ([(x, 67) for x in range(38, 66, 3)] + [(x, 41) for x in range(46, 58, 3
 BEACONS = ((156, 0), (51, 22))
 
 CLOCK_RECT = (4, 24, 70, 38)
-#: The wall plate: one switch (owner, 2026-11-20: two "looks complicated")
-PLATE_RECT = (97, 100, 46, 70)
+#: The wall plate: one switch, the light (owner, 2026-11-20: two "looks
+#: complicated"); with a Digimon that feels the room, the AC on a plate of
+#: its own beside it (owner, 2026-12-18: "a completely separate switch").
+#: Each has its icon over its label.
+PLATE_RECT = (97, 90, 46, 80)
+LIGHT_PLATE, AC_PLATE = (64, 90, 46, 80), (130, 90, 46, 80)
+#: The switches: 0 everyone's light (the Settings bedtime), 1 the strip's
+#: choice, AC the room's AC
+AC = 2
+#: The icons over the switches (ours, 1x): a light bulb (its glass lit while
+#: the light it switches is on) and a wall AC unit (its air blue while on)
+BULB = ("..###..", ".#ggg#.", "#ggggg#", "#ggggg#", ".#ggg#.", "..#g#..", "..###..", "..###..", "...#...")
+AC_UNIT = ("###########", "#.........#", "#.#######.#", "#.........#", "###########",
+           "...........", ".a..a..a..a", "a..a..a..a.")
+GLASS_ON, GLASS_OFF = (255, 220, 120), (90, 92, 104)
+AIR = (150, 200, 255)
+#: The weather (ours): flakes on the 240 sky
+FLAKES = 36
+SNOW_DAY, SNOW_NIGHT = (255, 255, 255), (226, 238, 255)
+#: The heat shimmer: the sky's rows SHIMMER_TOP to SHIMMER_BOTTOM (1x, the
+#: bright sky and the skyline's edges; under row 100 the picture is the
+#: buildings' flat dark, where nothing would show: owner, 2026-12-19, "it
+#: should be higher"), in bands of SHIMMER_BAND rows, slide sideways up to
+#: SHIMMER_AMP px (1x) at the bottom, nothing at the top; two waves rising
+#: at their own speeds
+SHIMMER_TOP, SHIMMER_BOTTOM, SHIMMER_BAND, SHIMMER_AMP = 16, 104, 3, 2.0
 MODE_NOTES = {"all": "ALL: the switch works on everyone",
               "only": "ONLY: those whose bedtime is on, lights still on",
-              "sel": "SEL: the Digimon you pick"}
+              "sel": "SEL: the {many} you pick"}
 SHORT_NAMES = {"Renamon (X Antibody)": "Renamon X"}
 
 
@@ -171,7 +207,7 @@ def names(pets):
         return pets[0]
     if len(pets) == 2:
         return f"{pets[0]} and {pets[1]}"
-    return f"{len(pets)} Digimon"
+    return f"{len(pets)} {pet_formats.noun(pets)}"
 
 
 # ---------------------------------------------------------------- art
@@ -314,6 +350,29 @@ class SleepSky(UIComponent):
             self._key = key
             self.needs_redraw = True
 
+    def draw(self, surface, ui_local=False):
+        super().draw(surface, ui_local)
+        weather = getattr(self.scene, "weather", None)
+        if weather is not None and weather.kind == "hot" and self.cached_surface is not None:
+            self.shimmer(surface, time.monotonic())
+
+    def shimmer(self, surface, now):
+        """Too hot: the sky's picture shimmers as air over hot asphalt
+        (owner, 2026-12-18). Bands of rows are drawn again, slid sideways by
+        two waves rising at their own speeds, more near the skyline; where a
+        band slides off, the sky under it shows. A blit a moving band (Pi
+        Zero: no per-pixel work, no picture of its own)."""
+        s = self.manager.ui_scale if self.manager else 1
+        ox, oy = self.rect.topleft
+        width = self.cached_surface.get_width()
+        span = SHIMMER_BOTTOM - SHIMMER_TOP
+        for y in range(SHIMMER_TOP, SHIMMER_BOTTOM, SHIMMER_BAND):
+            depth = ((y - SHIMMER_TOP) / span) ** 0.7
+            wave = math.sin(y * 0.31 + now * 3.1) + 0.6 * math.sin(y * 0.83 - now * 1.9)
+            dx = int(round(SHIMMER_AMP * s * depth * wave / 1.6))
+            if dx:
+                surface.blit(self.cached_surface, (ox + dx, oy + y * s), (0, y * s, width, SHIMMER_BAND * s))
+
     def _owners_lit(self):
         party = game_globals.pet_list
         n = max(1, len(party))
@@ -370,7 +429,8 @@ class ClockPlate(UIComponent):
 
     def update(self):
         now = datetime.now()
-        key = (now.hour, now.minute, self._next(now), self.manager.theme if self.manager else None)
+        key = (now.hour, now.minute, self._next(now), room_reading(),
+               self.manager.theme if self.manager else None)
         if key != self._key:
             self._key = key
             self.needs_redraw = True
@@ -408,26 +468,41 @@ class ClockPlate(UIComponent):
         canvas.blit(shadow, (dx + 1, 4))
         canvas.blit(digits, (dx, 3))
         upcoming = self._next(now)
+        parts = []
         if upcoming:
             kind, hm = upcoming
-            icon = sleep_art.icon(kind)
-            label = lcd(hm, ink=(170, 180, 200))
-            tx = (w - (label.get_width() + icon.get_width() + 3)) // 2
-            canvas.blit(icon, (tx, h - 11))
-            canvas.blit(label, (tx + icon.get_width() + 3, h - 12))
+            parts.append((sleep_art.icon(kind), 1))
+            parts.append((lcd(hm, ink=(170, 180, 200)), 0))
+        reading = room_reading()
+        if reading is not None:
+            # The room's temperature (owner, 2026-12-18: "add the
+            # temperature to the existing clock"), coloured by its comfort
+            degrees, feel = reading
+            ink = {"hot": (255, 150, 110), "cold": (150, 200, 255)}.get(feel, (170, 180, 200))
+            parts.append((lcd(f"{degrees}\u00b0C", ink=ink), 0))
+        if parts:
+            gap = 3
+            width = sum(p.get_width() for p, _y in parts) + gap * (len(parts) - 1) + (3 if reading and upcoming else 0)
+            tx = (w - width) // 2
+            for k, (picture, dy) in enumerate(parts):
+                canvas.blit(picture, (tx, h - 12 + dy))
+                tx += picture.get_width() + gap + (3 if k == 1 and reading is not None else 0)
         scale = self.manager.ui_scale if self.manager else 1
         return pixel_art.upscale(canvas, scale)
 
 
 class SwitchPlate(UIComponent):
-    """The wall plate behind the rockers."""
+    """A wall plate behind a rocker: the light's (marked SETTINGS with the
+    Settings bedtime) or the AC's."""
 
-    def __init__(self, scene):
-        super().__init__(*PLATE_RECT)
+    def __init__(self, scene, rect, lights=True):
+        super().__init__(*rect)
         self.scene = scene
+        self.plate_rect = rect
+        self.lights = lights
 
     def render(self):
-        x, y, w, h = PLATE_RECT
+        x, y, w, h = self.plate_rect
         canvas = pygame.Surface((w, h), pygame.SRCALPHA)
         P = _palette(self.manager)
         pts = cut_polygon((0, 0, w, h), 5)
@@ -437,20 +512,35 @@ class SwitchPlate(UIComponent):
         pygame.draw.polygon(canvas, P["line"], pts, 1)
         canvas.fill(P["panel_shadow"], (w // 2 - 1, 4, 1, 1))          # the screws
         canvas.fill(P["panel_shadow"], (w // 2 - 1, h - 5, 1, 1))
-        if self.scene.override():
+        if self.lights and self.scene.override():
             note = lcd("SETTINGS", ink=dim(P["icon"], 0.4, P["background"]))
             canvas.blit(note, (w // 2 - note.get_width() // 2, h - 10))
         scale = self.manager.ui_scale if self.manager else 1
         return pixel_art.upscale(canvas, scale)
 
 
+def icon_picture(rows, ink, fill=None, air=None):
+    """A switch's icon at 1x: '#' in *ink*, 'g' in *fill* (left out when
+    None), 'a' in *air* (left out when None)."""
+    out = pygame.Surface((len(rows[0]), len(rows)), pygame.SRCALPHA)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            colour = {"#": ink, "g": fill, "a": air}.get(ch)
+            if colour is not None:
+                out.set_at((x, y), tuple(colour) + (255,))
+    return out
+
+
 class Rocker(UIComponent):
-    """One rocker of the plate: its label above, ON up while any Digimon it
-    acts on has its light on. A or a tap switches them."""
-    WIDTH, HEIGHT = 26, 51
+    """One rocker of the plate: its icon and label above, ON up while any
+    Digimon it acts on has its light on (the AC: while it runs). A or a tap
+    switches them."""
+    WIDTH, HEIGHT = 26, 61
+    #: The icon's row and the label's above the rocker itself
+    ICON_ROW, LABEL_ROW = 10, 11
 
     def __init__(self, scene, index, x, y):
-        super().__init__(x, y - 11, self.WIDTH, self.HEIGHT)
+        super().__init__(x, y - self.ICON_ROW - self.LABEL_ROW, self.WIDTH, self.HEIGHT)
         self.scene = scene
         self.index = index
         self.focusable = True
@@ -484,7 +574,7 @@ class Rocker(UIComponent):
         """ui.press: the rocker itself (the two halves inside its frame), not
         its label above nor the plate's border beside it."""
         scale = self.manager.ui_scale if self.manager else 1
-        return pygame.Rect(self.rect.x + 2 * scale, self.rect.y + 13 * scale,
+        return pygame.Rect(self.rect.x + 2 * scale, self.rect.y + (self.ICON_ROW + 13) * scale,
                            (self.WIDTH - 4) * scale, 36 * scale)
 
     def render(self):
@@ -495,9 +585,16 @@ class Rocker(UIComponent):
         if time.monotonic() - self.flipped_at < 0.15:
             up = not up
         focus = self.focus_visible()
-        label = lcd(self.scene.rocker_label(self.index), ink=P["highlight"] if focus else P["icon"])
-        canvas.blit(label, (w // 2 - label.get_width() // 2, 0))
-        r = pygame.Rect(0, 11, w, 40)
+        ink = P["highlight"] if focus else P["icon"]
+        running = self.scene.rocker_up(self.index)
+        if self.index == AC:
+            icon = icon_picture(AC_UNIT, ink, air=AIR if running else None)
+        else:
+            icon = icon_picture(BULB, ink, fill=GLASS_ON if running else GLASS_OFF)
+        canvas.blit(icon, (w // 2 - icon.get_width() // 2, 0))
+        label = lcd(self.scene.rocker_label(self.index), ink=ink)
+        canvas.blit(label, (w // 2 - label.get_width() // 2, self.ICON_ROW))
+        r = pygame.Rect(0, self.ICON_ROW + self.LABEL_ROW, w, 40)
         canvas.fill(P["panel_shadow"], r)
         if focus:
             pygame.draw.rect(canvas, P["highlight"], r, 1)
@@ -516,6 +613,62 @@ class Rocker(UIComponent):
         canvas.blit(off, (r.centerx - off.get_width() // 2, r.bottom - 12))
         scale = self.manager.ui_scale if self.manager else 1
         return pixel_art.upscale(canvas, scale)
+
+
+# ---------------------------------------------------------------- the room
+def room_users():
+    """The party's Digimon that feel the room's temperature."""
+    return room_temperature.feeling(game_globals.pet_list, get_module)
+
+
+def room_reading():
+    """(degrees, "hot" / "cold" / "") while anyone feels the room, else
+    None: too cold or too hot for any of them."""
+    users = room_users()
+    if not users:
+        return None
+    room = room_temperature.ensure(game_globals.room)
+    feels = {room_temperature.feels(p, get_module(p.module), room) for p in users}
+    feel = "cold" if "cold" in feels else "hot" if "hot" in feels else ""
+    return room_temperature.temperature(room), feel
+
+
+class Weather(UIComponent):
+    """The room's weather on the sky (ours): snow while it is too cold for a
+    Digimon that feels it, a heat haze rising while too hot, nothing in
+    between. Drawn as a few solid dots a frame over the sky's picture
+    (Pi Zero: no picture of its own, nothing blinking)."""
+
+    def __init__(self, scene):
+        super().__init__(0, 0, 240, 240)
+        self.scene = scene
+        self.is_dynamic = True
+        self.kind = ""
+        self._checked = -9.0
+        rng = random.Random(11)
+        # (x, y at 0 s, px a second, sway phase, size)
+        self.flakes = [(rng.uniform(0, 240), rng.uniform(0, 240), rng.uniform(10, 24), rng.uniform(0, 6.3),
+                        1 if rng.random() < 0.6 else 2) for _ in range(FLAKES)]
+
+    def update(self):
+        now = time.monotonic()
+        if now - self._checked >= 1.0:
+            self._checked = now
+            reading = room_reading()
+            self.kind = reading[1] if reading else ""
+
+    def draw(self, surface, ui_local=False):
+        # Snow only: the heat is the sky's own shimmer (SleepSky.draw)
+        if self.kind != "cold" or self.manager is None:
+            return
+        s = self.manager.ui_scale
+        ox, oy = self.rect.topleft
+        now = time.monotonic()
+        colour = SNOW_DAY if self.scene.sky.day >= 0.5 else SNOW_NIGHT
+        for x0, y0, speed, phase, size in self.flakes:
+            y = 20 + (y0 + speed * now) % 220
+            x = (x0 + 3 * math.sin(now * 0.8 + phase)) % 240
+            surface.fill(colour, (ox + int(x) * s, oy + int(y) * s, size * s, size * s))
 
 
 # ---------------------------------------------------------------- the scene
@@ -546,14 +699,28 @@ class SceneSleep(BaseScene):
         self.sky = SleepSky(self)
         self.ui_manager.add_component(self.sky)
         self.ui_manager.components.remove(self.sky)
+        # The weather over the sky, under the frame, the same way
+        self.weather = Weather(self)
+        self.ui_manager.add_component(self.weather)
+        self.ui_manager.components.remove(self.weather)
+        # The AC while anyone feels the room (utils.room_temperature)
+        self.has_ac = bool(room_users())
         self.clock = ClockPlate()
         self.ui_manager.add_component(self.clock)
-        self.plate = SwitchPlate(self)
-        self.ui_manager.add_component(self.plate)
         # One switch: the strip's choice (1), or everyone with the Settings
-        # bedtime (0)
-        x, y, w, _ = PLATE_RECT
-        self.rockers = [Rocker(self, 0 if self.override() else 1, x + w // 2 - 13, y + 14)]
+        # bedtime (0); the AC's on its own plate beside it
+        plates = [(LIGHT_PLATE if self.has_ac else PLATE_RECT, 0 if self.override() else 1)]
+        if self.has_ac:
+            plates.append((AC_PLATE, AC))
+        self.plates = []
+        self.rockers = []
+        for rect, index in plates:
+            plate = SwitchPlate(self, rect, lights=index != AC)
+            self.plates.append(plate)
+            self.ui_manager.add_component(plate)
+            x, y, w, _ = rect
+            self.rockers.append(Rocker(self, index, x + w // 2 - Rocker.WIDTH // 2,
+                                       y + 3 + Rocker.ICON_ROW + Rocker.LABEL_ROW))
         for rocker in self.rockers:
             self.ui_manager.add_component(rocker)
         self.strip = PartyStrip(takers=self._takers, meter=lambda pet: None, pose=self._pose,
@@ -585,19 +752,39 @@ class SceneSleep(BaseScene):
         return self._takers(chosen_pets())
 
     def rocker_up(self, index):
+        if index == AC:
+            return bool(room_temperature.ensure(game_globals.room)["ac"])
         return any(outcome(p, True) != sleep_rules.NONE for p in self.targets(index))
 
-    def rocker_label(self, index):
-        if index == 0:
-            return "ALL"
-        return {"all": "ALL", "only": "ONLY", "sel": "SEL"}.get(self.strip.mode() if self.strip else "all", "ALL")
+    @staticmethod
+    def rocker_label(index):
+        """Under the icon, what the switch is (owner, 2026-12-18: "the text
+        under the light bulb could be just Light"; the strip's mode cell
+        says ALL / ONLY / SEL, the clock the room's temperature)."""
+        return "AC" if index == AC else "Light"
 
     def active_rocker(self):
         """The switch whose press the strip previews."""
         return self.rockers[0].index
 
     # ------------------------------------------------------------ pressing
+    def press_ac(self):
+        """The AC on or off (utils.room_temperature); off while too cold, the
+        room is back at its 25 at once."""
+        room = room_temperature.ensure(game_globals.room)
+        reading = room_reading()
+        room_temperature.set_ac(room, not room["ac"], reading[1] if reading else "")
+        runtime_globals.game_sound.play("menu")
+        for rocker in self.rockers:
+            if rocker.index == AC:
+                rocker.flipped_at = time.monotonic()
+        runtime_globals.game_console.log(
+            "[SceneSleep] AC %s at %s" % ("on" if room["ac"] else "off", room_temperature.text(room, "")))
+
     def press(self, index):
+        if index == AC:
+            self.press_ac()
+            return
         pets = self.targets(index)
         off = self.rocker_up(index)
         done = []
@@ -621,6 +808,15 @@ class SceneSleep(BaseScene):
 
     def summary(self, index):
         """The bar's line for a rocker: what its press would do."""
+        if index == AC:
+            reading = room_reading()
+            now = "" if reading is None else " (%dC%s)" % (
+                reading[0], {"hot": ", too hot", "cold": ", too cold"}.get(reading[1], ""))
+            if self.rocker_up(AC):
+                if reading is not None and reading[1] == "cold":
+                    return "AC off: the room goes back to %dC%s" % (room_temperature.START, now)
+                return "AC off: the room warms up by itself" + now
+            return "AC on: a degree cooler every %d minutes%s" % (room_temperature.AC_MINUTES, now)
         off = self.rocker_up(index)
         groups = {}
         for pet in self.targets(index):
@@ -735,12 +931,14 @@ class SceneSleep(BaseScene):
             self.strip.update()
             self._dress_strip_if_changed()
         self.sky.update()
+        self.weather.update()
         super().update()
 
     def draw(self, surface: pygame.Surface) -> None:
         surface.fill((0, 0, 0))
         self.window_background.draw(surface)
         self.sky.draw(surface)
+        self.weather.draw(surface)
         self.ui_manager.draw(surface)
 
     def _dress_strip_if_changed(self):

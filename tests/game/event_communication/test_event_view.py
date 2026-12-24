@@ -35,9 +35,12 @@ MODULES = os.path.join(REPO_ROOT, "modules")
 E1_TWIN = ("C037 1C47 2C17 D00F F003 083C 3440 647E 643F 0F1F 0919 053E 2920 "
            "C23F 0C14 040C 1206 E219 5529 7F3F").split()
 E1_LINE = " ".join(f"r:{theirs} s:0000" for theirs in E1_TWIN)
-#: The same R answering an Event we start (its flags 00).
-ANSWER_LINE = " ".join(f"s:0000 r:{theirs}"
-                       for theirs in ["0037", "0C47", "2C17", "E00F"] + E1_TWIN[4:])
+#: The same R answering an Event we start (its flags 00): ours is the
+#: starter code the L pet's START sends (the list's Revolution Meat), as the
+#: adapter logs it; who started is read off both P1s (2026-12-04).
+ANSWER_LINE = " ".join(f"s:{ours} r:{theirs}" for ours, theirs in zip(
+    ["C007", "0607", "0007", "A00F"] + ["0000"] * 16,
+    ["0037", "0C47", "2C17", "E00F"] + E1_TWIN[4:]))
 
 
 class FakePort:
@@ -185,13 +188,12 @@ class TwinEventView(unittest.TestCase):
     def test_no_old_widgets(self):
         """code_audit Q2: the Event view and the link with a real Twin are on
         the reworked frame, none of the 1.0 screen's widgets left."""
+        # (Its Labels and VersusDisplay are gone from the game: 2026-11-29)
         from ui.components.button import Button
-        from ui.components.label import Label
         from ui.components.pet_selector import PetSelector
-        from ui.components.versus_display import VersusDisplay
         game, view = self.open_event()
         self.assertTrue(game.scene.framed())
-        old = (Button, Label, PetSelector, VersusDisplay)
+        old = (Button, PetSelector)
         self.assertEqual([c for c in game.scene.ui_manager.components if type(c) in old], [])
         self.play(game, view)
         self.assertEqual([c for c in game.scene.ui_manager.components if type(c) in old], [])
@@ -239,8 +241,10 @@ class TwinEventView(unittest.TestCase):
                          [1, 1, 3, 3, 2])
         bomb, timer = view._feed("Bomb"), view._feed("Timer")
         self.assertEqual(len(bomb["hit"]), 1, "the Bomb explodes")
-        self.assertEqual(len(bomb["after"]), 1, "the flat shape is left after it")
+        self.assertNotIn("after", bomb, "no flat shape: then its LOSE frame (owner, 2026-12-06)")
         self.assertEqual(len(timer["drop"]), 3, "Clockmon brings the Timer")
+        banana = view._feed("Banana")
+        self.assertEqual((banana["kind"], len(banana["slip"])), ("slip", 1), "the Digimon slips on the Banana")
         for name in ("Apple", "Medicine", "Cake"):
             self.assertEqual(len(view._feed(name)["eat"]), 4, f"the {name} is eaten down")
         gift = view._props["gift"]
@@ -296,8 +300,91 @@ class TwinEventView(unittest.TestCase):
         view._draw_pet = spy
         self.env.frames(game, 1)
         bombed, fed = view.group
-        self.assertNotEqual(frames[id(bombed)], PetFrame.HAPPY.value)
+        self.assertEqual(frames[id(bombed)], PetFrame.LOSE.value, "after the explosion: its LOSE frame")
         self.assertEqual(frames[id(fed)], PetFrame.HAPPY.value)
+
+    def test_a_feed_applies_its_stat_at_once_not_weight(self):
+        """Owner, 2026-12-06, on the devices: the Event "does apply the food
+        effect for the main stat", never the weight: the Apple's Hunger +2
+        and the Medicine's Strength -5 now, their weight when fed."""
+        from utils import event_communication as ec
+        a, b = self.twins
+        a.hunger, a.weight = 0, 30
+        b.strength, b.weight = 10, 30
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Apple", "Medicine")))
+        self.play(game, view)
+        self.assertEqual((a.hunger, a.weight), (2, 30), "the Apple: Hunger +2, no weight")
+        self.assertEqual((b.strength, b.weight), (5, 30), "the Medicine: Strength -5, no weight")
+
+    def test_a_pet_the_event_makes_burpmon_slips_as_it_was(self):
+        """Owner, 2026-12-06 (video): the Digimon slips on the Banana in its
+        own form; the change to Burpmon (shake and smoke) plays afterwards on
+        the main screen, so the Event draws the form the pet left."""
+        from utils import event_communication as ec
+        burpmon, other = self.twins
+        burpmon.weight = other.weight = 30
+        burpmon.become_burpmon()
+        self.rg.burpmon_changes.clear()                  # its own change is not this test's
+        self.addCleanup(self.rg.burpmon_changes.clear)
+        before = list(self.rg.pet_sprites[other])
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Banana", "Banana")))
+        self.assertTrue(other.burpmon_active, "the Event made it Burpmon")
+        self.assertIn(other, self.rg.burpmon_changes, "its change waits for the main screen")
+        self.assertIsNot(self.rg.pet_sprites[other][0], before[0], "its sprites are Burpmon's now")
+        self.assertIs(view._pet_frame(other, 0, False), before[0], "drawn as it was")
+        right = view._pet_frame(other, 0, True)
+        self.assertIsNotNone(right)
+        self.assertEqual(right.get_size(), before[0].get_size())
+        self.assertIsNot(right, before[0], "facing right: mirrored")
+        self.play(game, view)
+        self.assertEqual(self.errors(), [])
+
+    def test_the_banana_slips(self):
+        """Owner, 2026-12-04 (video and dot captures): the Digimon comes in,
+        the Banana comes in, the Digimon slips on it (its EAT2 turned over)
+        and lies in NAP1; the same scene as when it is fed (ui.item_scenes)."""
+        from core import constants
+        from models.animation import PetFrame
+        from utils import event_communication as ec
+        # With the Bomb, whose scene is longer: the Banana's Digimon is back
+        # on its feet before the result
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Banana", "Bomb")))
+        slipping = view.group[0]
+        asked = []
+        real = view._pet_frame
+
+        def spy(pet, frame, facing_right):
+            if pet is slipping:
+                asked.append(frame)
+            return real(pet, frame, facing_right)
+        view._pet_frame = spy
+        seen = {}
+        for seconds in (0.3, 1.5, 3.0, 5.0, 6.9):
+            del asked[:]
+            view.phase, view.timer = "show", int(seconds * constants.FRAME_RATE)
+            self.env.frames(game, 1)
+            seen[seconds] = set(asked)
+        self.assertTrue(seen[1.5] & {PetFrame.IDLE1.value, PetFrame.IDLE2.value})
+        self.assertEqual(seen[3.0], {PetFrame.EAT2.value}, "turned over")
+        self.assertEqual(seen[5.0], {PetFrame.NAP1.value}, "lying down")
+        idle = {PetFrame.IDLE1.value, PetFrame.IDLE2.value}
+        self.assertEqual(view.phase, "show")
+        self.assertTrue(seen[6.9] and seen[6.9] <= idle, "back on its feet once it is over")
+        self.assertEqual(self.errors(), [])
+
+    def test_the_banana_sounds_as_it_falls(self):
+        """Owner, 2026-12-05: the Banana's animation "is great, but missing
+        sound": its slip sounds 0.1 s after the fall's first picture (his
+        video), not as the outcome starts."""
+        from core import constants
+        from utils import event_communication as ec
+        game, view = self.open_event(roll=ec.EventResult("item", True, items=("Banana", "Banana")))
+        view.phase, view.timer = "show", 0
+        del self.env.sounds[:]
+        self.env.frames(game, int(2.7 * constants.FRAME_RATE))
+        self.assertNotIn("twin_event_slip", self.env.sounds, "before the fall")
+        self.env.frames(game, int(0.4 * constants.FRAME_RATE))
+        self.assertEqual(self.env.sounds.count("twin_event_slip"), 1, "once, both slipping")
 
     def test_three_twins_link_together(self):
         """Owner, 2026-11-06: every Twin in the party takes part; the extra

@@ -37,7 +37,9 @@ row; ``slide(direction)`` slides the next content in (set it after);
 ``decor(canvas, x, ms)`` paints moving pictures under the tiles (a header),
 repainted when ``decor_key(ms)`` changes; ``set_layout(rects,
 scroll_area)`` lets the layout run below the grid: the tiles show only in
-that area, which scrolls to keep the cursor's tile whole.
+that area, which scrolls to keep the cursor's tile whole (``scroll_span()``
+for a scroll bar). ``tile_swell``: a press's swell for small tiles (the
+Debug scene's, a row of text high).
 Starting flashes and swells the tile before ``on_start(card)``;
 ``on_change(card)`` follows every move of the cursor and ``on_page(page,
 pages)`` every page.
@@ -46,8 +48,6 @@ Drawn at 1x and scaled whole, opaque, dynamic: rendered only when something
 moved (the cursor's slide, a page sliding in, the tiles popping in, the
 lifted tile's bob).
 """
-import math
-
 import pygame
 
 from ui.components.component import UIComponent
@@ -125,7 +125,6 @@ class MinigameGrid(Grid):
 
     def __init__(self, x, y, width, height):
         super().__init__(x, y, width, height, rows=self.ROWS, columns=self.COLUMNS)
-        self.cell_padding = self.PADDING
         self.cell_width = (width - self.PADDING * (self.COLUMNS + 1)) // self.COLUMNS
         self.cell_height = (height - self.PIPS - self.PADDING * (self.ROWS + 1)) // self.ROWS
         self.is_dynamic = True
@@ -163,6 +162,10 @@ class MinigameGrid(Grid):
         #: cursor moves (touch, owner 2026-11-18)
         self._free_scroll = False
         self._drag_scroll = None        # the scroll when a drag along it began
+        #: How far an enabled tile swells when pressed (1x): a tile's; opt-in
+        #: a small button's (ui.press.SWELL) for tiles a row of text high
+        #: (the Debug scene's)
+        self.tile_swell = press.TILE_SWELL
 
     # ------------------------------------------------------------ layout
     def set_layout(self, rects, scroll_area=None):
@@ -222,6 +225,13 @@ class MinigameGrid(Grid):
             return 0.0
         return float(max(0, max(r.bottom for r in self._layout) - area.bottom))
 
+    def scroll_span(self):
+        """(how far the layout is scrolled, how far it can scroll, the scroll
+        area) for a scroll bar (1x), or None without a scroll area."""
+        if self._scroll_area is None:
+            return None
+        return self._scroll, self._max_scroll(), pygame.Rect(self._scroll_area)
+
     def scroll_marks(self):
         """(rows above, rows below) hidden by the scroll area."""
         area = self._scroll_area
@@ -279,7 +289,7 @@ class MinigameGrid(Grid):
 
     # ------------------------------------------------------------ cards
     def set_cards(self, cards, index=0):
-        self.set_items([GridItem(card.art, "", card) for card in cards])
+        self.set_items([GridItem(card) for card in cards])
         self._cache = {}
         index = max(0, min(index, len(cards) - 1)) if cards else 0
         self.current_page = index // self.items_per_page
@@ -298,7 +308,6 @@ class MinigameGrid(Grid):
         for item in self.items:
             if item.data.key == card.key:
                 item.data = card
-                item.sprite = card.art
                 self._cache = {k: v for k, v in self._cache.items()
                                if not (isinstance(k, tuple) and len(k) > 1 and k[1] == card.key)}
                 self._render_key = None
@@ -543,6 +552,13 @@ class MinigameGrid(Grid):
             if pos:
                 dx = self._local(pos)[0] - self._drag[0]
                 dy = self._local(pos)[1] - self._drag[1]
+                if max(abs(dx), abs(dy)) < self.cell_width / 4:
+                    # A tap whose finger slid a little (past the input
+                    # manager's few pixels) before it lifted: the tap, on the
+                    # tile where it lifted (2026-12-21: such a tap started
+                    # nothing; tests/game/training/test_minigame_input_modes.py)
+                    self._drag = None
+                    return self.handle_mouse_click(pos)
                 if self.on_turn is not None and abs(dy) > abs(dx) and abs(dy) >= 20:
                     # The tabs: an upright swipe goes along the rows
                     self.move_cursor(0, -1 if dy > 0 else 1)
@@ -719,7 +735,7 @@ class MinigameGrid(Grid):
                   dim(palette["panel_shadow"], 0.45, (0, 0, 0)))
         # The press (ui.press): a flash, once, and a swell
         phase = min(1.0, self._launch / self.LAUNCH_FRAMES) if launching else None
-        swell = press.swell(phase, press.TILE_SWELL)
+        swell = press.swell(phase, self.tile_swell)
         plate_rect = rect.inflate(2 * swell, 2 * swell)
         if card.plate is None:
             canvas.blit(self._plate(plate_rect.w, plate_rect.h, colors), plate_rect.topleft)

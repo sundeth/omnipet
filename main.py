@@ -30,8 +30,14 @@ if __name__ == "__main__":
 # Add src directory to Python path so internal imports (core, components, scenes, vpet) resolve
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
+# A downloaded update is installed before anything else of src/ is imported
+# (core/update_apply.py; omnipet.pygame and main_nuitka.py do the same).
+from core import update_apply
+if __name__ == "__main__":
+    update_apply.at_start()
+
 from vpet import VirtualPetGame
-from core import constants, game_globals, runtime_globals
+from core import game_globals, runtime_globals
 from core.version import VERSION
 from utils.document_utils import build_module_documentation
 
@@ -184,10 +190,10 @@ def setup_display():
 
     if fullscreen_requested:
         screen_mode = pygame.FULLSCREEN | pygame.DOUBLEBUF
-        print(f"[Display] Running in fullscreen mode")
+        print("[Display] Running in fullscreen mode")
     else:
         screen_mode = 0
-        print(f"[Display] Running in windowed mode")
+        print("[Display] Running in windowed mode")
 
     bit_depth = 32 if IS_PYGAME2 else 16
 
@@ -249,7 +255,7 @@ def main():
     
     # Setup pygame and display
     setup_pygame()
-    screen, screen_width, screen_height = setup_display()
+    setup_display()
     
     # Initialize and run the game
     try:
@@ -289,6 +295,7 @@ def main():
                 from utils import display_utils
                 game.draw(runtime_globals.render_surface, clock)
                 display_utils.present()
+                update_apply.frame_ok()
                 
                 # Maintain framerate
                 clock.tick(game_globals.configuration.frame_rate)
@@ -299,6 +306,7 @@ def main():
                 # Continue running to allow recovery
                 pass
         
+        update_apply.closed()
         print("[Game] Shutting down...")
         
     except Exception as e:
@@ -308,6 +316,8 @@ def main():
     finally:
         pygame.quit()
         print("[Game] Goodbye!")
+
+    update_apply.restart_if_wanted()
 
 
 if __name__ == "__main__":

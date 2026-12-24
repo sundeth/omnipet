@@ -9,12 +9,16 @@ CoreScreen builds the old view (its *core*) on a ProxyUI, reads its state
 and draws its own screen on the frame, and turns its own tiles into the
 core's actions.
 
-ProxyUI is the UI manager the core is given: the core's own widgets are kept
-there and never drawn (its labels' text and its buttons' state are read
-from them); while the charge minigame runs (``forwarding()``) everything
-goes to the real UI manager, so the minigame's own touch buttons work. Its
-``change_view`` calls are routed by the Battle scene (scene_battle:
-the old names land on the reworked screens).
+The cores draw nothing: what a screen reads of them (a status line,
+whether START is offered) they hold in ``connect_views.Line``s, read with
+text_of / shown / enabled; their 1.0 labels, menus and buttons, built and
+never shown, went on 2026-11-29.
+
+ProxyUI is the UI manager the core is given: while the charge minigame runs
+(``forwarding()``) what is added goes to the real UI manager, so the
+minigame's own touch buttons work; anything added otherwise is kept on the
+proxy and never drawn. Its ``change_view`` calls are routed by the Battle
+scene (scene_battle: the old names land on the reworked screens).
 """
 
 from core import runtime_globals
@@ -29,7 +33,6 @@ class ProxyUI:
         self._real = real
         self._forwarding = forwarding
         self.components = []
-        self.active_menu = None
 
     def add_component(self, component):
         if self._forwarding():
@@ -49,15 +52,12 @@ class ProxyUI:
             return self._real.set_focused_component(component)
         return True
 
-    def set_active_menu(self, menu):
-        self.active_menu = menu
-
     def __getattr__(self, name):
         return getattr(self._real, name)
 
 
 def text_of(component):
-    """A core widget's text ("" when there is none)."""
+    """A core's line's text ("" when there is none)."""
     if component is None:
         return ""
     for attr in ("text", "_text", "label"):

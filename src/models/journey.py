@@ -21,7 +21,6 @@ from typing import List, Optional
 FORMAT = 2
 JOURNEY_TYPES = ("adventure", "event", "special")
 STYLES = ("Area Selection", "Next and Reset", "Random")
-PRIZE_TYPES = ("item", "currency", "unlock", "card_pack")
 #: Ids of the journeys a converted 1.0 battle.json gets.
 LEGACY_ADVENTURE, LEGACY_SPECIAL = "adventure", "special"
 
@@ -35,6 +34,18 @@ def _int(value, default=0):
 
 def _opt_int(value):
     return None if value is None or value == "" else _int(value, None)
+
+
+def _weight(value, default=1.0):
+    """An area's draw weight: a number of 0 or more (absent or unreadable:
+    *default*)."""
+    if value is None or value == "" or isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0.0, number) if number == number else default
 
 
 @dataclass
@@ -160,6 +171,10 @@ class Area:
     background: str = ""
     currency: str = ""
     entry_cost: int = 0
+    #: A Random journey's draw: each battle round of the area is drawn with
+    #: this weight, relative to the other areas' (1: all equal, as before;
+    #: 0: never drawn). Other styles ignore it.
+    weight: float = 1.0
     rounds: List[Round] = field(default_factory=list)
 
     @classmethod
@@ -168,6 +183,7 @@ class Area:
                    icon=str(data.get("icon") or ""), unlock=str(data.get("unlock") or ""),
                    background=str(data.get("background") or ""),
                    currency=str(data.get("currency") or ""), entry_cost=max(0, _int(data.get("entry_cost"))),
+                   weight=_weight(data.get("weight")),
                    rounds=[Round.from_dict(r) for r in data.get("rounds") or [] if isinstance(r, dict)])
 
     def to_dict(self):
@@ -178,6 +194,8 @@ class Area:
         if self.entry_cost:
             out["currency"] = self.currency
             out["entry_cost"] = self.entry_cost
+        if self.weight != 1:
+            out["weight"] = int(self.weight) if float(self.weight).is_integer() else self.weight
         out["rounds"] = [r.to_dict() for r in self.rounds]
         return out
 
@@ -308,14 +326,6 @@ class Journey:
         """{area: how many rounds} (feeding stops included)."""
         return {a.area: len(a.rounds) for a in self.areas}
 
-    def available_area_rounds(self) -> dict:
-        """{area: [round numbers]}."""
-        return {a.area: [r.round for r in a.rounds] for a in self.areas}
-
-    def is_valid(self, area, number) -> bool:
-        r = self.round_at(area, number)
-        return r is not None and not r.feeding
-
     def boss_round(self, area):
         """The area's boss round number, or None."""
         a = self.area_at(area)
@@ -332,6 +342,20 @@ class Journey:
     def friend_rounds(self):
         """[(area, round, RoundPet)] of its friend-marked pets."""
         return [(a.area, r.round, p) for a in self.areas for r in a.rounds for p in r.pets if p.friend]
+
+    def random_spot(self, rng=random):
+        """(area, round) a Random journey starts on: one of its battle rounds
+        (feeding stops left out), each drawn with its area's `weight`
+        (all 1: equal odds); None when there is none to draw."""
+        spots, weights = [], []
+        for a in self.areas:
+            for r in a.rounds:
+                if not r.feeding and a.weight > 0:
+                    spots.append((a.area, r.round))
+                    weights.append(a.weight)
+        if not spots:
+            return None
+        return rng.choices(spots, weights=weights)[0]
 
 
 # ----------------------------------------------------------------------

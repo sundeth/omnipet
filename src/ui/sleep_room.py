@@ -189,7 +189,9 @@ def draw_bed(surface):
     phase = int(now * 2) % 2
     frames = [_nap_frame(p, (phase + k) % 2) for k, p in enumerate(bed)]
     sleep_art.draw_bed(surface, rect.topleft, frames, [sleep_art.is_dot(p) for p in bed], size)
-    overlay = runtime_globals.misc_sprites.get("Sleep%d" % (phase + 1))
+    # The first sleeper's module's Zz (utils.art_overrides)
+    from utils import art_overrides
+    overlay = art_overrides.pet_frame("sleep", bed[0], phase)
     if overlay is not None:
         from models.game_pet import _overlay_at
         overlay = _overlay_at(overlay, size // 2)
@@ -217,7 +219,7 @@ def draw_pet(surface, pet):
         if pet.direction == 1:
             from utils.sprite_utils import right_facing
             frame = right_facing(frame, runtime_globals.pet_sprites_right.get(pet))
-        surface.blit(sleep_art.darkened(frame), (pet.x, pet.y))
+        surface.blit(sleep_art.darkened(frame), pet.place(frame))
         return True
     return False
 

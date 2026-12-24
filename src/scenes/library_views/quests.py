@@ -76,7 +76,6 @@ class QuestPane(Pane):
             return
         self.focus = min(self.focus, len(quests) - 1)
         quest = quests[self.focus]
-        self.press_t = self.t
         self.busy()
         state = quest_state(quest)
         if state == "claim":

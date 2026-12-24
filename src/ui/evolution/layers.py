@@ -19,8 +19,8 @@ pointed to (utilities/claude/docs/evolution-cutscene.md):
 and the styles' (cutscene.STYLES): NightSky (a night evolution), DaySky (a
 day evolution), Rays
 (light from above: holy), Flames (dark fire along the floor: a Demon Lord),
-Static (a virus's noise), x_stroke (the DigiXros X, a brush stroke as the
-Xros Wars devices draw it) and curtains (the devices' reveal).
+Static (a virus's noise) and x_stroke (the DigiXros X, a brush stroke as the
+Xros Wars devices draw it).
 
 Each is built for one layout (render size) and draws with fills, pygame.draw
 lines and colour-keyed RLE blits only; where something is is a function of
@@ -513,15 +513,6 @@ def x_stroke(surface, start, end, width, colour, p):
         left.append((x + nx * half, y + ny * half))
         right.append((x - nx * half, y - ny * half))
     pygame.draw.polygon(surface, colour, left + right[::-1])
-
-
-def curtains(surface, rect, colour, p):
-    """The devices' reveal: two curtains over *rect* parting from its middle,
-    the upper rising and the lower dropping, *p* of the way open."""
-    shown = int(rect.h // 2 * (1 - clamp01(p)))
-    if shown > 0:
-        surface.fill(colour, (rect.x, rect.y, rect.w, shown))
-        surface.fill(colour, (rect.x, rect.bottom - shown, rect.w, shown))
 
 
 def iris_close(surface, centre, radius, colour):

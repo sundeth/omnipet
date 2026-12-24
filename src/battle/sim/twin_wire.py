@@ -46,8 +46,10 @@ and the hit, from every capture"):
               INFERENCE: the lowest reading taken to be 0 arrows, as the
               Vegiemon's was); a species never read takes 8 x nhoko's 強さ
               (INFERENCE: the eleven read average 7.99 a point)
-    hunger    an empty Hunger meter sends 0 (INFERENCE: the only way any
-              reading is 00; a Nyaromon went 00 -> 16 across a Meat Event)
+    hunger    does not count: MEASURED 2026-11-26 (877), a ZeedGarurumon with
+              an empty Hunger meter sent DE, its byte at 3 arrows. (The old
+              INFERENCE, empty Hunger sends 0, is wrong; what made the 00s on
+              record, a Nyaromon's and two Agumon Events', is unread.)
     attribute +10 to the opener's chance with the advantage, -10 against
               (INFERENCE: the Digimon Mini's measured rule, which the four
               Twin-against-Twin battles on record cannot decide)
@@ -64,6 +66,14 @@ adapter cycles (about 5 s apart) where real turns came 8.1 s or more apart;
 read as one turn sent twice, every battle on record fits 6 HP and damage
 1/2/3/4. An identical packet from the Twin sooner than ``MIN_TURN_GAP``
 after the last is that turn again.
+
+**Panic** (captured 2026-12-07; ``panic_chance``, ``PANIC_BIT``): a hit
+that leaves a side standing may leave it in Panic for the next turn, more
+often the stronger the hitter's shot. That turn's charge is the escape:
+4 arrows escape it, and the side fires a Hyper that lands while the other's
+shot misses; fewer, and it fires nothing and is hit. Its packet that turn
+carries bit 3 and a Hyper (escaped) or a Single (not), and that decides the
+turn's hit, the opener's roll included (TWIN_RESEARCH "Panic, captured").
 """
 from dataclasses import dataclass
 
@@ -82,6 +92,10 @@ L_BIT = 0x2
 #: A turn value's bits.
 SHOT_MASK = 0x3
 HIT_BIT = 0x4
+#: Set on a turn played in Panic (2026-12-07: 3 of the R's 57 turns, the
+#: three the owner saw it panic, and no other; TWIN_RESEARCH "Panic,
+#: captured"). INFERENCE, strong.
+PANIC_BIT = 0x8
 
 SINGLE, SUPER, DOUBLE, HYPER = range(4)
 SHOTS = ("Single", "Super", "Double", "Hyper")
@@ -107,13 +121,13 @@ SPECIES = {
     4: ("Gaomon", "Da"),            # READ (505, E5)
     5: ("Guilmon", "Vi"),           # READ (509)
     6: ("Gabumon", "Da"),           # READ (508, the 11-04 battles)
-    7: ("Gotsumon", "Da"),
+    7: ("Gotsumon", "Da"),          # READ (882)
     8: ("Agumon Expert", "Va"),     # READ (525)
     9: ("GeoGreymon", "Va"),
     10: ("Gaogamon", "Da"),
     11: ("Growlmon", "Vi"),         # READ (534, 865-868)
-    12: ("Garurumon", "Va"),
-    13: ("Flymon", "Vi"),           # READ (510)
+    12: ("Garurumon", "Va"),        # READ (883)
+    13: ("Flymon", "Vi"),           # READ (510, 884)
     14: ("Kokatorimon", "Da"),
     15: ("Vegiemon", "Vi"),         # READ (527-533; owner, 2026-11-23)
     16: ("Wizardmon", "Da"),
@@ -121,7 +135,7 @@ SPECIES = {
     18: ("MachGaogamon", "Da"),
     19: ("WarGrowlmon", "Vi"),       # READ (871)
     20: ("WereGarurumon", "Va"),
-    21: ("Scorpiomon", "Da"),
+    21: ("Scorpiomon", "Da"),       # READ (886)
     22: ("Digitamamon", "Da"),
     23: ("Piximon", "Da"),           # READ (863, 864, 869, 870)
     24: ("ShineGreymon", "Va"),
@@ -131,20 +145,20 @@ SPECIES = {
     28: ("Puppetmon", "Vi"),         # READ (513, 514)
     29: ("Minervamon", "Vi"),
     30: ("VictoryGreymon", "Va"),
-    31: ("ZeedGarurumon", "Da"),
+    31: ("ZeedGarurumon", "Da"),    # READ (872-877)
 }
 NUMBERS = {name: number for number, (name, _attribute) in SPECIES.items()}
 #: P3 as each species sent it. A species not read sends the DigiROM list's
 #: 0007, which the Twin answers (its starter codes).
-P3_BY_SPECIES = {2: "7007", 3: "2C17", 4: "1507", 5: "44A7", 6: "29F7",
-                 8: "2C17", 11: "2C27", 13: "7C37", 15: "1837", 19: "2D27", 23: "35F7",
-                 28: "4087"}
+P3_BY_SPECIES = {2: "7007", 3: "2C17", 4: "1507", 5: "44A7", 6: "29F7", 7: "4057",
+                 8: "2C17", 11: "2C27", 12: "4C27", 13: "7C37", 15: "1837", 19: "2D27",
+                 21: "75B7", 23: "35F7", 28: "4087", 31: "5547"}
 DEFAULT_P3 = "0007"
 
 # --------------------------------------------------------------- the power
 #: Each species' battle power with no Strength arrow: the lowest byte it sent
-#: (2026-11-24). MEASURED for Vegiemon (527, at 0 arrows); INFERENCE for the
-#: rest, whose lowest reading is taken to be 0 arrows. Every reading on
+#: (2026-11-24). MEASURED for Vegiemon (527, at 0 arrows) and those below;
+#: INFERENCE for the rest, whose lowest reading is taken to be 0 arrows. Every reading on
 #: record is one of these plus 0, 4, 8 or 12, or 00 (an empty Hunger meter):
 #: Nyaromon 0E (506, 507), 16 (+8, BladeSabre's), 00; Agumon 24 (B1,
 #: BladeSabre's), 00 (E1, E2); Gaomon 24 (505, E5, BladeSabre's); Guilmon 14
@@ -154,8 +168,24 @@ DEFAULT_P3 = "0007"
 #: 7E (871), less than an hour after the owner read its Growlmon at four
 #: arrows (2026-11-24 log), so its base is 7E - 12 = 114 (INFERENCE: Strength
 #: carries over the evolution, the Mini's rule; 8 x its 強さ 14 is 112).
-BASE_POWER = {2: 0x0E, 3: 0x24, 4: 0x24, 5: 0x14, 6: 0x14, 8: 0x19, 11: 0x32,
-              13: 0x3A, 15: 0x2A, 19: 114, 23: 0x70, 28: 0xB2}
+#: ZeedGarurumon MEASURED at 0 arrows (872, 2026-11-26): D2, then D6, DA, DE
+#: and DE again at 1-4 arrows (873-876), the Vegiemon's +4 an arrow; 8 x its
+#: 強さ 24 would be 192, 18 short, as Puppetmon's B2 is of 160.
+#: MEASURED at 0 arrows 2026-12-12: Nyaromon 0A on the L and the R (879,
+#: 880), so its 0E was one arrow and BladeSabre's 16 three; Gabumon 14 (881);
+#: Gotsumon 10 (882, first read). MEASURED since, arrows stated (2026-12-14 to
+#: 12-18): Garurumon 32 at 0 (883) and Flymon 2E at 0 (884), so the 3A of 510
+#: was three arrows; Agumon 24 at a full meter (887), so its base is 18, as
+#: every 24 on record followed a Punching bag Event that set Strength to MAX.
+#: By the mirror rule (an R species and the L one on its slot share a base:
+#: Guilmon/Gabumon and Growlmon/Garurumon read equal; INFERENCE): Gaomon 18
+#: (Agumon's; its own 24 followed the same Event), WereGarurumon 72
+#: (WarGrowlmon's) and VictoryGreymon D2 (ZeedGarurumon's). Scorpiomon sent 6A
+#: once (886), its arrows not noted and 8-10 over its stage's line as Flymon's
+#: 3A was: left to the rule below until one is read with its arrows.
+BASE_POWER = {2: 0x0A, 3: 0x18, 4: 0x18, 5: 0x14, 6: 0x14, 7: 0x10, 8: 0x19, 11: 0x32,
+              12: 0x32, 13: 0x2E, 15: 0x2A, 19: 114, 20: 114, 23: 0x70, 28: 0xB2,
+              30: 0xD2, 31: 0xD2}
 #: A species never read: this many a point of nhoko's 強さ (INFERENCE: the
 #: eleven read on 2026-11-24 sent 591 at base over 74 points of 強さ, 7.99 a
 #: point; WarGrowlmon, read later, 114 for 14). The
@@ -172,6 +202,40 @@ STRENGTH_MAX = 15
 STRENGTH_PER_ARROW = 4
 POWER_PER_ARROW = 4
 PAYING_ARROWS = 3
+
+# --------------------------------------------------------------- Panic
+#: **Panic.** nhoko's guide: after the enemy's attack lands a Twin now and
+#: then panics and can neither counter nor dodge; mash A at once to recover;
+#: a favourable attribute lowers the rate 5 %, an unfavourable one raises it
+#: 5 %. The owner's session of 2026-12-07 (two Twins, the adapter listening;
+#: TWIN_RESEARCH "Panic, captured") and the owner on the device:
+#:
+#:   the rate    "clearly related to the minigame, 4 arrows had panics in
+#:               almost all battles, with 2 having only rarely, no 1 arrow
+#:               attack triggered a panic"; the packets: after a hit the L
+#:               took and survived, Single 0 of 3, Double 2 of 6, Hyper 0 of
+#:               1, and both sides panicked at 54 against 42, so the power
+#:               lead does not drive it. ``PANIC_BY_SHOT`` (ASSUMED numbers
+#:               from those words: a Super is at most one arrow), then
+#:               PANIC_ATTRIBUTE either way where there is a chance at all.
+#:   the escape  the Panic sprite a moment, then the charge's minigame on A
+#:               presses with the laugh each press; "hitting 4 arrows avoids
+#:               the enemies next attack, anything les is a guaranted hit".
+#:               Escaped, it "sents a hyper that seem to be a guaranted hit
+#:               and the enemy attack misses the panicked"; not, "it
+#:               aniamtes no attack and the opposite device also dont
+#:               receive any attack".
+#:   the wire    the panicked side's packet sets PANIC_BIT and sends a Hyper
+#:               (escaped: `10F7`) or a Single (not: `40C7`, `8087`); the
+#:               three on record were the answerer's, and its result stood
+#:               over the opener's roll (INFERENCE: the only way both
+#:               devices agree, as the opener sends first). An opener in
+#:               Panic sets its own bit 2 by the escape (INFERENCE: none on
+#:               record).
+#:
+#: Panic lasts the one turn.
+PANIC_BY_SHOT = (0.0, 0.0, 35.0, 75.0)
+PANIC_ATTRIBUTE = 5.0
 
 
 # ------------------------------------------------------------------- packets
@@ -225,17 +289,19 @@ def parse_header(packets):
     }
 
 
-def turn_packet(shot, hit_other=False):
+def turn_packet(shot, hit_other=False, panic=False):
     """One turn's packet: *shot* 0-3; *hit_other* is the opener's roll (an
-    answerer sends 0 in bits 2-3, as the adapter did)."""
-    value = (int(shot) & SHOT_MASK) | (HIT_BIT if hit_other else 0)
+    answerer sends 0 in bit 2, as the adapter did); *panic*: the turn is
+    played in Panic (PANIC_BIT)."""
+    value = (int(shot) & SHOT_MASK) | (HIT_BIT if hit_other else 0) | (PANIC_BIT if panic else 0)
     check = (TURN_REMAINDER - (value >> 4) - (value & 0xF) - EOL) % 16
     return "%X%02X%X" % (check, value, EOL)
 
 
 def parse_turn(packet):
-    """{value, shot, hit_other, upper} for a turn packet, or None when it
-    does not check (``upper`` is bits 2-3, the opener's hit in bit 0)."""
+    """{value, shot, hit_other, panic, upper} for a turn packet, or None
+    when it does not check (``upper`` is bits 2-3: the opener's hit in bit
+    0, Panic in bit 1)."""
     if len(packet) != 4:
         return None
     try:
@@ -246,7 +312,8 @@ def parse_turn(packet):
         return None
     value = (d[1] << 4) | d[2]
     return {"value": value, "shot": value & SHOT_MASK,
-            "hit_other": bool(value & HIT_BIT), "upper": (value >> 2) & 0x3}
+            "hit_other": bool(value & HIT_BIT), "panic": bool(value & PANIC_BIT),
+            "upper": (value >> 2) & 0x3}
 
 
 # -------------------------------------------------------------- the species
@@ -285,10 +352,7 @@ def base_power(pet):
 
 def battle_power(pet):
     """The battle power *pet* sends in P4: its base plus its Strength
-    arrows, 0 on an empty Hunger meter, a byte at most."""
-    hunger = getattr(pet, "hunger", None)
-    if hunger is not None and int(hunger) <= 0:
-        return 0
+    arrows, a byte at most. Hunger does not count (877, 2026-11-26)."""
     full = STRENGTH_MAX
     cap = getattr(pet, "strength_cap", None)
     if callable(cap):
@@ -311,6 +375,28 @@ def hit_chance(power, attribute, opponent_power, opponent_attribute):
         int(opponent_power), ATTRIBUTE_CODES.get(opponent_attribute or "", 3))
 
 
+def panic_chance(shot, power, attribute, victim_power, victim_attribute):
+    """The chance (0-100) that a hit with *shot* (0-3) from a side of
+    *attribute* leaves the side it hit (*victim_attribute*) in Panic for the
+    next turn: PANIC_BY_SHOT, ASSUMED. The powers are taken for callers and
+    do not count (2026-12-07: both sides panicked at 54 against 42)."""
+    from battle.sim import protocol_constants
+
+    rate = PANIC_BY_SHOT[max(SINGLE, min(HYPER, int(shot)))]
+    if rate <= 0:
+        return 0.0                  # "no 1 arrow attack triggered a panic"
+    # The victim's edge in the triangle (nhoko: 5 % less against a foe it
+    # beats, 5 % more against one that beats it)
+    edge = protocol_constants.attribute_advantage(
+        protocol_constants.TWIN, ATTRIBUTE_CODES.get(victim_attribute or "", 3),
+        ATTRIBUTE_CODES.get(attribute or "", 3))
+    if edge > 0:
+        rate -= PANIC_ATTRIBUTE
+    elif edge < 0:
+        rate += PANIC_ATTRIBUTE
+    return max(0.0, min(100.0, rate))
+
+
 # ----------------------------------------------------------------- a battle
 @dataclass
 class Turn:
@@ -325,6 +411,17 @@ class Turn:
     damage: int
     our_hp: int
     their_hp: int
+    #: We were in Panic this turn and did not escape: we fired nothing and
+    #: were hit
+    our_panic: bool = False
+    #: The other side was (its packet's PANIC_BIT with a Single)
+    their_panic: bool = False
+    #: This turn's hit left us in Panic for the next one
+    panic_next: bool = False
+    #: We were in Panic and escaped (4 arrows): our Hyper landed, theirs missed
+    our_escaped: bool = False
+    #: The other side did (its packet's PANIC_BIT with a Hyper)
+    their_escaped: bool = False
 
 
 class TwinSide:
@@ -352,6 +449,9 @@ class TwinSide:
         self.turns = []
         self._pending = None
         self._last_seen = None
+        #: In Panic for the next turn (panic_chance): rolled as a hit leaves
+        #: us standing, over once that turn is in
+        self.panicked = False
 
     # the header
     def header(self):
@@ -378,17 +478,31 @@ class TwinSide:
             return "them"
         return None
 
+    def recovers(self, shot):
+        """Whether *shot* escapes Panic: a Hyper, which the screen sends for
+        a Panic charge only at 4 arrows (twin_charge.TwinCharge.battle_shot;
+        a Versus, with no charge, escapes on a Hyper turn). True when we are
+        not in Panic."""
+        return not self.panicked or int(shot) >= HYPER
+
     def turn(self, shot):
         """Our packet for the next turn, the shot the charge chose. The opener
-        rolls the turn's hit here."""
+        rolls the turn's hit here. In Panic the packet says so (PANIC_BIT):
+        escaped, a Hyper that lands; not, a Single, and we are hit (opening,
+        our bit 2 says so; answering, our packet overrides the roll)."""
         if self.theirs is None:
             raise RuntimeError("no header from the other side yet")
+        panic = self.panicked
         hit_other = False
-        if self.opens:
+        if panic:
+            escaped = self.recovers(shot)
+            shot = HYPER if escaped else SINGLE
+            hit_other = self.opens and escaped
+        elif self.opens:
             chance = hit_chance(self.power, self.attribute,
                                 self.theirs["power"], self.theirs["attribute"])
             hit_other = self.rng.random() * 100 < chance
-        self._pending = turn_packet(shot, hit_other)
+        self._pending = turn_packet(shot, hit_other, panic)
         return self._pending
 
     def take_turn(self, their_packet, now=None, our_packet=None):
@@ -410,6 +524,13 @@ class TwinSide:
         # The opener's bit says who is hit; the hitter's shot is the damage.
         opener = mine if self.opens else theirs
         we_are_hit = opener["hit_other"] != self.opens
+        answerer = theirs if self.opens else mine
+        if answerer["panic"]:
+            # An answerer in Panic decides the turn whatever the opener
+            # rolled (sent first, it could not know): escaped (a Hyper) its
+            # shot lands, not (a Single) it is hit. Both ends read the same.
+            answerer_hit = answerer["shot"] != HYPER
+            we_are_hit = answerer_hit if not self.opens else not answerer_hit
         if we_are_hit:
             damage = SHOT_DAMAGE[theirs["shot"]]
             self.our_hp = max(0, self.our_hp - damage)
@@ -417,7 +538,19 @@ class TwinSide:
             damage = SHOT_DAMAGE[mine["shot"]]
             self.their_hp = max(0, self.their_hp - damage)
         turn = Turn(len(self.turns) + 1, ours, their_packet, mine["shot"], theirs["shot"],
-                    "us" if we_are_hit else "them", damage, self.our_hp, self.their_hp)
+                    "us" if we_are_hit else "them", damage, self.our_hp, self.their_hp,
+                    our_panic=mine["panic"] and mine["shot"] != HYPER,
+                    their_panic=theirs["panic"] and theirs["shot"] != HYPER,
+                    our_escaped=mine["panic"] and mine["shot"] == HYPER,
+                    their_escaped=theirs["panic"] and theirs["shot"] == HYPER)
+        # Panic lasts the one turn; a hit that leaves us standing may bring it
+        # on for the next (panic_chance)
+        self.panicked = False
+        if we_are_hit and self.our_hp > 0 and self.theirs is not None:
+            chance = panic_chance(theirs["shot"], self.theirs["power"], self.theirs["attribute"],
+                                  self.power, self.attribute)
+            self.panicked = self.rng.random() * 100 < chance
+        turn.panic_next = self.panicked
         self.turns.append(turn)
         self._pending = None
         return turn
@@ -427,7 +560,11 @@ def versus(first, second, rng=None):
     """A local Versus between two ``TwinSide``s (``first`` opens). No
     minigame: each turn one random shot, the same for both (owner,
     2026-11-20: "every turn both should use the same value so the battles
-    are fair"). Returns the first side's turns."""
+    are fair"). Returns the first side's turns.
+
+    Panic plays on both sides: nobody mashes in a Versus, so a side in Panic
+    escapes only when the turn's shot is a Hyper (``TwinSide.recovers``);
+    each side's packet says so, as on the wire."""
     import random
 
     rng = rng or random

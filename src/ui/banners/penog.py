@@ -186,5 +186,3 @@ SET = {
     "excellent": _MEGAHIT,
     "megahit": _MEGAHIT,
 }
-#: The sun's colours, for anything drawn over the set
-SUN_COLORS = SUN

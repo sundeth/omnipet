@@ -63,28 +63,7 @@ class UIComponent:
             self.rect.width = width
             self.rect.height = height
         self.needs_redraw = True
-        
-    def set_screen_coordinates(self, use_screen_coords=True, screen_x=None, screen_y=None):
-        """Enable screen-wide positioning for this component
-        
-        Args:
-            use_screen_coords: True to use screen coordinates, False for UI area coordinates
-            screen_x: Screen X position (if not provided, keeps current position)
-            screen_y: Screen Y position (if not provided, keeps current position)
-        """
-        self.use_screen_coordinates = use_screen_coords
-        
-        if use_screen_coords and (screen_x is not None or screen_y is not None):
-            # Set screen position directly
-            if screen_x is not None:
-                self.rect.x = screen_x
-            if screen_y is not None:
-                self.rect.y = screen_y
-            # Clear base_rect when using screen coordinates
-            self.base_rect = None
-        
-        self.needs_redraw = True
-        
+
     def update(self):
         # Handle mouse hover detection only for focusable components
         if self.focusable:
@@ -245,7 +224,6 @@ class UIComponent:
         Returns:
             pygame.font.Font: Configured font object
         """
-        import pygame
         from ui.ui_constants import TEXT_FONT, TITLE_FONT
         
         # Determine font path

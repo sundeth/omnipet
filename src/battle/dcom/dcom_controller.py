@@ -119,7 +119,7 @@ class DComController:
                 print("  2. Close Arduino IDE Serial Monitor")
                 print("  3. Unplug and replug the USB device")
                 print("  4. Check Windows Device Manager for port conflicts")
-                print(f"\n💡 Tip: The port might be open in another program.")
+                print("\n💡 Tip: The port might be open in another program.")
             else:
                 print(f"Failed to connect to DCom: {e}")
             self.connected = False
@@ -153,7 +153,6 @@ class DComController:
         for port in serial.tools.list_ports.comports():
             ports.append((port.device, port.description, f"VID:PID={port.vid}:{port.pid}"))
         return ports
-        self.current_protocol = None
     
     def initialize_device(self) -> bool:
         """
@@ -261,9 +260,9 @@ class DComController:
                         print(f"[Got {len(responses)} responses, returning]")
                         return responses
                 elif line.startswith('t'):
-                    print(f"  -> Timeout marker from DCom")
+                    print("  -> Timeout marker from DCom")
                 else:
-                    print(f"  -> Not a data response (info/echo)")
+                    print("  -> Not a data response (info/echo)")
             
             time.sleep(0.05)  # Small delay between reads
         

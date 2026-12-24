@@ -63,13 +63,13 @@ _art_cache = {}
 
 # ---------------------------------------------------------------- pictures
 def device_art(line, scale=2, dim_it=False):
-    """The device of a line: the little one of its module's Flag.png (the top
-    right of the flag), at *scale*; a line whose module is not installed (or
-    has none) gets a plain case with its screen. Cached."""
+    """The device of a line: its module's device_icon.png, at *scale*; a line
+    whose module is not installed (or has none) gets a plain case with its
+    screen. Cached."""
     key = (line, scale, dim_it)
     if key in _art_cache:
         return _art_cache[key]
-    art = _flag_device(line)
+    art = _device_icon(line)
     if art is None:
         art = pygame.Surface((16, 12), pygame.SRCALPHA)
         art.fill((24, 16, 22), (0, 0, 16, 12))
@@ -84,36 +84,19 @@ def device_art(line, scale=2, dim_it=False):
     return art
 
 
-def _flag_device(line):
+def _device_icon(line):
     """The module's device_icon.png (the device alone, 18x18: owner,
-    2026-11-24), else the cut-out of its Flag.png."""
+    2026-11-24), or None. Flag.png, whose top right it was cut from before,
+    is retired (2026-12-15)."""
     module = runtime_globals.game_modules.get(line)
     folder = getattr(module, "folder_path", None) or os.path.join("modules", line)
     icon = os.path.join(folder, "device_icon.png")
-    if os.path.exists(icon):
-        try:
-            return pygame.image.load(icon).convert_alpha()
-        except Exception:
-            pass
-    path = os.path.join(folder, "Flag.png")
-    if not os.path.exists(path):
+    if not os.path.exists(icon):
         return None
     try:
-        flag = pygame.image.load(path).convert_alpha()
+        return pygame.image.load(icon).convert_alpha()
     except Exception:
         return None
-    mask = pygame.mask.from_surface(flag)
-    rects = [c.get_bounding_rects()[0] for c in mask.connected_components() if c.count() > 2]
-    # The device sits at the top right; the code's letters at the top left
-    right = [r for r in rects if r.x >= 26 and r.y < 24]
-    if not right:
-        return None
-    box = right[0].unionall(right[1:]) if len(right) > 1 else right[0]
-    if box.w > 26 or box.h > 24:                      # a whole picture there, not a device
-        return None
-    out = pygame.Surface(box.size, pygame.SRCALPHA)
-    out.blit(flag, (0, 0), box)
-    return out
 
 
 def glyph(name, color):
@@ -435,9 +418,25 @@ class PickStrip:
         enabled = [i for i, pet in enumerate(selector.pets) if self.reason(pet) is None]
         if enabled != selector.enabled_pets:
             selector.set_enabled_pets(enabled)
+        # A pet that sits battles out (a DinoKun with All Pets Fight off):
+        # the crossed-out sword on its cell, here only (owner, 2026-12-19)
+        from ui import no_fight_mark
+        marked = {i for i, pet in enumerate(selector.pets) if no_fight_mark.shows(pet)}
+        if marked != getattr(self, "_marked", set()):
+            self._marked = marked
+            selector.decorate = self._mark if marked else None
+            selector.needs_redraw = True
         kept = [i for i in selector.selected_pets if i in enabled]
         if kept != selector.selected_pets:
             selector.selected_pets = kept
+
+    def _mark(self, canvas, index, center_x, center_y, box, _phase):
+        """The crossed-out sword at the lower right of a pet's cell (the
+        strip has no row under the cells), steady (ui.no_fight_mark)."""
+        if index in self._marked:
+            from ui import no_fight_mark
+            mark = no_fight_mark.picture(1)
+            canvas.blit(mark, (center_x + box // 2 - mark.get_width() + 3, center_y + box // 2 - mark.get_height() + 3))
 
     @property
     def chosen(self):

@@ -7,7 +7,7 @@ its module's visible_stats, and sorted into the approved layout's columns.
     columns(s)    the body's three columns: the main stats, the battle, the rest
 
 A row is a dict: ``key``, ``label``, ``kind`` (hearts, cond, gauge, gcells,
-dp, exp, family, num, time, shadow), ``desc`` (the description bar's line),
+dp, percent, exp, family, num, time, shadow), ``desc`` (the description bar's line),
 ``more`` (the longer one A gives) and what its kind draws. Neither gives a
 value (owner, 2026-11-24: "The description texts shouldn't show any number,
 but short descriptions of the visible stats"): the values are on screen.
@@ -22,7 +22,7 @@ from core import constants, pet_stats
 from ui import pixel_art
 from ui.components.digisoul_icon import normalize_digisoul
 from ui.components.experience_bar import experience_progress
-from utils import connect_points
+from utils import art_overrides, burst_utils, connect_points, discipline, education, room_temperature
 from utils.module_utils import get_module
 from utils.power_display import power_display
 
@@ -37,49 +37,11 @@ FLAGS = (("edited", "Edited", "Edited: changed by hand"), ("special", "Special",
          ("traited", "Traited", "Traited: it hatched with traits"),
          ("gcell_fragment", "GCellFragment", "Hatched from a G-Cell fragment"))
 #: The column order of the main stats and the battle (the rest: record order)
-MAIN = ("hunger", "strength", "rel", "effort", "gcells", "cond", "level", "exp", "soul")
+MAIN = ("hunger", "strength", "thirst", "happiness", "education", "discipline", "temperature", "rel", "effort", "gcells", "cond", "level", "exp", "soul")
 FIGHT = ("power", "battles", "winrate", "total", "dp", "cp")
-
-HUNGER_TOOLTIP = "Hunger - basic need stat, keep your pet well fed to avoid penalties"
-
-
-def hunger_tooltip(visible_stats, hunger, stomach):
-    """The hunger meter's tooltip. With "Stomach" in visible_stats it gives
-    the fill as current/max: four hearts stop at 4 while a stomach holds up
-    to 15 (the iC, whose battles spend hearts from all of it)."""
-    if "Stomach" in visible_stats and stomach > 0:
-        return f"Hunger {int(hunger)}/{int(stomach)} - how full the stomach is; keep your pet well fed"
-    return HUNGER_TOOLTIP
-
-
-def connect_points_slot(visible_stats):
-    """Where the Connect Points meter goes: "left", the row below
-    Reliability (Effort's, which the iC leaves free), or "right", the top of
-    the right column when Effort or G-Cells take that row and no DP bar
-    takes this one (DW1). None when both are taken."""
-    if "Effort" not in visible_stats and "G-Cells" not in visible_stats:
-        return "left"
-    if "DP" not in visible_stats:
-        return "right"
-    return None
-
-
-def connect_points_tooltip(points, cap, battles=("connection",)):
-    where = ("every adventure battle and every battle with another device or pet"
-             if "adventure" in battles else "every battle with another device or pet")
-    return (f"Connect Points {int(points)}/{int(cap)} - earned in {where}; "
-            "a full meter gives an item")
-
-
-def digisoul_below_flags_available(visible_stats, use_condition_hearts=False):
-    """Whether the right-column row immediately below flags is unused."""
-    if any(stat in visible_stats for stat in (
-            "Level", "Experience", "Trophies", "Vital Values")):
-        return False
-    if (use_condition_hearts
-            and "Mistakes/Condition Hearts" in visible_stats):
-        return False
-    return True
+#: The third column's own rows, before the record: Burst Points first (owner,
+#: 2026-12-02: "put burst points on column 3")
+REST = ("bp", "trophies", "vital")
 
 
 #: Silhouettes already made, by (module, form, sprite preferences), None for
@@ -158,7 +120,7 @@ def _care(pet, module, stats):
         care.append(row("age", "Age", "num", "Age: days alive", text=f"{pet.age}d",
                         more="Age: the days it has been alive"))
     if "Weight" in stats:
-        care.append(row("weight", "Weight", "num", "Weight: its data", text=f"{pet.weight}g",
+        care.append(row("weight", "Weight", "num", "Weight: its data", text=pet_stats.weight_text(pet.weight, module),
                         more="Weight: the data in its program; food raises it, training lowers it"))
     meter = pet_stats.heart_meter("hunger", pet.hunger, stomach, stats, fixed_four=fixed)
     if meter:
@@ -167,7 +129,7 @@ def _care(pet, module, stats):
         more = ("Hunger: how full its stomach is; past the last heart they fill again, yellow, then blue"
                 if layered else "Hunger: keep it fed; empty hearts mean it is hungry")
         care.append(row("hunger", "Hunger", "hearts", "Hunger: how full it is", more, meter=meter, text=full,
-                        layered=layered))
+                        layered=layered, art=art_overrides.meter_art("hunger", pet)))
     meter = pet_stats.heart_meter("strength", pet.strength, stomach, stats, fixed_four=fixed,
                                   strength_max=getattr(module, "strength_max", 0) if module else 0)
     if meter:
@@ -179,6 +141,36 @@ def _care(pet, module, stats):
                         "Reliability: the trust between you; training raises it", value=value,
                         lo=constants.RELIABILITY_MIN,
                         hi=constants.RELIABILITY_MAX))
+    # Thirst and Happiness, where the module has them (utils.need_meters)
+    for key, label, short, long in (
+            ("thirst", "Thirst", "Thirst: keep it quenched",
+             "Thirst: drinks fill it; empty hearts mean it is thirsty"),
+            ("happiness", "Happiness", "Happiness: its mood",
+             "Happiness: treats, play and training cheer it up")):
+        hearts = pet_stats.heart_meter(key, getattr(pet, key, 0), stomach, stats,
+                                       meter_max=getattr(module, f"care_{key}_max", 0) if module else 0)
+        if hearts:
+            care.append(row(key, label, "hearts", short, long, meter=hearts,
+                            art=art_overrides.meter_art(key, pet)))
+    # The grade, where the module has one (utils.education)
+    if module is not None and education.shown(module):
+        care.append(row("education", "Education", "num", "Education: its grade",
+                        "Education: study and petting raise it; the medicine sets it back",
+                        text=education.label(pet, module)))
+    # Discipline, where the module has it (utils.discipline)
+    if module is not None and discipline.shown(module):
+        care.append(row("discipline", "Discipline", "percent", "Discipline: how well it behaves",
+                        "Discipline: scold it (Care) when it calls and needs nothing; ignored, it evolves worse",
+                        value=discipline.value(pet), text=discipline.label(pet)))
+    # The room, where the module's Digimon feel it (utils.room_temperature);
+    # the font has no degree sign
+    if module is not None and room_temperature.shown(module):
+        from core import game_globals
+        feel = room_temperature.feels(pet, module, game_globals.room)
+        care.append(row("temperature", "Temperature", "num", "Temperature: the room's",
+                        "Temperature: the room's; too hot or too cold makes it unwell. The AC is in Sleep",
+                        text=room_temperature.text(game_globals.room, degree="")
+                        + {"hot": " HOT", "cold": " COLD"}.get(feel, "")))
     if "G-Cells" in stats and "Effort" not in stats:
         care.append(row("gcells", "G-Cells", "gcells", "G-Cells: what its evolution asks",
                         "G-Cells: an evolution requirement"))
@@ -188,6 +180,13 @@ def _care(pet, module, stats):
                         "Effort: earned by training; it can raise Power", meter=meter))
     if "DP" in stats:
         care.append(row("dp", "DP", "dp", "DP: energy for battles", "DP: from sleep and items; battles use it"))
+    # Only a form with Burst Points shows them, as the Digivice Burst does
+    # (an iC Digimon has none): utils.burst_utils
+    if "Burst Points" in stats and burst_utils.has_bp(pet):
+        cap, held = burst_utils.burst_points(pet), burst_utils.bp(pet)
+        care.append(row("bp", "Burst Points", "bp", "BP: Burst Points, for the Air Signal",
+                        "Burst Points: the Air Signal spends them before a battle; its training earns them back",
+                        text=f"{held}/{cap}", value=held, hi=cap))
     block = connect_points.settings(module) if module else {}
     if connect_points.shows_meter(block):
         cap = int(block["cap"])
@@ -313,7 +312,7 @@ def columns(s):
     by_key = {r["key"]: r for r in s["care"] + s["battle"]}
     main = [by_key[k] for k in MAIN if k in by_key]
     fight = [by_key[k] for k in FIGHT if k in by_key]
-    rest = [by_key[k] for k in ("trophies", "vital") if k in by_key] + s["record"]
+    rest = [by_key[k] for k in REST if k in by_key] + s["record"]
     return main, fight, rest
 
 

@@ -23,10 +23,6 @@ class Button(UIComponent):
         # decorators: list of decorator names (e.g., ["Dummy", "Xai_4"])
         self.decorators = decorators or []
         self.decorator_sprites = {}  # Cache for loaded decorator sprites
-        # Visual feedback timing
-        self.click_hold_frames = 8  # Number of frames to hold clicked state
-        self.click_frame_counter = 0
-        self.was_activated = False
         #: ui.press: the button asks for its own press (activate), the
         #: callback comes when it is over unless ``instant``; ``press_sound``
         #: is played as it starts (None: "cancel" for a button that steps
@@ -162,18 +158,10 @@ class Button(UIComponent):
         # Handle mouse hover detection if input manager is available
         self.handle_mouse_hover()
         
-        # Handle visual click feedback timing (custom behavior instead of base class)
-        if self.was_activated and self.click_frame_counter > 0:
-            self.click_frame_counter -= 1
-            if self.click_frame_counter <= 0:
-                self.was_activated = False
-                self.clicked = False
-                self.needs_redraw = True
-        else:
-            # Only reset click state from base class behavior if we're not in custom animation
-            if self.clicked and not self.was_activated and pygame.time.get_ticks() - self.click_time > 200:
-                self.clicked = False
-                self.needs_redraw = True
+        # Reset the click state after a brief period
+        if self.clicked and pygame.time.get_ticks() - self.click_time > 200:
+            self.clicked = False
+            self.needs_redraw = True
         
     def render(self):
         # Reuse a cached render surface to avoid per-frame allocations
@@ -195,13 +183,8 @@ class Button(UIComponent):
             has_cuts = any(self.cut_corners.values())
             
             if has_cuts:
-                # Use centralized cut corner polygon method
-                # We need to convert to base coordinates for the method
-                button_rect = (0, 0, self.rect.width // self.manager.ui_scale, self.rect.height // self.manager.ui_scale)
-                cut_size = 12  # Base cut size
-                
-                # For the button surface, we need to draw at already-scaled coordinates
-                # So we bypass the centralized method and draw directly
+                # The button surface is at screen scale: draw the cut corner
+                # polygons directly
                 cut = int(12 * self.manager.ui_scale)  # Diagonal cut size
                 w, h = self.rect.width, self.rect.height
                 border_size = self.manager.get_border_size()
@@ -271,10 +254,6 @@ class Button(UIComponent):
                     pygame.draw.polygon(surface, bg_color, bg_points)
                     
             else:
-                # Use centralized rounded rectangle method
-                # Convert to base coordinates
-                button_rect = (0, 0, self.rect.width // self.manager.ui_scale, self.rect.height // self.manager.ui_scale)
-                
                 # For button surface, we need to draw at screen coordinates, so draw directly
                 border_size = self.manager.get_border_size()
                 

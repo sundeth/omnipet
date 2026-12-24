@@ -3,8 +3,8 @@ utilities/claude/docs/journeys.md > Rules).
 
 An OEM pet (of the journey's module, from a device that lists the journey or
 lists none) meets its device's round pet; in an adventure, the one of its
-own version when its device has several (PENOG's 1.0 and 1.5 and TWIN's
-pairs: two versions, one device_version), as the 1.0 rows per version did.
+own version when its device has several (two versions, one device_version),
+as the 1.0 rows per version did.
 A special round meets one of the device's at random (the iC 20X's
 Coliseum). Anyone else meets a random round pet.
 """
@@ -83,19 +83,17 @@ class Matching(unittest.TestCase):
         journey_model.pick(j, j.round_at(1, 1), pet(1, 1), devices, rng=rng)
         self.assertEqual(rng.pool, ["Gotsumon", "Tentomon", "Gabumon"])
 
-    @unittest.skipUnless(os.path.isfile(os.path.join(MODULES, "PENOG", "battle.json")), "PENOG not installed")
-    def test_penog_1_5_meets_its_own_enemies(self):
-        """PENOG's NSp 1.0 (version 1) and 1.5 (version 2) are one device:
-        area 2 round 2 is Gotsumon for the first, Tentomon for the second."""
-        def load(name):
-            with open(os.path.join(MODULES, "PENOG", name), encoding="utf-8-sig") as fh:
-                return json.load(fh)
-        j = journey_model.parse(load("battle.json"), "PENOG")[0]
-        devices = load("devices.json")
-        devices = devices.get("devices", devices) if isinstance(devices, dict) else devices
-        rnd = j.round_at(2, 2)
-        names = {v: journey_model.pick(j, rnd, pet(v, 1, "PENOG"), devices).name for v in (1, 2)}
-        self.assertEqual(names, {1: "Gotsumon", 2: "Tentomon"})
+    def test_pvp_only_devices_have_no_adventure(self):
+        """The 1997 Digital Monster and the original Pendulum battle another
+        device and nothing else (owner, 2026-12-22: the Ver.1-3 ROMs hold no
+        enemy and a filmed device shows none; the owner's own Pendulum Deep
+        Savers has none), so their modules list no journey."""
+        for module in ("DMOG", "PENOG"):
+            path = os.path.join(MODULES, module, "battle.json")
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8-sig") as fh:
+                self.assertEqual(journey_model.parse(json.load(fh), module), [], module)
 
 
 if __name__ == "__main__":

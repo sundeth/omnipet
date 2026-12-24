@@ -28,7 +28,7 @@ from ui.components.item_list import ItemList
 from scenes.party_strip import PartyStrip
 from utils.pet_utils import get_selected_pets, scene_strategy, stat_hearts
 from core import runtime_globals, game_globals
-from utils import ailments
+from utils import ailments, art_overrides, need_meters, pet_formats
 from utils.module_utils import get_module
 from utils.inventory_utils import get_inventory_value, remove_from_inventory, add_to_inventory, item_fits_pet
 from utils import item_effects
@@ -37,6 +37,26 @@ from utils.asset_utils import image_load
 #=====================================================================
 # SceneInventory
 #=====================================================================
+
+def _item_scene(item):
+    """The device scene *item* plays when it is fed (ui.item_scenes): its
+    module's art for it, or None when it has none."""
+    game_item = getattr(item, "game_item", None)
+    # The game's own items (module "core") have no module folder
+    module = runtime_globals.game_modules.get(getattr(game_item, "module", None) or "")
+    sprite = os.path.splitext(getattr(game_item, "sprite_name", None) or "")[0]
+    if module is None or not sprite:
+        return None
+    from ui import item_scenes
+
+    def load(path):
+        try:
+            return image_load(path).convert_alpha() if os.path.exists(path) else None
+        except Exception:
+            return None
+    art = item_scenes.item_art(module.folder_path, sprite, load)
+    return art if art["kind"] else None
+
 class SceneInventory(BaseScene):
     """The inventory on the reworked frame."""
 
@@ -83,9 +103,12 @@ class SceneInventory(BaseScene):
                 self.quantity = quantity
                 self.anim_path = anim_path
         
-        # Add default items (Protein and Vitamin) as the first options, without amount
+        # Add default items (Protein and Vitamin) as the first options, without
+        # amount; not for a party of DinoKuns only, who have their own foods
+        # (D3, owner 2026-12-17), nor of Tamagotchis (utils.pet_formats.only_own)
         default_sprite_folder = os.path.join("assets", "items")
-        for default_item in runtime_globals.default_items.values():
+        defaults = [] if pet_formats.only_own(game_globals.pet_list) else runtime_globals.default_items.values()
+        for default_item in defaults:
             sprite_path = os.path.join(default_sprite_folder, default_item.sprite_name)
             anim_path = os.path.join(default_sprite_folder, f"{default_item.sprite_name.split('.')[0]}_anim.png")
             if os.path.exists(sprite_path):
@@ -96,8 +119,11 @@ class SceneInventory(BaseScene):
             # Add description for default items
             items.append(InventoryItem(default_item.id, default_item, icon, -1, anim_path))
 
-        # Track items by ID to avoid duplicates across modules
+        # Track items by ID to avoid duplicates across modules; the
+        # permanent ones (a device's own foods: GameItem.permanent) listed
+        # first, without a count, whatever the stock
         items_by_id = {}
+        permanent_by_id = {}
         
         # Add items from inventory (from all modules)
         for module in runtime_globals.game_modules.values():
@@ -112,9 +138,10 @@ class SceneInventory(BaseScene):
                     # (x3 with VB, VBE and VH) and only that module's
                     # Digimon could take it.
                     amount = game_globals.inventory.get(item.id, 0)
-                    if amount > 0:
+                    permanent = bool(getattr(item, "permanent", False))
+                    if amount > 0 or permanent:
                         # One stock per id, however many modules define it
-                        if item.id in items_by_id:
+                        if item.id in items_by_id or item.id in permanent_by_id:
                             continue
                         else:
                             # Create new item entry
@@ -128,9 +155,16 @@ class SceneInventory(BaseScene):
                             else:
                                 icon = pygame.Surface((48, 48), pygame.SRCALPHA)
                             
-                            items_by_id[item.id] = InventoryItem(item.id, item, icon, amount, anim_path)
+                            if permanent:
+                                permanent_by_id[item.id] = InventoryItem(item.id, item, icon, -1, anim_path)
+                            else:
+                                items_by_id[item.id] = InventoryItem(item.id, item, icon, amount, anim_path)
         
-        # Add all unique items to the list
+        # Add all unique items to the list: a device's own foods only while
+        # one of its pets is in the party (owner, 2026-12-21: a party of
+        # Tamagotchis alone listed the DinoKun's), then the items held
+        party = {getattr(p, "module", None) for p in game_globals.pet_list if p is not None}
+        items.extend(i for i in permanent_by_id.values() if getattr(i.game_item, "module", None) in party)
         items.extend(items_by_id.values())
 
         # Shop-purchased items (cross-module): pulled from purchases.items
@@ -240,12 +274,12 @@ class SceneInventory(BaseScene):
         ("other", "Icon_Filter_Other", "Other: accessories, sets, currency"),
     )
     #: What the description bar says of each selection mode (the Digimon
-    #: strip: scenes.party_strip)
+    #: strip: scenes.party_strip; {one}/{many}: utils.pet_formats.worded)
     MODE_NOTES = {
-        "all": "ALL: every Digimon takes the item",
-        "only": "ONLY: the Digimon that need the item take it",
-        "sel": "SEL: the Digimon you chose take the item",
-        "pick": "Choose a Digimon",
+        "all": "ALL: every {one} takes the item",
+        "only": "ONLY: the {many} that need the item take it",
+        "sel": "SEL: the {many} you chose take the item",
+        "pick": "Choose a {one}",
     }
 
     def setup_content(self):
@@ -265,9 +299,12 @@ class SceneInventory(BaseScene):
         self.item_list.set_filters(self.FILTERS, self._in_filter, key=memory.get("filter"))
         if self.item_list.filter_count(self.item_list.filter_key) <= 0:
             self.item_list.set_filter("all", sound=False)
+        self.ui_manager.add_component(self.item_list)
+        # Only once in the manager: the list scrolls by its rows at this
+        # screen's scale (at 480 a low item chosen earlier scrolled past the
+        # list's end and left it empty, 2026-12-18)
         if memory.get("item") is not None:
             self.item_list.select_item(lambda it: it.id == memory["item"])
-        self.ui_manager.add_component(self.item_list)
         self.current_item = self.item_list.selected_item()
         self.set_description(self._item_text(self.current_item))
 
@@ -276,6 +313,7 @@ class SceneInventory(BaseScene):
         self.strip = PartyStrip(
             takers=lambda chosen: self._takers(self.current_item, chosen),
             hearts=self._strip_hearts,
+            heart_art=lambda pet: art_overrides.meter_art(self._item_stat(self.current_item), pet),
             theme=lambda pet: self._cell_theme(self.current_item, pet),
             note=self._pet_note, mode_notes=self.MODE_NOTES, verb="take items", scene="inventory")
         self.strip.on_refresh = self._on_strip_refresh
@@ -286,8 +324,8 @@ class SceneInventory(BaseScene):
     # ------------------------------------------------------------ item list
     @staticmethod
     def item_category(game_item):
-        """The filter an item belongs to besides "all": "food" fills hunger
-        or strength, "care" heals or changes another stat, "battle" is used
+        """The filter an item belongs to besides "all": "food" fills hunger,
+        strength or a need meter (item_effects.FOOD_STATS), "care" heals or changes another stat, "battle" is used
         before a battle (or starts one), "evolve" evolves or feeds evolution,
         "other" is the rest (accessories, switches, sets, currency)."""
         effect = getattr(game_item, "effect", "") or ""
@@ -298,7 +336,7 @@ class SceneInventory(BaseScene):
             return "evolve"
         if effect in ("cure", "bedding", "multiplier", "training_limit"):
             return "care"
-        if effect in ("", "status_change") and status in ("hunger", "strength"):
+        if effect in ("", "status_change") and status in item_effects.FOOD_STATS:
             return "food"
         if effect == "status_change" and status:
             return "care"
@@ -355,8 +393,8 @@ class SceneInventory(BaseScene):
         return self._eligible_pets(item, chosen)
 
     def _item_stat(self, item):
-        """The heart meter an item fills ("hunger", "strength", "effort"), or
-        None for an item that fills none."""
+        """The heart meter an item fills (a food stat, "effort"), or None for
+        an item that fills none."""
         if item is None:
             return None
         gi = item.game_item
@@ -365,7 +403,7 @@ class SceneInventory(BaseScene):
                 or gi.effect in item_effects.NOT_IMPLEMENTED_EFFECTS):
             return None
         status = getattr(gi, "status", "")
-        return status if status in ("hunger", "strength", "effort") else None
+        return status if status in item_effects.FOOD_STATS + ("effort",) else None
 
     @staticmethod
     def _hearts_for(pet, stat):
@@ -406,7 +444,7 @@ class SceneInventory(BaseScene):
         module = self._item_module(item)
         food = self._is_food_item(item)
         if module is not None and not self._in_pool(item, pet) and not item_effects.plain_food(gi):
-            return f"The {gi.name} is for {module} Digimon"
+            return f"The {gi.name} is for {module} {pet_formats.module_words(module)[1]}"
         if food and not item_effects.shows_stat(pet, gi.status):
             return f"{name} has no {gi.status.capitalize()} to fill"
         if pet._is_blocked_by_sleep():
@@ -468,17 +506,17 @@ class SceneInventory(BaseScene):
             self._use_item(item, index)
 
     def _is_food_item(self, item):
-        """True if using the item feeds hunger/strength (capped by the pet's
-        stomach).  A pet with stomach 0 cannot accept these, so they are
+        """True if using the item feeds a food stat (item_effects.FOOD_STATS;
+        capped by the pet's stomach).  A pet with stomach 0 cannot accept these, so they are
         greyed out for such pets."""
         gi = item.game_item
         if (gi.effect in ("component", "status_boost", "dna", "currency", "devolve", "bundle")
                 or gi.effect in item_effects.PET_EFFECTS
                 or gi.effect in item_effects.NOT_IMPLEMENTED_EFFECTS):
             return False
-        if gi.effect == "status_change" and gi.status not in ("hunger", "strength"):
+        if gi.effect == "status_change" and gi.status not in item_effects.FOOD_STATS:
             return False
-        return gi.status in ("hunger", "strength")
+        return gi.status in item_effects.FOOD_STATS
 
     #: Effects that act once for the item, not on a Digimon: no one is
     #: chosen for them.
@@ -563,6 +601,9 @@ class SceneInventory(BaseScene):
                 elif item_status == "strength":
                     if pet.strength < 4:
                         filtered.append(pet)
+                elif item_status in need_meters.METERS:
+                    if not need_meters.full(pet, get_module(pet.module), item_status):
+                        filtered.append(pet)
                 else:
                     if pet.can_battle():
                         filtered.append(pet)
@@ -614,7 +655,7 @@ class SceneInventory(BaseScene):
         self.pet_selector.set_mode("pick", pick_count=1)
         self.pet_selector.focused_cell = next(i for i, pet in enumerate(all_pets) if pet in targets)
         self.ui_manager.set_focused_component(self.pet_selector)
-        self.set_description(f"Choose a Digimon for the {item.game_item.name}")
+        self.set_description(f"Choose a {pet_formats.noun(targets, many=False)} for the {item.game_item.name}")
         runtime_globals.game_sound.play("menu")
 
     def _on_pick(self):
@@ -658,13 +699,14 @@ class SceneInventory(BaseScene):
             self._use_pet_effect_item(item, targets)
         elif effect == "bundle":
             self._use_bundle_item(item)
-        elif effect == "status_change" and status not in ["hunger", "strength"]:
+        elif effect == "status_change" and status not in item_effects.FOOD_STATS:
             self._use_status_change_item(item, targets)
         elif effect in item_effects.NOT_IMPLEMENTED_EFFECTS or (not effect and not status):
             # Catalogued items whose authentic behavior is not implemented
             # remain visible/grantable, but cannot be accidentally consumed
             # as a generic food item.
             runtime_globals.game_sound.play("cancel")
+            self._show_notes(["Cannot be used yet"])
             runtime_globals.game_console.log(
                 f"[SceneInventory] {item.game_item.name} has no implemented effect")
             return
@@ -718,8 +760,9 @@ class SceneInventory(BaseScene):
                 note, (255, 255, 0), 56 * runtime_globals.UI_SCALE, runtime_globals.FONT_SIZE_SMALL)
 
     def _consume(self, item):
-        """Use up one of a non-default item; a reusable one is kept."""
-        if getattr(item.game_item, "reusable", False):
+        """Use up one of a non-default item; a reusable or permanent one is
+        kept."""
+        if getattr(item.game_item, "reusable", False) or getattr(item.game_item, "permanent", False):
             return
         if item.id not in [ditem.id for ditem in runtime_globals.default_items.values()]:
             remove_from_inventory(item.id)
@@ -881,7 +924,7 @@ class SceneInventory(BaseScene):
         self._return_to_game()
     
     def _use_feeding_item(self, item, targets, before_finish=None):
-        """Handle regular feeding items (hunger/strength), and the feeding
+        """Handle regular feeding items (item_effects.FOOD_STATS), and the feeding
         step of a battle boost. Only a pet that takes the item gets its
         weight and extra effects, and an item nobody took is kept."""
 
@@ -893,7 +936,8 @@ class SceneInventory(BaseScene):
             pet.check_disturbed_sleep()
             accepted = pet.set_eating(
                 food_status, food_amount,
-                getattr(item.game_item, 'weight_gain', None))
+                getattr(item.game_item, 'weight_gain', None),
+                never_refused=getattr(item.game_item, 'never_refused', False))
             if accepted:
                 pet.animation_counter = 0
                 accepted_pets.append(pet)
@@ -923,9 +967,18 @@ class SceneInventory(BaseScene):
         ``_anim`` sheet when it has one); "effect", the item dropping into
         the Digimon and sparkling; "devolve", the item, then the forms
         trading places backwards (*extras*: {id(pet): {"old_frame": the form
-        it was}})."""
+        it was}}); "scene", a meal with a device scene of its own (the
+        Twin's Bomb and Banana: ui.item_scenes). The default Food and Vitamin are each Digimon's own: its
+        module's override, else the default in its sprite format
+        (utils.art_overrides)."""
+        # An item with a device scene of its own plays it instead (the Twin's
+        # Bomb and Banana, as in an Event: ui.item_scenes)
+        scene = _item_scene(item) if kind == "food" else None
+        if scene is not None:
+            kind = "scene"
         sheet = None
-        if kind == "food" and getattr(item, "anim_path", None) and os.path.exists(item.anim_path):
+        art_kind = art_overrides.kind_of_item(getattr(item, "game_item", None)) if kind == "food" else None
+        if kind == "food" and not art_kind and getattr(item, "anim_path", None) and os.path.exists(item.anim_path):
             try:
                 sheet = image_load(item.anim_path).convert_alpha()
             except Exception:
@@ -933,9 +986,14 @@ class SceneInventory(BaseScene):
         runtime_globals.game_pet_eating = {}
         for pet in pets:
             if pet in game_globals.pet_list and getattr(item, "icon", None) is not None:
-                entry = {"item": item, "icon": item.icon, "anim_sheet": sheet, "kind": kind}
+                entry = {"item": item, "icon": item.icon, "kind": kind,
+                         "anim_sheet": None if art_kind else sheet,
+                         "item_frames": art_overrides.pet_frames(art_kind, pet) if art_kind else None}
+                if scene is not None:
+                    entry["scene"] = scene
                 entry.update((extras or {}).get(id(pet), {}))
                 runtime_globals.game_pet_eating[game_globals.pet_list.index(pet)] = entry
+
 
     def _return_to_game(self):
         """Save selection and return to game scene, through the cutscene of

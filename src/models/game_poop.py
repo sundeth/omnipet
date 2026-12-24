@@ -3,9 +3,9 @@
 #=====================================================================
 
 from core import runtime_globals
+from utils import art_overrides
 from utils.pygame_utils import blit_with_cache
 from core import constants
-import random
 
 class GamePoop:
     """
@@ -13,7 +13,7 @@ class GamePoop:
     """
 
     def __init__(self, x: int, y: int, jumbo=False, use_dot_sprite: bool = False,
-                 use_hd_sprite: bool = False) -> None:
+                 use_hd_sprite: bool = False, module=None, device_version=None) -> None:
         """
         Initializes the poop object at the given (x, y) position.
 
@@ -23,6 +23,8 @@ class GamePoop:
             use_dot_sprite (bool): Use the dot-style poop sprite.
             use_hd_sprite (bool): Use the HD poop sprite. Mutually exclusive
                 with use_dot_sprite (a pet renders exactly one format).
+            module, device_version: the Digimon's module and device, which
+                may draw their own poop (utils.art_overrides).
         """
         self.x = x
         self.y = y
@@ -33,13 +35,15 @@ class GamePoop:
         self.jumbo = jumbo
         self.use_dot_sprite = use_dot_sprite
         self.use_hd_sprite = use_hd_sprite
+        self.module = module
+        self.device_version = device_version
 
     def update(self) -> None:
         """
         Updates the internal animation counter.
         """
         self.frame_counter += 1
-        # Alternate between "Poop1" and "Poop2" every 30 frames
+        # Alternate between its two frames every 30 frames
         self.frame_index = (self.frame_counter // constants.FRAME_RATE) % 2
         if self.current_frame != self.frame_index:
             self.current_frame = self.frame_index
@@ -54,21 +58,13 @@ class GamePoop:
             surface: The Pygame surface where the poop is drawn.
         """
         
-        base_key = f"JumboPoop{self.frame_index + 1}" if self.jumbo else f"Poop{self.frame_index + 1}"
-        if getattr(self, "use_hd_sprite", False):
-            sprite_key = f"{base_key}_hd"
-        elif self.use_dot_sprite:
-            sprite_key = f"{base_key}_dot"
-        else:
-            sprite_key = base_key
-        sprite = runtime_globals.misc_sprites.get(sprite_key)
-        if sprite is None:
-            # Safety fallback to base sprite if the variant is unavailable
-            # (e.g. JumboPoop has no _hd variant).
-            sprite = runtime_globals.misc_sprites.get(base_key)
+        # Its Digimon's module's poop (or Jumbo poop) in the format that
+        # Digimon was drawn in, else the game's (utils.art_overrides)
+        frames = art_overrides.poop_frames(self)
+        sprite = frames[self.frame_index % len(frames)] if frames else None
         if sprite is None:
             return
-        #surface.blit(sprite, (self.x, self.y))
+        sprite = art_overrides.scaled(sprite, runtime_globals.UI_SCALE)
         blit_with_cache(surface, sprite, (self.x, self.y))
 
     def patch(self):
@@ -87,4 +83,8 @@ class GamePoop:
             self.use_dot_sprite = False
         if not hasattr(self, "use_hd_sprite"):
             self.use_hd_sprite = False
+        if not hasattr(self, "module"):
+            self.module = None
+        if not hasattr(self, "device_version"):
+            self.device_version = None
 

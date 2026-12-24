@@ -278,12 +278,18 @@ class PacketExchange:
         # digits. The hit and unnamed fields sit in the same places, which
         # is a reading carried across from the Mini and not a measurement --
         # see `protocol_constants.IC`.
-        if wire in ("DMM", "IC") and last:
+        if wire in ("DMM", "IC", "XWM") and last:
             limits, device = self.simulator.mini_family()
             final = (device.generate_packet5 if wire == "IC"
                      else device.generate_packet4)
             flags = (int.from_bytes(packet, "big") >> 9) & 0x7
-            if heard:
+            if heard and wire == "XWM":
+                # The Xros Mini's field is HitMe; its parse gives the hits
+                # in the Mini's sense, and ours are their inverse.
+                their = device.parse(self.received[:limits.PACKET_COUNT])
+                hits = (~their["hits"]) & 0x1F
+                flags = their["flags"]
+            elif heard:
                 theirs = int.from_bytes(self.received[index], "big")
                 hits = (~(theirs >> 4)) & 0x1F
                 flags = (theirs >> 9) & 0x7
@@ -724,6 +730,97 @@ class PacketExchange:
         result.simulator.sent_echoed_outcome = False
         result.simulator.sent_echoed_version = False
         return result
+
+
+class XwmOpener:
+    """The Xros Mini's C Battle opened from the cable by START, as one fixed
+    Y1 ROM (protocol_constants.XWM.DCOM_OPENS_PREROLLED; the pattern of the iC's
+    battle.dcom.twin_dvice.IcOpener): our four packets, packet 4's HitMe
+    rolled now, since a stock adapter cannot roll between packets. The
+    device answers with the inverse, as it answered dmcomm's
+    ``Y1-1017-0097-2E47-@C1F7`` in every capture, so the roll decides the
+    rounds. It cannot see the device's Power, so it rolls at our Power
+    against itself, 50% a round (ASSUMED, as IcOpener). Stands in for
+    ``PacketExchange`` in ``DComView`` for the command; the adapter's report
+    is read as any other (from_transcript)."""
+
+    def __init__(self, simulator, digimon, rng=None):
+        import random
+        from battle.sim.battle_simulator import XWMDevice
+        xwm = protocol_constants.XWM
+        rng = rng or random
+        self.turn = protocol_constants.DCOM_TURN_GO_FIRST
+        planned = simulator.generate_player_packets(digimon, turn=self.turn, peer=False)
+        if not planned or len(planned) != xwm.PACKET_COUNT:
+            raise ValueError("no XWM packets for this Digimon")
+        mine = XWMDevice.parse(planned)
+        #: Our chance a round: our Power against itself (the device's is unheard).
+        self.rate = protocol_constants.hit_rate(xwm, mine["power"], mine["attribute"],
+                                                mine["power"], mine["attribute"])
+        #: Our hits in the Mini's sense (a round we land), round 1 lowest;
+        #: packet 4's HitMe is their inverse.
+        self.hits = sum(1 << turn for turn in range(xwm.TURNS) if rng.randint(0, 99) < self.rate)
+        self.packets = list(planned[:3]) + [XWMDevice.generate_packet4(planned[:3], self.hits)]
+        simulator.opening = True
+        self._command = simulator.build_command(self.packets, turn=self.turn)
+
+    def cable_command(self):
+        return self._command
+
+    def device_opened(self, line):
+        """The device's own opening, heard one packet late: its four packets
+        as hex and ours as the answer it played, or None for any other line.
+
+        **The device opens a C Battle too** (2026-12-17, the owner's Red
+        against our ROM: ``s:3017 r:0057 s:0057 r:0407 s:0497 r:5007 s:9107
+        t``). It sent its packet 1 while the adapter sat between two tries,
+        took our packet 1 as the answer, and the adapter heard its packets
+        2-4 as replies to ours; our packet 4 went unanswered, because the
+        device had finished. The battle ran on the device (owner: "it worked
+        on the device").
+
+        * The shape: ``s r s r s r s``, our four packets in order, three
+          replies, the first of them a packet 2 (top nibble 0, where a
+          packet 1 carries the shell 1-3), every one ending in 7.
+        * The device's packet 1 is rebuilt, not guessed: its Power names the
+          rung, the rung the one slot (the starter 1, a form 10 + rung), and
+          the side's sixteen digits must sum to C, which leaves one shell.
+          A side that leaves none in 1-3 is not this shape. The Red's line
+          gives ``1017``, its starter, as capture 20261212-002 had it.
+        * The device opened, so its HitMe decided the rounds, and "the first
+          ignores wrong hit bits in the reply" (dmcomm): our packet 4 is
+          read as the answer it stood for, the device's HitMe inverted and
+          its three bits copied (``DCOM_FINAL_SEGMENT``, ``@C^1^F7``).
+        """
+        import re
+        from battle.sim.battle_simulator import XWMDevice
+        xwm = protocol_constants.XWM
+        tokens = re.findall(r'(?<![0-9A-Za-z])([sr]):([0-9A-Fa-f]{4})(?![0-9A-Fa-f])', line or "")
+        if [kind for kind, _ in tokens] != ['s', 'r', 's', 'r', 's', 'r', 's']:
+            return None
+        sent = [value.upper() for kind, value in tokens if kind == 's']
+        if sent != [bytes(packet).hex().upper() for packet in self.packets]:
+            return None
+        words = [int(value, 16) for kind, value in tokens if kind == 'r']
+        if any(word & 0xF != xwm.EOL for word in words) or words[0] >> 12 or words[1] >> 14:
+            return None
+        power = (words[0] >> 4) & 0xFF
+        if power < xwm.RUNG_BASE:
+            return None
+        rung = (power - xwm.RUNG_BASE) // xwm.RUNG_STEP
+        if rung > xwm.MAX_RUNG:
+            return None
+        slot = xwm.rung_slot(rung)
+        digits = sum((word >> shift) & 0xF for word in words for shift in (0, 4, 8, 12))
+        digits += (slot >> 4) + (slot & 0xF) + xwm.EOL
+        version = (xwm.CHECKSUM_REMAINDER - digits) % 16
+        low, high = xwm.VERSION_RANGE
+        if not low <= version <= high:
+            return None
+        theirs = ['%04X' % ((version << 12) | (slot << 4) | xwm.EOL)] + ['%04X' % word for word in words]
+        device = XWMDevice.parse([bytes.fromhex(packet) for packet in theirs])
+        answer = XWMDevice.generate_packet4(self.packets[:3], device['hit_me'], flags=device['flags'])
+        return theirs, list(self.packets[:3]) + [answer]
 
 
 def simulate_exchange(battle_format, device1, device2):

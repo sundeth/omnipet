@@ -13,9 +13,15 @@ module's record at that slot with its devices.json number (2026-11-06):
 Packet 4 is the charge's pattern and packet 5 the check: neither is the
 slot's. Every capture here carried no weapon.
 
-Known disagreement: 10X Garbagemon (index 19) sends Field 4, Dark (capture
-2408); the module has the Master Book's Machine. The owner's call (2026-11-06),
-so its packet 2 is not held here.
+10X Garbagemon (index 19) sends Field 4, Dark (capture 2408), where the
+Master Book's profile says Machine/Mutant: the module took the capture on
+2026-12-17 (utilities/IC/ic_db_captures_20261217.py; the owner's readings
+outrank the books), so its packet 2 is held here like any other.
+
+The Burst's index names no slot: it sent index 6 for Candlemon, ShellNumemon
+and Agumon (2026-11-26), so its packet 1 is held to the version only, and its
+rows give the module's slot. Burst Agumon's packet 3 (28 against the 10X/20X
+Agumon's 25) is not in `IC.MINI_POWER_BY_SLOT` yet.
 """
 import os
 import sys
@@ -71,7 +77,15 @@ CAPTURES = [
     (2, 26, "MarineAngemon", 1638, "11A7-5547-0D07"),
     (2, 27, "Agumon Expert", 2080, "11B7-4047-0A87"),
     (2, 28, "TonosamaMamemon", 2227, "11C7-5D57-0E07"),
-    (3, 6, "Candlemon", 2672, "2067-4C57-0157"),
+    (3, 4, "Agumon", 2695, "2067-4047-01C7"),
+    (3, 9, "Candlemon", 2672, "2067-4C57-0157"),
+    (3, 15, "ShellNumemon", 2686, "2067-4CA7-0327"),
+    (3, 21, "MegaSeadramon", 2732, "2067-44D7-0707"),
+    (3, 24, "MirageGaogamon", 2932, "2067-4317-0B37"),
+    # Burst forms, after the Air Signal (2026-12-02/03): no Aura on these
+    (3, 50, "Leviamon", 2930, "2067-5967-0DF7"),
+    (3, 51, "Boltmon", 2931, "2067-5917-0E77"),
+    (3, 53, "MirageGaogamon: Burst Mode", 2934, "2067-5357-0FF7"),
 ]
 
 #: The Power the same slots sent on the Mini/Accel wire (the iC in its
@@ -83,7 +97,9 @@ MINI_WIRE_POWER = {
 }
 
 #: Fields the module and the capture disagree on, left to the owner.
-KNOWN = {(1, 19): "packet 2"}
+KNOWN = {(3, 4): {"packet 3"}}
+#: Module versions whose packet 1 index is not the slot (the Burst).
+INDEX_NOT_SLOT = {3}
 
 
 def words(text):
@@ -110,11 +126,14 @@ class ICWireAgainstCaptures(ICCase):
                 d1, d2, d3 = words(sent)
                 # The version's two low bits and the index; the device's own
                 # flag bits are not ours to copy.
-                self.assertEqual(((p1 >> 12) & 0b11, (p1 >> 4) & 0xFF),
-                                 ((d1 >> 12) & 0b11, (d1 >> 4) & 0xFF), "packet 1")
-                if KNOWN.get((version, index)) != "packet 2":
+                self.assertEqual((p1 >> 12) & 0b11, (d1 >> 12) & 0b11, "packet 1 version")
+                if version not in INDEX_NOT_SLOT:
+                    self.assertEqual((p1 >> 4) & 0xFF, (d1 >> 4) & 0xFF, "packet 1 index")
+                known = KNOWN.get((version, index), set())
+                if "packet 2" not in known:
                     self.assertEqual((p2 >> 4) & 0xFF, (d2 >> 4) & 0xFF, "packet 2")
-                self.assertEqual((p3 >> 4) & 0xFF, (d3 >> 4) & 0xFF, "packet 3")
+                if "packet 3" not in known:
+                    self.assertEqual((p3 >> 4) & 0xFF, (d3 >> 4) & 0xFF, "packet 3")
 
     def test_packet_3_is_the_mini_wire_power(self):
         from battle.sim import protocol_constants

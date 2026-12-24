@@ -66,17 +66,14 @@ class DocumentationBuilder:
         Returns:
             Dictionary with module information or None if invalid
         """
-        # Check for logo
-        logo_path = os.path.join(module_path, "logo.png")
-        flag_path = os.path.join(module_path, "Flag.png")
-        
-        # Use logo.png if available, otherwise Flag.png
+        # Use logo.png if available, otherwise BattleIcon.png (Flag.png is
+        # retired, 2026-12-15)
         icon_file = None
-        if os.path.exists(logo_path):
-            icon_file = "logo.png"
-        elif os.path.exists(flag_path):
-            icon_file = "Flag.png"
-        
+        for name in ("logo.png", "BattleIcon.png"):
+            if os.path.exists(os.path.join(module_path, name)):
+                icon_file = name
+                break
+
         if not icon_file:
             return None
         
@@ -121,7 +118,7 @@ class DocumentationBuilder:
                 <ul>
                     <li>Create a <code>documentation</code> folder in your module directory</li>
                     <li>Add an <code>index.html</code> file with your module's documentation</li>
-                    <li>Ensure your module has a <code>logo.png</code> or <code>Flag.png</code> file</li>
+                    <li>Ensure your module has a <code>logo.png</code> or <code>BattleIcon.png</code> file</li>
                 </ul>
                 <p>You can find modules in the <code>modules</code> folder of your Omnipet installation.</p>
             </div>

@@ -189,31 +189,79 @@ def native_pixels(surface, min_size=8, tolerance=0.0):
     leaving at least *min_size* pixels; art with no blocks (HD) is returned
     as it is. With a *tolerance* (a fraction of the drawn pixels), a grid
     that a few stray pixels break still counts: the default Protein has one
-    block of two colours."""
+    block of two colours.
+
+    A frame whose blocks do not start at its corner (the art moved by a
+    screen pixel or two: five of D-3 Stingmon's frames, 2026-11-29) is read
+    on its shifted grid, only when no grid from the corner fits, and comes
+    back at the same size as its set's other frames (the art moved by under
+    one of its pixels); without that the PetSelector drew those frames
+    smaller than the rest."""
     w, h = surface.get_size()
-    original = pygame.image.tostring(surface, "RGBA") if not tolerance else None
-    drawn = pygame.mask.from_surface(surface) if tolerance else None
-    allowed = max(1, int(drawn.count() * tolerance)) if tolerance else 0
-    for block in range(min(w, h) // max(1, min_size), 1, -1):
-        if w % block or h % block:
-            continue
-        small = pygame.transform.scale(surface, (w // block, h // block))
-        rebuilt = pygame.transform.scale(small, (w, h))
-        if not tolerance:
-            if pygame.image.tostring(rebuilt, "RGBA") == original:
-                return small
-            continue
-        # Colours compared over black, so what an invisible pixel holds does
-        # not count; the outline is compared on its own.
-        flat, flat_rebuilt = pygame.Surface((w, h)), pygame.Surface((w, h))
-        flat.blit(surface, (0, 0))
-        flat_rebuilt.blit(rebuilt, (0, 0))
-        colours = w * h - pygame.transform.threshold(None, flat, None, (1, 1, 1, 1), None, 0, flat_rebuilt)
-        shape = pygame.mask.from_surface(rebuilt)
-        outline = drawn.count() + shape.count() - 2 * drawn.overlap_area(shape, (0, 0))
-        if colours + outline <= allowed:
+    blocks = [b for b in range(min(w, h) // max(1, min_size), 1, -1) if not (w % b or h % b)]
+    for block in blocks:
+        small = _grid_reduced(surface, block, tolerance)
+        if small is not None:
             return small
+    # The art's first drawn column and row start a block: that gives the
+    # shift, one try a block size
+    art = surface.get_bounding_rect(min_alpha=1)
+    for block in blocks if art.w and art.h else ():
+        ox, oy = -art.left % block, -art.top % block
+        if not (ox or oy):
+            continue
+        canvas = pygame.Surface((w + block, h + block), pygame.SRCALPHA, 32)
+        canvas.fill((0, 0, 0, 0))
+        canvas.blit(surface, (ox, oy), special_flags=pygame.BLEND_RGBA_MAX)
+        # Every invisible pixel alike (the art's may hold white, the border
+        # added here holds black)
+        pygame.mask.from_surface(canvas, 1).to_surface(canvas, setcolor=None, unsetcolor=(0, 0, 0, 0))
+        small = _grid_reduced(canvas, block, tolerance)
+        if small is None:
+            continue
+        # Back to the set's size: drop the empty column and row
+        tw, th = w // block, h // block
+        drawn = small.get_bounding_rect(min_alpha=1)
+        x0 = 0 if drawn.right <= tw else 1
+        y0 = 0 if drawn.bottom <= th else 1
+        if drawn.left < x0 or drawn.top < y0:
+            continue
+        return small.subsurface((x0, y0, tw, th)).copy()
+    if not tolerance:
+        # Last: a grid that a few stray pixels break (1 %, as the Digimon
+        # strip and the items read theirs); some sets have one frame so
+        # (D-3 Sukamon's, Seadramon's...), which came back full size
+        for block in blocks:
+            small = _grid_reduced(surface, block, STRAY_PIXELS)
+            if small is not None:
+                return small
     return surface
+
+
+#: native_pixels' last resort: the share of drawn pixels that may break a grid
+STRAY_PIXELS = 0.01
+
+
+def _grid_reduced(surface, block, tolerance):
+    """*surface* reduced by *block* when it is drawn in blocks of that size
+    from its corner (within *tolerance*, see native_pixels), else None."""
+    w, h = surface.get_size()
+    small = pygame.transform.scale(surface, (w // block, h // block))
+    rebuilt = pygame.transform.scale(small, (w, h))
+    if not tolerance:
+        same = pygame.image.tostring(rebuilt, "RGBA") == pygame.image.tostring(surface, "RGBA")
+        return small if same else None
+    drawn = pygame.mask.from_surface(surface)
+    allowed = max(1, int(drawn.count() * tolerance))
+    # Colours compared over black, so what an invisible pixel holds does
+    # not count; the outline is compared on its own.
+    flat, flat_rebuilt = pygame.Surface((w, h)), pygame.Surface((w, h))
+    flat.blit(surface, (0, 0))
+    flat_rebuilt.blit(rebuilt, (0, 0))
+    colours = w * h - pygame.transform.threshold(None, flat, None, (1, 1, 1, 1), None, 0, flat_rebuilt)
+    shape = pygame.mask.from_surface(rebuilt)
+    outline = drawn.count() + shape.count() - 2 * drawn.overlap_area(shape, (0, 0))
+    return small if colours + outline <= allowed else None
 
 
 def fit_whole(surface, box):

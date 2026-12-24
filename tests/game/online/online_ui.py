@@ -41,13 +41,6 @@ def button(game, text):
     return None
 
 
-def labels(game):
-    """Texts of the visible labels, in order."""
-    from ui.components.label import Label
-    return [str(getattr(c, "text", "")) for c in components(game)
-            if isinstance(c, Label) and getattr(c, "visible", True)]
-
-
 def tap_button(env, game, text, frames=2):
     """Tap the button labelled *text*; fails loudly when it is missing or
     disabled (a disabled button ignores the tap in the game too)."""

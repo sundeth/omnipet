@@ -6,12 +6,21 @@ by the tutorial: it allows exiting, using an item (only the one at
 filter) and moving through the list when the tutorial says so, and tells the
 tutorial when the item was used instead of leaving.
 
+The chosen row shows its USE chip as in the game (2026-11-29: the tutorial's
+SKIP no longer sits over it), and A or USE uses the item; a tap on another
+row, a filter tab, the strip or anything off the highlight is refused. The
+tutorial points at the list's rows, its filter tabs, the Digimon strip, the
+description bar and the chosen row's USE (``get_*_rect``, base 240
+coordinates, from where the list draws them at this screen's size).
+
 Ported to the reworked inventory 2026-11-07, when the old scene was removed;
-the tutorial's own rework (its texts and highlights) comes after every scene's
-(owner).
+its texts and highlights reworked 2026-11-29.
 """
 
+import pygame
+
 from scenes.scene_inventory import SceneInventory
+from scenes.tutorial_scenes.tutorial_focus import to_base
 from core import runtime_globals
 
 
@@ -24,7 +33,6 @@ class TutorialInventory(SceneInventory):
         # Tutorial control flags
         self.allow_exit = False
         self.allow_use_item = False
-        self.allow_discard = False
         self.allow_navigation = True
         self.on_item_used_callback = None
         self.required_item_index = None  # If set, only this item index can be used
@@ -34,10 +42,6 @@ class TutorialInventory(SceneInventory):
         if self.item_list:
             self.item_list.set_filter("all", sound=False)
             self.item_list.set_selected_index(0, instant_scroll=True)
-            # No USE chip: the tutorial's touch SKIP pill (200, 40) sits on the
-            # first row's. A tap on the chosen row uses the item (ItemList
-            # without a chip), as A does.
-            self.item_list.use_label = None
         runtime_globals.game_console.log("[TutorialInventory] Tutorial inventory scene initialized")
 
     def set_allow_exit(self, allow: bool, callback=None):
@@ -55,8 +59,13 @@ class TutorialInventory(SceneInventory):
         self.allow_use_item = allow
         self.on_item_used_callback = callback
         self.required_item_index = required_index
-        if required_index is not None and self.item_list:
-            self.item_list.set_selected_index(required_index, instant_scroll=True)
+        if required_index is not None:
+            self.choose(required_index)
+
+    def choose(self, index):
+        """Put the list's selection on row *index* (its USE shows)."""
+        if self.item_list and 0 <= index < len(self.item_list.items):
+            self.item_list.set_selected_index(index, instant_scroll=True)
             self._on_item_chosen(self.item_list.selected_item(), self.item_list.selected_index)
 
     def _check_item_allowed(self, index=None):
@@ -125,35 +134,67 @@ class TutorialInventory(SceneInventory):
         else:
             self._refuse()
 
-    # Where things are, in base 240 coordinates (for highlights).
+    # ------------------------------------------------------------ where things are (base 240)
+    def _list_part(self, local):
+        """A part of the item list (its own 1x units) in base coordinates."""
+        lst = self.item_list
+        if lst is None or lst.manager is None:
+            return None
+        return to_base(self.ui_manager, lst._to_screen(pygame.Rect(local)))
+
     def get_item_list_rect(self):
-        return self.LIST_RECT
+        """The rows (the list without its filter tabs)."""
+        lst = self.item_list
+        if lst is None:
+            return self.LIST_RECT
+        width, height = lst._size()
+        x = lst._rows_x()
+        return self._list_part((x, 0, width - x, height)) or self.LIST_RECT
+
+    def get_filter_tabs_rect(self):
+        """The filter tabs down the list's left side."""
+        lst = self.item_list
+        if lst is None or not lst.filters:
+            return None
+        n = len(lst.filters)
+        return self._list_part((0, 0, lst.TAB_W, n * (lst.TAB_H + lst.TAB_GAP) - lst.TAB_GAP))
+
+    def get_strip_rect(self):
+        """The Digimon strip along the foot."""
+        selector = getattr(self, "pet_selector", None)
+        if selector is None or selector.manager is None:
+            return (4, 182, 232, 42)
+        return to_base(self.ui_manager, selector.rect)
 
     def get_description_panel_rect(self):
         """The description bar along the bottom."""
-        return (0, 227, 240, 13)
+        bar = getattr(self, "description_bar", None)
+        if bar is None or bar.manager is None:
+            return (0, 227, 240, 13)
+        return to_base(self.ui_manager, bar.rect)
 
     def _row_rect(self, index):
         lst = self.item_list
-        x, y = self.LIST_RECT[0], self.LIST_RECT[1]
         if not lst:
+            x, y = self.LIST_RECT[0], self.LIST_RECT[1]
             return (x, y, self.LIST_RECT[2], 50)
-        row = lst._row_rect(index)
-        return (x + row.x, y + row.y, row.width, row.height)
+        return self._list_part(lst._row_rect(index))
 
     def get_first_item_rect(self):
         return self._row_rect(0)
 
-    def get_second_item_rect(self):
-        return self._row_rect(1)
-
     def get_use_button_rect(self, index=None):
-        """Where a tap uses the item: in the tutorial the chosen row itself
-        (row *index*, the selected one by default)."""
+        """The USE chip of row *index* (the selected one by default), chosen
+        first; the row itself without a chip."""
         lst = self.item_list
         if not lst or not lst.items:
             return self.get_first_item_rect()
-        return self._row_rect(lst.selected_index if index is None else index)
+        if index is not None and index != lst.selected_index:
+            self.choose(index)
+        chip = lst.use_chip_rect()
+        if chip is None:
+            return self._row_rect(lst.selected_index)
+        return to_base(self.ui_manager, chip)
 
     def _return_to_game(self):
         """The tutorial leads the way: tell it the item was used, stay."""

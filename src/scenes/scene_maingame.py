@@ -15,17 +15,15 @@ from ui.windows.window_clock import WindowClock
 from ui.windows.window_mainmenu import WindowMenu
 from ui import sleep_room
 from core import game_globals, runtime_globals
-from utils import ailments, evolution_shows, sleep_rules
+from utils import ailments, art_overrides, evolution_shows, need_meters, sleep_rules
 import core.constants as constants
-from utils.pet_utils import (all_pets_hatched, distribute_pets_evenly, draw_pet_outline, field_limit_note,
-                             get_selected_pets, over_field_limit)
-from utils.pygame_utils import blit_with_cache, get_flipped_sprite, get_font
-from utils.sprite_utils import right_facing
+from utils.pet_utils import (distribute_pets_evenly, draw_pet_outline, field_limit_note, get_selected_pets,
+                             over_field_limit)
+from utils.pygame_utils import blit_with_cache
 from utils.scene_utils import change_scene
 from utils.inventory_utils import add_to_inventory, get_item_by_name
 from utils.module_utils import get_module
 from utils.quest_event_utils import ensure_daily_quests, get_hourly_random_event, roll_over_day
-from utils.inventory_utils import add_to_inventory
 from utils.asset_utils import image_load
 from utils import accessory_utils
 from ui.item_use_anim import ItemUseAnimations
@@ -71,7 +69,6 @@ class SceneMainGame:
         # also checked once a second in update().
         roll_over_day()
 
-        self.food_anims = {}  # kept for old readers; the animations are item_anims
         # Items the inventory just gave: meals eaten bite by bite, effects
         # dropping into the Digimon (ui.item_use_anim)
         self.item_anims = ItemUseAnimations()
@@ -81,19 +78,9 @@ class SceneMainGame:
         # Ensure the global last-input frame is synced when the scene is created
         runtime_globals.last_input_frame = self.frame_counter
         self._screensaver_cache = None
-        # Screensaver rendering caches (create fonts/sprites once)
+        # Screensaver rendering cache (the font is made once)
         from utils.asset_utils import font_load
-        try:
-            self._ss_time_font = font_load(TEXT_FONT, int(72 * runtime_globals.UI_SCALE))
-        except Exception:
-            self._ss_time_font = font_load(TEXT_FONT, int(72 * runtime_globals.UI_SCALE))
-        # Use module font for smaller text where available
-        try:
-            self._ss_call_font = get_font(runtime_globals.FONT_SIZE_MEDIUM)
-            self._ss_poop_font = get_font(runtime_globals.FONT_SIZE_SMALL)
-        except Exception:
-            self._ss_call_font = font_load(TEXT_FONT, int(28 * runtime_globals.UI_SCALE))
-            self._ss_poop_font = font_load(TEXT_FONT, int(24 * runtime_globals.UI_SCALE))
+        self._ss_time_font = font_load(TEXT_FONT, int(72 * runtime_globals.UI_SCALE))
 
         # Latched screensaver alert flags. Alerts can only be cleared through
         # the menus, which dismisses the screensaver — so once a flag latches
@@ -152,6 +139,12 @@ class SceneMainGame:
                 f"[SceneMainGame] Party of {len(game_globals.pet_list)} is over the limit of "
                 f"{constants.PARTY_LIMIT}: opening the freezer.")
             change_scene("freezer")
+
+        # The Care scene's CLEAN (scenes.scene_care): the game's own flush,
+        # here where the poops are (owner, 2026-12-18); its sound was the tag's
+        if runtime_globals.care_flush:
+            runtime_globals.care_flush = False
+            self.start_cleaning(sound=False)
 
     def update(self) -> None:
         """
@@ -481,7 +474,6 @@ class SceneMainGame:
         # The items the inventory just gave (ui.item_use_anim): a meal eaten
         # bite by bite on the Digimon's chewing frame, an effect dropping into
         # the Digimon. Every picture is made here, once.
-        self.food_anims = {}
         if not hasattr(self, "item_anims"):
             self.item_anims = ItemUseAnimations()
         self.item_anims.load(getattr(runtime_globals, "game_pet_eating", {}))
@@ -654,10 +646,10 @@ class SceneMainGame:
             self._ss_active = False
 
         # Draw the static layers directly: the background is one cached blit,
-        # the menu is two cached strips, the clock is one cached bar. Each
-        # keeps its own cache, so nothing full-screen is rebuilt per second
-        # (the old composite re-allocated a screen-sized surface every second
-        # just because the clock shows seconds).
+        # the menu is two cached strips, the clock two cached plates (remade
+        # once a minute). Each keeps its own cache, so nothing full-screen is
+        # rebuilt per second (the old composite re-allocated a screen-sized
+        # surface every second just because the clock showed seconds).
         self.background.draw(surface)
         # The lights: the room dark when every light is off, the bed's
         # corner when its sleepers' are; never where the menu's icons sit
@@ -758,24 +750,20 @@ class SceneMainGame:
         else:
             pet.draw(surface)
 
-        # Only fetch (and flip) the frame when an outline is actually drawn —
-        # the common case draws no outline and used to pay a flip per pet per
-        # frame anyway.
+        # Only fetch the frame when an outline is actually drawn: the picture
+        # the pet drew (pet.shown_frame: a DinoKun's own pose, facing its
+        # way), so the outline traces what is on the screen
         is_selected = pet in selected_pets
         is_highlighted = (self.selection_mode == "pet" and index == self.pet_selection_index)
         is_hovered = index == self.hovered_pet_index
-        if is_selected or is_highlighted or is_hovered:
-            frame_enum = pet.animation_frames[pet.frame_index]
-            frame = runtime_globals.pet_sprites[pet][frame_enum.value]
-            if pet.direction == 1:
-                frame = right_facing(frame, runtime_globals.pet_sprites_right.get(pet))
-
+        frame = pet.shown_frame()[1] if (is_selected or is_highlighted or is_hovered) else None
+        if frame is not None:
             if is_selected:
-                draw_pet_outline(surface, frame, pet.x, pet.y, color=constants.FONT_COLOR_BLUE)  # blue outline
+                draw_pet_outline(surface, frame, *pet.place(frame), color=constants.FONT_COLOR_BLUE)  # blue outline
             if is_highlighted:
-                draw_pet_outline(surface, frame, pet.x, pet.y, color=constants.FONT_COLOR_YELLOW)  # yellow highlight
+                draw_pet_outline(surface, frame, *pet.place(frame), color=constants.FONT_COLOR_YELLOW)  # yellow highlight
             elif is_hovered:
-                draw_pet_outline(surface, frame, pet.x, pet.y, color=constants.FONT_COLOR_YELLOW)  # mouse hover
+                draw_pet_outline(surface, frame, *pet.place(frame), color=constants.FONT_COLOR_YELLOW)  # mouse hover
 
         if show_hearts and pet.stage > 0:
             module = get_module(pet.module)
@@ -795,11 +783,25 @@ class SceneMainGame:
             # in new colours past the fourth (owner, 2026-11-24; ui.hearts)
             stomach_shown = pet_stats.shows_stomach(pet_stats.parse_visible_stats(
                 getattr(module, "visible_stats", []) if module else []))
-            self.draw_hearts(surface, hearts_x, hearts_y, pet.hunger, total_hearts, factor, layered=stomach_shown)
+            # (a meter's own pictures, where its module has them: the
+            # DinoKun's bowls and glasses, taller than a heart)
+            art = art_overrides.meter_art("hunger", pet)
+            self.draw_hearts(surface, hearts_x, hearts_y, pet.hunger, total_hearts, factor, layered=stomach_shown,
+                             art=art)
+            row = int((8 if art else 6) * runtime_globals.UI_SCALE)
             # The Strength row only on a device that has the meter (not the
             # iC or Digimon World, whose Strength is never filled).
             if pet_stats.tracks_strength(getattr(module, "visible_stats", []) if module else ["Strength"]):
-                self.draw_hearts(surface, hearts_x, hearts_y + int(6 * runtime_globals.UI_SCALE), pet.strength, total_hearts, factor)
+                hearts_y += row
+                self.draw_hearts(surface, hearts_x, hearts_y, pet.strength, total_hearts, factor)
+            # Thirst under it where the module has the meter (the DinoKun;
+            # owner, 2026-12-19): with Hunger, its basic needs
+            if need_meters.shown(module, "thirst"):
+                value, hearts, points = pet_stats.heart_meter(
+                    "thirst", need_meters.value(pet, "thirst"), 4, ["Thirst"],
+                    meter_max=need_meters.cap(module, "thirst"))
+                self.draw_hearts(surface, pet.x + runtime_globals.PET_WIDTH // 2 - hearts * heart_size // 2,
+                                 hearts_y + row, value, hearts, points, art=art_overrides.meter_art("thirst", pet))
 
     def draw_cleaning(self, surface: pygame.Surface) -> None:
         """
@@ -902,22 +904,24 @@ class SceneMainGame:
                         surface.blit(text_surface, (text_x, text_y))
 
     def draw_hearts(self, surface: pygame.Surface, x: int, y: int, value: int, total_hearts: int = 4, factor: int = 1,
-                    layered: bool = False) -> None:
+                    layered: bool = False, art: dict = None) -> None:
         """
-        Draws heart icons to represent hunger or strength.
+        Draws heart icons to represent hunger, strength or thirst.
         total_hearts controls how many hearts to show (2, 3, or 4 depending on module).
         factor controls how many value points equal one full heart.
         layered: the value may pass the hearts (a device showing its stomach):
         past the last heart they fill again in new colours (ui.hearts).
+        art: the meter's own pictures in the hearts' place ({"full", "half",
+        "empty"}, utils.art_overrides.meter_art).
         The picture depends only on those, so it is drawn once: keyed by
         the position too, the cache grew with every step a Digimon took and
         every row was redrawn each second.
         """
         layered = bool(layered and factor == 1 and value > total_hearts)
-        cache_key = (value, total_hearts, factor, layered)
+        cache_key = (value, total_hearts, factor, layered, id(art["full"]) if art else None)
         heart_surface = self._hearts_cache.get(cache_key)
 
-        if heart_surface is None and layered:
+        if heart_surface is None and layered and not art:
             from ui import hearts as ui_hearts
             heart_size = int(8 * runtime_globals.UI_SCALE)
             heart_surface = pygame.Surface((total_hearts * heart_size, heart_size), pygame.SRCALPHA)
@@ -930,17 +934,20 @@ class SceneMainGame:
         if heart_surface is None:
             heart_size = int(8 * runtime_globals.UI_SCALE)
             heart_surface = pygame.Surface((total_hearts * heart_size, heart_size), pygame.SRCALPHA)
+            sprites = {kind: pygame.transform.scale(picture, (heart_size, heart_size))
+                       for kind, picture in art.items()} if art else {
+                kind: self.sprites[f"heart_{kind}"] for kind in ("full", "half", "empty")}
             # Round value up to nearest half-heart step so e.g. 3.25 displays as 3.5 (half heart)
             step = factor * 0.5
             rounded_value = math.ceil(value / step) * step if step > 0 else value
             for i in range(total_hearts):
                 heart_x = i * heart_size
                 if rounded_value >= (i + 1) * factor:
-                    heart_sprite = self.sprites["heart_full"]
+                    heart_sprite = sprites["full"]
                 elif rounded_value >= i * factor + (factor / 2):
-                    heart_sprite = self.sprites["heart_half"]
+                    heart_sprite = sprites["half"]
                 else:
-                    heart_sprite = self.sprites["heart_empty"]
+                    heart_sprite = sprites["empty"]
                 heart_surface.blit(heart_sprite, (heart_x, 0))
             self._hearts_cache[cache_key] = heart_surface
 
@@ -1039,7 +1046,7 @@ class SceneMainGame:
                         self.event_stage = 0
                         self.event_gift_timer = 0
                         runtime_globals.game_sound.play("menu")
-                        runtime_globals.game_console.log(f"[Events] Declined event")
+                        runtime_globals.game_console.log("[Events] Declined event")
                         return
                 else:
                     # Other event types - A to complete after 0.5 seconds
@@ -1049,7 +1056,7 @@ class SceneMainGame:
                         self.event_stage = 0
                         self.event_gift_timer = 0
                         runtime_globals.game_sound.play("menu")
-                        runtime_globals.game_console.log(f"[Events] Completed event")
+                        runtime_globals.game_console.log("[Events] Completed event")
                         return
             # Return early if in event mode to prevent normal input processing
             if self.event_stage > 0:
@@ -1191,7 +1198,7 @@ class SceneMainGame:
         if not self._menu_can_open(index):
             self.menu.refuse(index)
             self._open_menu_item(index)     # says why: its sound, its message
-        elif index == 4:
+        elif index == 4 and not self._care_party():
             self.menu.press(index, sound=None)
             self._open_menu_item(index)
         else:
@@ -1206,7 +1213,8 @@ class SceneMainGame:
             fighters = [pet for pet in get_selected_pets() if pet.can_battle()]
             return bool(fighters) and not over_field_limit(fighters)
         if index == 4:
-            return bool(game_globals.poop_list) and self._can_flush()
+            # With a DinoKun or a Tamagotchi in the party it opens the Care scene
+            return self._care_party() or (bool(game_globals.poop_list) and self._can_flush())
         if index == 6:
             return any(ailments.ailing(pet) for pet in game_globals.pet_list)
         return True
@@ -1229,7 +1237,10 @@ class SceneMainGame:
         elif index == 3:
             self.start_battle()
         elif index == 4:
-            self.start_cleaning()
+            if self._care_party():
+                self.start_scene("care")
+            else:
+                self.start_cleaning()
         elif index == 5:
             self.start_scene("sleepmenu")
         elif index == 6:
@@ -1320,18 +1331,33 @@ class SceneMainGame:
         """
         self.start_scene("shop")
 
-    def start_cleaning(self) -> None:
+    def start_cleaning(self, sound=True) -> None:
         """
         Starts the screen cleaning action if there are poops. A device that
         refuses to flush while the Digimon sleeps (`care_flush_blocked_sleeping`:
-        the Digimon Mini) refuses it while every pet sleeps on one.
+        the Digimon Mini) refuses it while every pet sleeps on one. *sound*
+        False: the Care scene's CLEAN, whose tag already played it.
         """
         if not game_globals.poop_list or not self._can_flush():
-            runtime_globals.game_sound.play("cancel")
+            if sound:
+                runtime_globals.game_sound.play("cancel")
             return
-        runtime_globals.game_sound.play("menu")
+        if sound:
+            runtime_globals.game_sound.play("menu")
         self.cleaning = True
         self.cleaning_x = runtime_globals.SCREEN_WIDTH
+
+    @staticmethod
+    def _care_party() -> bool:
+        """Whether the poop button opens the Care scene: a hatched, living
+        `_kun` pet (a DinoKun) or one with Discipline (a Tamagotchi) is in
+        the party (scenes.scene_care, 2026-12-18). Without one the button
+        flushes here, as it always has."""
+        from utils import discipline
+        from utils.kun_format import is_kun_pet
+        return any(pet.stage > 0 and pet.state != "dead"
+                   and (is_kun_pet(pet) or discipline.shown(get_module(pet.module)))
+                   for pet in game_globals.pet_list)
 
     @staticmethod
     def _can_flush() -> bool:

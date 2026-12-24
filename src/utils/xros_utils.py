@@ -28,17 +28,18 @@ Requirements checked at selection time:
                 holding that much, and spent when the form is taken
                 (DMXW's DigiXros, humulos "Required DP: 1" to "7")
     megahit   — battle-time condition; does NOT gate the pre-battle selection
+    air_signal — [min, max] the Air Signal results (0-15 blocks) that give a Burst
+                form (type "Burst"; utils.burst_utils). Burst forms are never
+                in the pre-battle chooser: the Air Signal before the battle
+                picks one, the first whose range holds its result
+                (`burst_evolution_for`); without a range none does
 
 While transformed the pet uses the target form's sprites and power, plus its
 attack / hp when the target defines non-default (non-zero) values.
 """
 
-import os
-import pygame
-
 from core import runtime_globals
 from utils import ailments
-from utils.asset_utils import image_load, resolve_path
 from utils.data_compat import availability as read_availability
 from utils.module_utils import get_module
 from utils.utils_unlocks import is_unlocked
@@ -419,20 +420,55 @@ def pay_xros_cost(pet, evo) -> int:
     return cost
 
 
+#: The Digivice Burst's temporary evolution: given by the Air Signal
+#: (utils.burst_utils), never offered in the chooser
+BURST = "Burst"
+
+
+def is_burst(evo) -> bool:
+    """Whether *evo* is a Burst Evolution (type "Burst")."""
+    return str((evo or {}).get("type") or "").strip().casefold() == BURST.casefold()
+
+
+def _met(evo, pet, area) -> bool:
+    """Every requirement the selection checks (all but `megahit`)."""
+    return (bool(evo.get("to")) and _strength_ok(evo, pet) and _unlock_ok(evo, pet)
+            and _friends_ok(evo, pet) and _area_ok(evo, area) and _cost_ok(evo, pet))
+
+
 def get_available_temp_evolutions(pet, area=0):
     """Return the pet's temporary evolutions whose requirements are met now.
 
     ``area`` is the battle's adventure area in the pet's own module, 0 for
-    any other battle (a connection, an event): see `battle_area`.
+    any other battle (a connection, an event): see `battle_area`. Burst
+    forms are left out: the Air Signal gives them (`burst_evolution_for`).
     """
-    result = []
-    for evo in (getattr(pet, "temp_evolve", None) or []):
-        if not evo.get("to"):
-            continue
-        if _strength_ok(evo, pet) and _unlock_ok(evo, pet) and _friends_ok(evo, pet) \
-                and _area_ok(evo, area) and _cost_ok(evo, pet):
-            result.append(evo)
-    return result
+    return [evo for evo in (getattr(pet, "temp_evolve", None) or [])
+            if not is_burst(evo) and _met(evo, pet, area)]
+
+
+def air_signal_range(evo):
+    """(lo, hi) of a Burst form's `air_signal`, or None without one."""
+    rng = (evo or {}).get("air_signal")
+    if not rng:
+        return None
+    return _range(rng)
+
+
+def burst_evolutions(pet):
+    """The pet's Burst forms (type "Burst"), in the module's order."""
+    return [evo for evo in (getattr(pet, "temp_evolve", None) or []) if is_burst(evo)]
+
+
+def burst_evolution_for(pet, result, area=0):
+    """The Burst form an Air Signal *result* gives *pet*: the first of its
+    Burst Evolutions whose `air_signal` range holds the result and whose
+    other requirements are met now, or None."""
+    for evo in burst_evolutions(pet):
+        rng = air_signal_range(evo)
+        if rng and rng[0] <= int(result) <= rng[1] and _met(evo, pet, area):
+            return evo
+    return None
 
 
 # =====================================================================
@@ -593,60 +629,6 @@ def record_form(module, name, version):
 # =====================================================================
 # Asset loading for the xros animation
 # =====================================================================
-
-def _scale_to_fit(surface, max_w, max_h):
-    w, h = surface.get_size()
-    if w <= 0 or h <= 0:
-        return surface
-    scale = min(max_w / w, max_h / h)
-    if scale == 1:
-        return surface
-    return pygame.transform.scale(surface, (max(1, int(w * scale)), max(1, int(h * scale))))
-
-
-def load_xros_background(module, bg_name, cell_size):
-    """Background image from the module's backgrounds folder, scaled to the cell."""
-    if not module or not bg_name:
-        return None
-    for ext in (".png", ".jpg", ".jpeg", ".bmp"):
-        path = os.path.join(module.folder_path, "backgrounds", bg_name + ext)
-        try:
-            if os.path.exists(resolve_path(path)):
-                img = image_load(path).convert()
-                return pygame.transform.scale(img, cell_size)
-        except Exception as exc:
-            runtime_globals.game_console.log(f"[Xros] bg load failed {path}: {exc}")
-    return None
-
-
-def load_xros_animation_frames(module, anim_name, sprite_size, fit_width=None):
-    """The 5 animation frames ("name_1".."name_5").
-
-    With ``fit_width`` the frames are scaled to exactly that width, keeping
-    their aspect ratio — the X sweep is meant to span the screen, and is
-    allowed to fall short of the top and bottom. Otherwise they are fitted
-    inside a sprite_size box as before.
-    """
-    frames = []
-    if not module or not anim_name:
-        return frames
-    for i in range(1, 6):
-        path = os.path.join(module.folder_path, "animations", f"{anim_name}_{i}.png")
-        try:
-            if os.path.exists(resolve_path(path)):
-                img = image_load(path).convert_alpha()
-                if fit_width:
-                    w, h = img.get_size()
-                    if w > 0:
-                        img = pygame.transform.scale(
-                            img, (int(fit_width), max(1, int(h * fit_width / w))))
-                    frames.append(img)
-                else:
-                    frames.append(_scale_to_fit(img, sprite_size, sprite_size))
-        except Exception as exc:
-            runtime_globals.game_console.log(f"[Xros] anim load failed {path}: {exc}")
-    return frames
-
 
 def load_form_sprite(module, pet_name, frame_id, sprite_size):
     """One frame of a monster's sprite set, scaled to sprite_size (or None)."""

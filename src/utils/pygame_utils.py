@@ -5,7 +5,6 @@ import core.constants as constants
 from core import game_globals, runtime_globals
 from models import game_console
 from utils.asset_utils import image_load, resolve_path
-from utils.module_utils import get_module
 
 shadow_cache = {}  # {id(surface): shadow_surface} — validated by size on retrieval
 
@@ -256,9 +255,12 @@ def _load_module_sprites_from_folder(module, folder_name):
     dot vs. non-dot selection happens at lookup time based on the pet's
     current sprite type. Falsy when the module or folder doesn't exist.
     """
-    mod = get_module(module)
+    # Not get_module, which raises: an arena opponent can come from a module
+    # this player does not have (one made for a newer game); the shots then
+    # come from the global folders.
+    mod = (runtime_globals.game_modules or {}).get(module)
     if not mod:
-        game_console.log(f"[!] Module {module} not found for attack sprites ({folder_name}).")
+        runtime_globals.game_console.log(f"[!] Module {module} not found for attack sprites ({folder_name}).")
         return {}
 
     folder = os.path.join(mod.folder_path, folder_name)
@@ -284,22 +286,10 @@ def module_crit_attack_sprites(module):
 
 def load_misc_sprites():
     global misc_sprites
+    # The marks over a Digimon, its poop and its grave are each module's
+    # own (utils.art_overrides); these are the screen's.
     sprite_files = [
-        "Cheer.png", "Cheer_dot.png", "Cheer_hd.png",
-        "Mad1.png", "Mad2.png",
-        "Mad1_hd.png", "Mad2_hd.png",
-        "Sick1.png", "Sick2.png",
-        "Sick1_dot.png", "Sick2_dot.png",
-        "Sick1_hd.png", "Sick2_hd.png",
-        "Sleep1.png", "Sleep2.png",
-        "Sleep1_hd.png", "Sleep2_hd.png",
-        "Poop1.png", "Poop2.png",
-        "Poop1_dot.png", "Poop2_dot.png",
-        "Poop1_hd.png", "Poop2_hd.png",
-        "JumboPoop1.png", "JumboPoop2.png",
-        "JumboPoop1_dot.png", "JumboPoop2_dot.png",
         "Wash.png", "CallSignInverted.png", "SickInverted.png", "PoopInverted.png",
-        "Dots1.png", "Dots2.png",
     ]
     misc_sprites = {}
     from utils.asset_utils import asset_snake
@@ -322,8 +312,6 @@ _last_log_time = time.time()
 # Counter and timer for logging
 _blit_cache_calls = 0
 _last_cache_log_time = time.time()
-
-blit_cache = {}
 
 def rle_accelerate(surface):
     """Run-length encode a large alpha surface drawn far more often than it

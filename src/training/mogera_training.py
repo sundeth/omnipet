@@ -117,7 +117,6 @@ class MogeraTraining(Training):
                 placeholder.fill((100, 100, 100))
                 frames.append(placeholder)
                 runtime_globals.game_console.log("[MogeraTraining] Mogera sprites not found, using placeholders")
-        self.mogera1, self.mogera2, self.mogera3 = frames
         self._keyed_mogera = [_keyed(f) for f in frames]
         #: The shots' flights: (start x, start y, the height they close on)
         self._paths = []

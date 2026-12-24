@@ -10,6 +10,7 @@ Without --version the release version is src/core/version.py's VERSION, and
 every other place that names a version must agree with it.
 """
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -21,9 +22,30 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "support"))
 from paths import ROOT, temp_dir, REPORTS  # noqa: E402
 EDITOR = r"E:/Omnipet Module Editor/OmnipetModuleEditor"
 sys.path.insert(0, HERE)
-from module_audit import RELEASE_MODULES  # noqa: E402
+from module_audit import NEXT_RELEASE_MODULES as RELEASE_MODULES  # noqa: E402  (the build in the making)
 
 sys.stdout.reconfigure(encoding="utf-8")
+
+
+def documentation_age(module_dir):
+    """What is wrong with a module's generated documentation ("" when it is
+    whole and as new as the data): every page there, the oldest of them no
+    older than the newest of the module's JSON files."""
+    from module_files import DOC_PAGES, DOCS_DIR
+    folder = os.path.join(module_dir, DOCS_DIR)
+    pages = {n: os.path.join(folder, n) for n in DOC_PAGES}
+    missing = sorted(n for n, path in pages.items() if not os.path.isfile(path))
+    if len(missing) == len(pages):
+        return f"no generated documentation ({DOCS_DIR}/index.html)"
+    if missing:
+        return f"{DOCS_DIR}/ lacks {', '.join(missing)}"
+    data = {n: os.path.getmtime(os.path.join(module_dir, n)) for n in os.listdir(module_dir) if n.endswith(".json")}
+    newest = max(data, key=data.get, default=None)
+    built = min(os.path.getmtime(path) for path in pages.values())
+    if newest is None or built >= data[newest]:
+        return ""
+    stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")  # noqa: E731
+    return f"documentation older than {newest} ({stamp(built)} < {stamp(data[newest])})"
 
 
 def read(path):
@@ -143,23 +165,13 @@ class Checks:
         # "Version 1.0.0 Beta 3" does not stand in for the release.
         if not re.search(r"^\s*Version\s+" + re.escape(self.version) + r"\s*$", cl, re.M):
             self.add("DOC-03", "error", "Documentation/pages/changelog.html", f"no section for {self.version}")
-        # The generated pages live in utilities/<MODULE>/documentation/, out of
-        # the published module (owner, 2026-10-24; MOD-18 refuses them there).
+        # The generated pages live in the module, published with it (owner,
+        # 2026-11-24: "the docs stay in the module"; what may be there is
+        # MOD-18's, module_files.py).
         for m in RELEASE_MODULES:
-            d = os.path.join(ROOT, "modules", m)
-            doc_dir = os.path.join(ROOT, "utilities", m, "documentation")
-            if not os.path.isfile(os.path.join(doc_dir, "index.html")):
-                self.add("DOC-01", "error", m, "no generated documentation (utilities/%s/documentation/index.html)" % m)
-                continue
-            data = [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".json")]
-            newest = max((os.path.getmtime(p) for p in data), default=0)
-            docs = [os.path.join(dp, f) for dp, _, fs in os.walk(doc_dir) for f in fs if f.endswith(".html")]
-            built = max((os.path.getmtime(p) for p in docs), default=0)
-            if built < newest:
-                import datetime
-                stale = max(data, key=os.path.getmtime)
-                self.add("DOC-01", "error", m, "documentation older than " + os.path.basename(stale) +
-                         f" ({datetime.date.fromtimestamp(built)} < {datetime.date.fromtimestamp(newest)})")
+            detail = documentation_age(os.path.join(ROOT, "modules", m))
+            if detail:
+                self.add("DOC-01", "error", m, detail + ": tests/release/editor_docs.ps1 -Modules " + m)
 
     # UI-08 / TRN-01 ---------------------------------------------------------
     def asset_literals(self):
@@ -233,6 +245,31 @@ class Checks:
             self.add("BLD-01", "info" if hit else "warn", f"Release/{platform}",
                      ", ".join(hit) if hit else f"no artifact for {self.version}")
         self.add("BLD-01", "info", "Android", ", ".join(os.path.basename(a) for a in apks) or "no apk in bin/")
+
+    # BLD-09 -----------------------------------------------------------------
+    def update_manifests(self):
+        """A build can update itself: it holds release_manifest.json, which
+        names this version and every file in the zip as it is."""
+        import hashlib
+        import zipfile
+        for path in sorted(glob.glob(os.path.join(ROOT, "Release", f"Omnipet_*_Ver_{self.version}.zip"))):
+            name = "Release/" + os.path.basename(path)
+            with zipfile.ZipFile(path) as z:
+                names = {i.filename for i in z.infolist() if not i.is_dir()} - {"release_manifest.json"}
+                try:
+                    data = json.loads(z.read("release_manifest.json"))
+                except (KeyError, ValueError):
+                    self.add("BLD-09", "error", name, "no readable release_manifest.json: it can never update itself")
+                    continue
+                if data.get("version") != self.version:
+                    self.add("BLD-09", "error", name, f"its manifest says {data.get('version')!r}")
+                files = data.get("files", {})
+                wrong = sorted(names ^ set(files)) + [
+                    n for n in sorted(names & set(files)) if hashlib.sha256(z.read(n)).hexdigest() != files[n][1]]
+            if wrong:
+                self.add("BLD-09", "error", name, f"{len(wrong)} files not as its manifest lists them: {wrong[:3]}")
+            else:
+                self.add("BLD-09", "info", name, f"{data.get('platform')}: {len(files)} files as listed")
 
     # BLD-07 -----------------------------------------------------------------
     #: Trees every build copies whole (build/*.ps1, buildozer.spec, the PyInstaller specs).
@@ -402,6 +439,7 @@ class Checks:
         self.asset_literals()
         self.artifacts()
         self.build_contents()
+        self.update_manifests()
         return self.findings
 
 

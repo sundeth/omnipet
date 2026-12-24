@@ -69,7 +69,6 @@ class XrosSelector:
         self.ui_manager = ui_manager
         self.entries = []          # one per pet
         self.focus = 0             # 0..n-1 = boxes, n = confirm button
-        self.confirmed = False
 
         sw, sh = runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT
         scale = runtime_globals.UI_SCALE
@@ -301,7 +300,6 @@ class XrosSelector:
             if self.focus < len(self.entries):
                 self._cycle(self.entries[self.focus])
             else:
-                self.confirmed = True
                 runtime_globals.game_sound.play("menu")
                 return "confirm"
             return None
@@ -309,7 +307,6 @@ class XrosSelector:
         if event_type == "LCLICK" and event_data and "pos" in event_data:
             pos = event_data["pos"]
             if self.confirm_rect.collidepoint(pos):
-                self.confirmed = True
                 runtime_globals.game_sound.play("menu")
                 return "confirm"
             # The arrows only exist on the focused box, so only its arrows are

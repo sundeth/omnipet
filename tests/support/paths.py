@@ -20,6 +20,10 @@ MODULES = os.path.join(ROOT, "modules")
 ASSETS = os.path.join(ROOT, "assets")
 TMP = os.path.join(ROOT, "tmp", "tests")
 REPORTS = os.path.join(ROOT, "tmp", "release-reports")
+#: Proof-of-concept modules the tests leave out (owner, 2026-12-10:
+#: "DINOKUN module is a poc and can be ignored from tests"). None since
+#: 2026-12-22: DINOKUN and TAMA are 1.1 modules (module_audit.NEXT_RELEASE_MODULES).
+POC_MODULES = frozenset()
 
 
 def use_src():

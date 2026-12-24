@@ -139,12 +139,6 @@ KICK, POP, FLASH, RATTLE = 3, 6, 3, 6
 IDLE_STEPS = 30
 
 
-def segment_color(i):
-    """Segment *i*'s ink (0 the first shake's): the LCD's navy, all of
-    them (the grades are the ticks, not colours)."""
-    return NAVY
-
-
 def paint_sun(surface, cx=22, cy=24):
     """The PENOG's sun at 1x, its rays round it."""
     for r, color in ((13, SUN[2]), (11, SUN[1]), (7, SUN[0])):

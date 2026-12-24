@@ -43,6 +43,14 @@ class GameItem:
     # medicines, its C'mon Switch, and the accessories, which are put on and
     # taken off again.
     reusable: bool = False
+    # Always in the inventory while its module is installed, without a
+    # count, and never used up: a device's own foods, as the game's Food and
+    # Vitamin (the DinoKun's, owner 2026-12-17: "they are permanent"; no
+    # shop hands them out, 2026-12-18).
+    permanent: bool = False
+    # Eaten even when the meter it fills is full, and weighs as much (the
+    # original Tamagotchi's snack: "never refused").
+    never_refused: bool = False
     # What an `evolve` item turns a pet into (a monster name on the pet's
     # version), or the pet an `encounter` item meets (its name, in a
     # special or event journey). "" for neither.
@@ -63,3 +71,8 @@ class GameItem:
     # count outlives an evolution (the Twin's Bomb, nhoko). It is not offered
     # in the Armor / Item menu. See `evolution_rules.received_item_route`.
     counts_on_receive: bool = False
+    # The item's diet group, 1-8, or 0 for none: each pet that eats it adds
+    # one to that group's counts, for its form and for its life, which the
+    # `diet` and `total_diet` routes read (the DinoKun's meat, plants and
+    # noodles). See `utils.evolution_rules.count_meal`.
+    diet_group: int = 0

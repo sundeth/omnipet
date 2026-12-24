@@ -99,7 +99,6 @@ class SceneBoot:
 
         # Sprite-database sync state (background thread updates these).
         self._sync_active = False
-        self._sync_current = ""
         self._sync_name = ""        # the module being checked
         self._sync_index = 0        # how many modules are done
         self._sync_count = 0
@@ -137,6 +136,11 @@ class SceneBoot:
         # the background; the scene shows progress and waits for it to finish
         # before transitioning. Skipped entirely if the DB / internet is down.
         self._start_sprite_sync()
+
+        # Is a newer game out? Once a day, in the background: nothing waits
+        # for it (services.update_service; a checkout never asks)
+        from services import update_service
+        update_service.start_daily()
 
         runtime_globals.game_console.log("[SceneBoot] Initialized")
 
@@ -208,14 +212,9 @@ class SceneBoot:
                         "[SceneBoot] Sprite database unavailable; skipping sync")
                     return
                 def progress(text, done=None, total=None):
-                    # Boot shows several modules in a row, so the module name
-                    # the service prefixes is worth keeping; the count is what
-                    # the shop's single-module view spends instead.
+                    # How far into the current module (the bar's part)
                     if total:
-                        self._sync_current = f"{text} ({done * 100 // total}%)"
                         self._sync_part = done / total
-                    else:
-                        self._sync_current = text
 
                 completed = True
                 self._sync_count = len(modules)
@@ -228,7 +227,6 @@ class SceneBoot:
                         break
                     name = getattr(module, "name", "")
                     self._sync_name, self._sync_index, self._sync_part = name, number, 0.0
-                    self._sync_current = f"{name}: checking..."
                     try:
                         n = sprite_sync_service.update_module(module, progress_cb=progress)
                         if n:
@@ -339,7 +337,7 @@ class SceneBoot:
     def handle_event(self, event) -> None:
         """Handle key press events. A/B/START/LCLICK skips boot. F12 x3 toggles debug."""
 
-        event_type, event_data = event
+        event_type, _data = event
 
         if event_type in ["A", "B", "START", "LCLICK"]:
             runtime_globals.game_sound.play("menu")
@@ -442,7 +440,7 @@ class SceneBoot:
     def _on_device_validated(self, result) -> None:
         from services.omninet_service import omninet_service
 
-        success, message, user_info = result
+        success, message, _user_info = result
 
         if success:
             # Sync player_id into game_globals (server may have refreshed it)

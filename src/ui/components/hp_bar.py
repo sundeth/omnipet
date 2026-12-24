@@ -44,8 +44,6 @@ class HPBar(UIComponent):
         self._anim_damage_right = 0
         self._anim_start_left = None
         self._anim_start_right = None
-        self._anim_anchor_left_progress = None
-        self._anim_anchor_right_progress = None
         self._flash_left_until = 0
         self._flash_right_until = 0
         self._flash_duration_ms = 160
@@ -108,8 +106,6 @@ class HPBar(UIComponent):
             applied = min(dmg, self.left_current)
             self.left_current -= applied
             self.left_progress = self.left_current / float(self.left_total)
-            if not self._anim_damage_left:
-                self._anim_anchor_left_progress = pre_progress
             self._anim_damage_left += applied
             self._anim_start_left = now
             self._flash_left_until = now + self._flash_duration_ms
@@ -119,8 +115,6 @@ class HPBar(UIComponent):
             applied = min(dmg, self.right_current)
             self.right_current -= applied
             self.right_progress = self.right_current / float(self.right_total)
-            if not self._anim_damage_right:
-                self._anim_anchor_right_progress = pre_progress
             self._anim_damage_right += applied
             self._anim_start_right = now
             self._flash_right_until = now + self._flash_duration_ms
@@ -423,7 +417,6 @@ class HPBar(UIComponent):
             if shrink <= 0.0:
                 setattr(self, f"_anim_damage_{side}", 0)
                 setattr(self, f"_anim_start_{side}", None)
-                setattr(self, f"_anim_anchor_{side}_progress", None)
                 continue
             total_hp = self.left_total if side == "left" else self.right_total
             end_x = self.left_end_x if side == "left" else self.right_end_x
@@ -625,3 +618,53 @@ class HPBar(UIComponent):
         # if any animation/flash is active, force redraw every frame
         if anim_active:
             self.needs_redraw = True
+
+
+# ---------------------------------------------------------------------------
+# A combatant's own bar (the battle's small bar under each Digimon, shown for
+# a moment after a hit; UI rework, 2026-11-29; it was a red and a green
+# rectangle). Kept plain because it is small (owner, 2026-11-29: the big bar's
+# look shrunk to 5 rows "did not look good", "simpler versions", made for
+# 240x240): 8 dots high as the old one, a dark rim with cut corners, the fill
+# one solid colour of the side's theme with a single light row on top, the
+# empty track dark; the stretch just lost white while it drains. Drawn at 1x,
+# *width* dots wide, scaled whole by the caller.
+# ---------------------------------------------------------------------------
+_MINI_CACHE = {}
+MINI_HEIGHT = 8
+
+
+def mini_bar(theme_name, width, progress, trail=None):
+    """A combatant's bar at 1x: *progress* (0..1) filled, *trail* (0..1, at
+    least *progress*) the white stretch lost to the last hit. Cached."""
+    width = max(6, int(width))
+    inner = width - 2
+    rows = MINI_HEIGHT - 2
+    fill = max(0, min(inner, int(round(inner * max(0.0, min(1.0, progress))))))
+    if progress > 0 and fill == 0:
+        fill = 1
+    lost = fill if trail is None else max(fill, min(inner, int(round(inner * max(0.0, min(1.0, trail))))))
+    key = (theme_name, width, fill, lost)
+    surface = _MINI_CACHE.get(key)
+    if surface is not None:
+        return surface
+    colors = HPBar.get_theme_colors(None, theme_name)
+    shadow, primary, highlight = colors["shadow"], colors["primary"], colors["highlight"]
+    rim = HPBar._mix(shadow, (0, 0, 0), 0.5)
+    track = HPBar._mix(shadow, (0, 0, 0), 0.75)
+    surface = pygame.Surface((width, MINI_HEIGHT), pygame.SRCALPHA)
+    # The rim, its corners cut
+    surface.fill(rim, (1, 0, width - 2, 1))
+    surface.fill(rim, (1, MINI_HEIGHT - 1, width - 2, 1))
+    surface.fill(rim, (0, 1, 1, rows))
+    surface.fill(rim, (width - 1, 1, 1, rows))
+    surface.fill(track, (1, 1, inner, rows))
+    if lost > fill:
+        surface.fill((255, 255, 255), (1 + fill, 1, lost - fill, rows))
+    if fill:
+        surface.fill(primary, (1, 1, fill, rows))
+        surface.fill(highlight, (1, 1, fill, 1))
+    if len(_MINI_CACHE) > 256:
+        _MINI_CACHE.clear()
+    _MINI_CACHE[key] = surface
+    return surface

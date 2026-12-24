@@ -41,7 +41,8 @@ class EventData:
     ``item_sequence`` ("" a win without one). An item or run event (1, 4)
     may name ``item_pool`` instead of ``item``: one of its items at random
     each time the event happens (the iC 20X's Special Coliseum: one of the
-    Attack +2 weapons, whatever the line-up).
+    Attack +2 weapons, whatever the line-up). Each listing is equally
+    likely, so an item listed twice comes twice as often (the Burst's BP-5).
 
     ``trigger``: "random" (the hourly XAI roll, ``chance_percent`` a weight
     among the module's random events), "adventure" (after an adventure

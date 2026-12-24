@@ -39,9 +39,6 @@ class AnimatedSprite(UIComponent):
         self.frame_counter = 0
         self._frame_interval = 1  # Precomputed frame interval in ticks
         
-        # Special modes
-        self.manual_mode = False  # For countdown mode where frames are controlled manually
-        
         # Caching
         self._surface_cache = {}  # Cache for rendered surfaces
         self._overlay_cache = {}  # Cache for blurred overlays
@@ -100,7 +97,6 @@ class AnimatedSprite(UIComponent):
             return
             
         self.is_playing = True
-        self.manual_mode = False  # Disable manual mode for timed animations
         self.animation_duration = duration_seconds
         self.start_time = pygame.time.get_ticks()
         self.current_frame = 0
@@ -109,7 +105,6 @@ class AnimatedSprite(UIComponent):
     def stop(self):
         """Stop the animation."""
         self.is_playing = False
-        self.manual_mode = False
         self.current_frame = 0
         self.frame_counter = 0
         
@@ -120,10 +115,6 @@ class AnimatedSprite(UIComponent):
     def update(self):
         """Update animation state."""
         if not self.is_playing or not self.sprites:
-            return
-        
-        # Skip automatic updates in manual mode
-        if self.manual_mode:
             return
             
         current_time = pygame.time.get_ticks()
@@ -230,13 +221,11 @@ class AnimatedSprite(UIComponent):
         overlay = self._create_blurred_overlay(sprite, f"overlay_{frame_index}")
         if overlay:
             overlay_rect = overlay.get_rect(center=(runtime_globals.SCREEN_WIDTH // 2, runtime_globals.SCREEN_HEIGHT // 2))
-            from utils.pygame_utils import blit_with_cache
             blit_with_cache(surface, overlay, overlay_rect.topleft)
-        
+
         # Draw centered sprite
         if sprite:
             sprite_rect = sprite.get_rect(center=(runtime_globals.SCREEN_WIDTH // 2, runtime_globals.SCREEN_HEIGHT // 2))
-            from utils.pygame_utils import blit_with_cache
             blit_with_cache(surface, sprite, sprite_rect.topleft)
         
         self._surface_cache[cache_key] = surface
@@ -256,12 +245,7 @@ class AnimatedSprite(UIComponent):
         frame_surface = self._render_frame(self.current_frame)
         if frame_surface:
             blit_with_cache(surface, frame_surface, (0, 0))
-    
-    def clear_cache(self):
-        """Clear all cached surfaces."""
-        self._surface_cache.clear()
-        self._overlay_cache.clear()
-    
+
     def set_single_sprite(self, sprite, background_color=(0, 0, 0), duration_seconds=1.0):
         """
         Convenience method to set up a single sprite animation.
@@ -312,14 +296,7 @@ class AnimatedSprite(UIComponent):
         """The iC 10X Shuffle's SELECT!, its two frames twice a second."""
         self._play_screens(["ShuffleSelect1", "ShuffleSelect2"], duration_seconds)
     
-    # Predefined combat animations
-    def play_battle(self, duration_seconds=1.0):
-        """Play battle animation (Combat_Battle1/Battle2 with combat blue background)."""
-        sprites = self._load_combat_sprites("Battle1", "Battle2")
-        backgrounds = [self.COMBAT_BLUE, self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds, frame_rate=2)  # 5 FPS for faster alternation
-        self.play(duration_seconds)
-    
+    # Predefined combat animations (the battle's steps are BattleBanners')
     def play_bad(self, duration_seconds=1.0):
         """Play bad result animation."""
         sprite = self._load_combat_sprite("Bad")
@@ -339,35 +316,7 @@ class AnimatedSprite(UIComponent):
         """Play excellent result animation."""
         sprite = self._load_combat_sprite("Excellent")
         self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)
-    
-    def play_lose(self, duration_seconds=1.0):
-        """Play lose animation (Combat_Lose1/Lose2 with combat blue background)."""
-        sprites = self._load_combat_sprites("Lose1", "Lose2")
-        backgrounds = [self.COMBAT_BLUE, self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds, frame_rate=2)
-        self.play(duration_seconds)
-    
-    def play_win(self, duration_seconds=1.0):
-        """Play win animation (Combat_Win1/Win2 with combat blue background)."""
-        sprites = self._load_combat_sprites("Win1", "Win2")
-        backgrounds = [self.COMBAT_BLUE, self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds, frame_rate=2)
-        self.play(duration_seconds)
-    
-    def play_clear(self, duration_seconds=1.0):
-        """Play clear animation (Combat_Clear1/Clear2 with combat blue background)."""
-        sprites = self._load_combat_sprites("Clear1", "Clear2")
-        backgrounds = [self.COMBAT_BLUE, self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds, frame_rate=2)
-        self.play(duration_seconds)
-    
-    def play_warning(self, duration_seconds=1.0):
-        """Play warning animation (Combat_Warning1/Warning2 with combat blue background)."""
-        sprites = self._load_combat_sprites("Warning1", "Warning2")
-        backgrounds = [self.COMBAT_BLUE, self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds, frame_rate=2)
-        self.play(duration_seconds)
-    
+
     def play_impact(self, duration_seconds=1.0):
         """Play impact animation (Combat_Impact1/Impact2 with black/yellow background)."""
         sprites = self._load_combat_sprites("Impact1", "Impact2")
@@ -385,14 +334,7 @@ class AnimatedSprite(UIComponent):
         MinigameBanners)."""
         sprite = self._load_combat_sprite("Ready")
         self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)
-    
-    def play_versus_result(self, duration_seconds=1.0):
-        """Play versus result animation (VersusResult1/VersusResult2 with combat blue background)."""
-        sprites = self._load_combat_sprites("VersusResult1", "VersusResult2")
-        backgrounds = [self.COMBAT_BLUE, self.COMBAT_BLUE]
-        self.set_animation_data(sprites, backgrounds, frame_rate=2)
-        self.play(duration_seconds)
-    
+
     #: Where the area's icon stands on the level screen, in 240-pixel UI
     #: space: the right end of the band (where the art's own building was).
     LEVEL_AREA_SLOT = (160, 54, 80, 38)
@@ -436,8 +378,3 @@ class AnimatedSprite(UIComponent):
             composed.blit(icon, (x + w - icon.get_width(), y + h - icon.get_height()))
         cache[key] = (sprite, area_icon, composed)
         return composed
-
-    def play_retire(self, duration_seconds=1.0):
-        """Play retire animation (Combat_Retire with combat blue background)."""
-        sprite = self._load_combat_sprite("Retire")
-        self.set_single_sprite(sprite, self.COMBAT_BLUE, duration_seconds)

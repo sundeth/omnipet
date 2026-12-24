@@ -46,7 +46,7 @@ from ui.battle_kit import (GOLD, KEY, SHADOW, WHITE, mix as _mix, picture as _pi
 from ui import pixel_art
 from ui.components.minigame_grid import Card, MinigameGrid
 from ui.scene_palette import scene_palette
-from utils import battle_items
+from utils import art_overrides, battle_items
 from utils.asset_utils import image_load
 from utils.pet_utils import get_battle_continue_targets, get_battle_targets, stat_hearts
 
@@ -552,7 +552,12 @@ class AdventureFightView(AdventureBattleView):
             _cache[key] = art
         return _cache[key]
 
-    def _protein(self):
+    def _protein(self, pet=None):
+        """The Food: the button's icon (assets/items/protein.png) and the
+        frames *pet* eats it in, its own (utils.art_overrides: its module's
+        override, else the game's in its sprite format; the game's Color
+        without a pet), 32 px, one pixel grid for the four; an empty frame
+        None."""
         if "protein" not in _cache:
             try:
                 art = image_load(os.path.join("assets", "items", "protein.png")).convert_alpha()
@@ -562,16 +567,23 @@ class AdventureFightView(AdventureBattleView):
                 _cache["protein"] = pygame.transform.scale(small, (small.get_width() * 3, small.get_height() * 3))
             except Exception:
                 _cache["protein"] = None
+        base = art_overrides.pet_set("food", pet) if pet is not None else art_overrides.set_for("food")
+        key = ("food_eat", base)
+        if key not in _cache:
+            eat = []
             try:
-                strip = image_load(os.path.join("assets", "items", "protein_anim.png")).convert_alpha()
-                small = pygame.transform.scale(strip, (strip.get_width() // 3, strip.get_height() // 3))
-                size = small.get_height()
-                _cache["protein_eat"] = [pygame.transform.scale(small.subsurface((i * size, 0, size, size)),
-                                                                (size * 2, size * 2))
-                                         for i in range(small.get_width() // size)]
+                frames = art_overrides.load_frames(base)
+                first = next((f for f in frames if f is not None), None)
+                plan = pixel_art.icon_plan(first, 32) if first is not None else None
+                if plan:
+                    block = max(1, first.get_width() // plan[0].get_width())
+                    eat = [None if f is None else pixel_art.draw_icon(
+                        pygame.transform.scale(f, (f.get_width() // block, f.get_height() // block)), plan)
+                        for f in frames]
             except Exception:
-                _cache["protein_eat"] = []
-        return _cache["protein"], _cache["protein_eat"]
+                eat = []
+            _cache[key] = eat
+        return _cache["protein"], _cache[key]
 
     def _plate(self, w, h, lit, main, pressed=False, line=None, fill=None, cut=6):
         palette = self.palette
@@ -615,7 +627,7 @@ class AdventureFightView(AdventureBattleView):
         n = max(1, len(pets))
         size = 48 if n <= 4 else 32
         step = 240 // n
-        protein, eating = self._protein()
+        protein = self._protein()[0]
         using = battle_items.active_item(self.module)
         for i, pet in enumerate(pets):
             if age < 300 + i * 80:
@@ -631,6 +643,7 @@ class AdventureFightView(AdventureBattleView):
                 since = ms - react[1]
                 if react[0] == "eat":
                     frame = PetFrame.EAT1 if (since // EAT_MS) % 2 == 0 else PetFrame.EAT2
+                    eating = self._protein(pet)[1]
                     eat_frame = min(len(eating) - 1, since // EAT_MS) if eating else None
                 else:
                     frame = PetFrame.HAPPY
@@ -641,8 +654,8 @@ class AdventureFightView(AdventureBattleView):
                 art = self._pet_art(pet, PetFrame.IDLE1, size, dimmed=out)
             if art is not None:
                 s.blit(art, (cx - art.get_width() // 2, y + hop))
-            if eat_frame is not None:
-                bite = eating[eat_frame]
+            bite = eating[eat_frame] if eat_frame is not None else None
+            if bite is not None:
                 s.blit(bite, (cx - size // 2 - bite.get_width() // 2 + 4, y + size // 2 - bite.get_height() // 2))
             under = y + size + 7
             if prompt.kind == "rest":

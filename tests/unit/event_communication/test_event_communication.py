@@ -78,12 +78,12 @@ class Linking(unittest.TestCase):
     def test_a_pair_shares_the_module(self):
         mod = module()
         a = pet("A")
-        self.assertIsNone(ec.pair_reason(a, pet("B"), mod))
-        self.assertEqual(ec.pair_reason(a, a, mod), "two pets needed")
-        self.assertEqual(ec.pair_reason(a, pet("B", module="DMM"), mod), "different modules")
-        self.assertEqual(ec.pair_reason(a, pet("B"), module(event_communication=False)),
+        self.assertIsNone(ec.group_reason([a, pet("B")], mod))
+        self.assertEqual(ec.group_reason([a, a], mod), "two pets needed")
+        self.assertEqual(ec.group_reason([a, pet("B", module="DMM")], mod), "different modules")
+        self.assertEqual(ec.group_reason([a, pet("B")], module(event_communication=False)),
                          "no event communication")
-        self.assertEqual(ec.pair_reason(a, pet("B", injury=1), mod), "B: injured")
+        self.assertEqual(ec.group_reason([a, pet("B", injury=1)], mod), "B: injured")
 
     def test_a_group_links_together(self):
         mod = module()
@@ -107,8 +107,6 @@ class Linking(unittest.TestCase):
                 self.assertEqual(ec.mode(pets, mod, serial), expected)
         self.assertEqual(ec.mode([pet("A"), pet("B")], module(event_communication=False), True),
                          ec.NONE)
-        self.assertTrue(ec.offered([pet("A"), dmm], mod), "one pet shows the tile (disabled offline)")
-        self.assertFalse(ec.offered([dmm], mod))
 
     def test_one_pet_links_with_a_real_device(self):
         mod = module()
@@ -121,14 +119,14 @@ class Devices(unittest.TestCase):
     def test_the_device_not_the_version(self):
         mod = module()
         normal_l, special_l, normal_r = pet(version=1), pet(version=3), pet(version=2)
-        self.assertFalse(ec.is_cross(normal_l, special_l, mod),
+        self.assertFalse(ec.group_cross([normal_l, special_l], mod),
                          "an L Digitama's pet and an L Special's are one device: the Banana")
-        self.assertTrue(ec.is_cross(normal_l, normal_r, mod))
-        self.assertTrue(ec.is_cross(special_l, pet(version=4), mod))
+        self.assertTrue(ec.group_cross([normal_l, normal_r], mod))
+        self.assertTrue(ec.group_cross([special_l, pet(version=4)], mod))
 
     def test_the_pets_own_device_version_first(self):
         mod = module()
-        self.assertTrue(ec.is_cross(pet(version=1, device_version=1), pet(version=1, device_version=2), mod))
+        self.assertTrue(ec.group_cross([pet(version=1, device_version=1), pet(version=1, device_version=2)], mod))
 
     def test_sides(self):
         """The first pet's device on the left; one device split, the extra
@@ -224,13 +222,47 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.run_outcome("nothing", a, b)[0].sickened, [])
 
     def test_burpmon_crosses_the_link_at_80(self):
+        """Owner, two real Twins, 2026-12-06: the Vegiemon became Burpmon,
+        and "they both went to 80g even the one that was at much lower"."""
         a, b = pet("A", weight=85, burpmon_active=True), pet("B", weight=30)
         done, _, _ = self.run_outcome("nothing", a, b)
-        self.assertEqual(b.weight, 80)
+        self.assertEqual((a.weight, b.weight), (80, 80), "both end at 80 g")
         self.assertEqual(done.burpmon, [b])
         a, b = pet("A", weight=85), pet("B", weight=30)
         self.run_outcome("nothing", a, b, module(care_99g_effect="Skull"))
         self.assertEqual(b.weight, 30, "only where the module has Burpmon")
+
+    def test_a_burpmon_makes_every_event_the_banana(self):
+        """Owner, 2026-12-06, many Events on two real Twins: "if one side is
+        burpmon, both get the banana", an L with an R too."""
+        for seed in range(12):
+            group = [pet("A", version=1, weight=85, burpmon_active=True), pet("B", version=2)]
+            result = ec.run(group, module(), random.Random(seed))
+            self.assertEqual((result.outcome, result.items), ("item", ("Banana", "Banana")), seed)
+        self.assertTrue(ec.table_cross([pet("A", version=1), pet("B", version=2)], module()))
+        self.assertFalse(ec.table_cross([pet("A", version=1), pet("B", version=2, weight=90)], module()),
+                         "over 80 g is a Burpmon")
+
+    def test_a_feed_item_changes_hunger_and_strength_at_once(self):
+        """Owner, 2026-12-06, on the devices: an Event "does apply the food
+        effect for the main stat", but never the weight (the Meat's Event
+        does not change it). The Medicine: Hunger +1 and Strength -5 now;
+        its -5 g and its injury points wait for it to be fed."""
+        medicine = SimpleNamespace(name="Medicine", effect="status_change", status="hunger", amount=1,
+                                   weight_gain=-5,
+                                   extra_effects=[{"effect": "status_change", "status": "strength", "amount": -5},
+                                                  {"effect": "status_change", "status": "injury_rate",
+                                                   "amount": 2}])
+        a = pet("A", weight=30)
+        calls = []
+        with patch("utils.inventory_utils.get_item_by_name", return_value=medicine),                 patch("utils.item_effects.apply_status",
+                      side_effect=lambda p, status, amount: calls.append((status, amount)) or True):
+            self.assertTrue(ec.apply_at_once(a, module(), "Medicine"))
+        self.assertEqual(calls, [("hunger", 1), ("strength", -5)])
+        self.assertEqual(a.weight, 30)
+        timer = SimpleNamespace(name="Timer", effect="timer_evolve", status="", amount=0, extra_effects=[])
+        with patch("utils.inventory_utils.get_item_by_name", return_value=timer):
+            self.assertFalse(ec.apply_at_once(a, module(), "Timer"), "the Timer is kept, not used")
 
     def test_run_refuses_a_pair_that_cannot_link(self):
         logs = []
@@ -291,8 +323,8 @@ class TwinModule(unittest.TestCase):
 
     def test_l_and_r_are_its_devices(self):
         mod = self.module
-        self.assertTrue(ec.is_cross(pet(version=1, device_version=None), pet(version=2), mod))
-        self.assertFalse(ec.is_cross(pet(version=1), pet(version=3), mod))
+        self.assertTrue(ec.group_cross([pet(version=1, device_version=None), pet(version=2)], mod))
+        self.assertFalse(ec.group_cross([pet(version=1), pet(version=3)], mod))
 
 
 if __name__ == "__main__":

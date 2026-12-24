@@ -16,6 +16,8 @@ A (a click, a tap) on a Digimon asks what to do with it, in a small menu:
 
 A on an empty party slot opens the egg selection. SELECT is STATUS at once.
 A Digimon on an arena team stays in its box until the season ends.
+One whose module is not loaded (made for a newer game, or gone) stays in its
+box too, untouched: it can be moved, and the bar says what it needs.
 
 LEFT/RIGHT past the box's edge, the arrow buttons, the wheel and L/R change
 the box.
@@ -31,6 +33,7 @@ from scenes.library_views.base import Pane
 from ui import library_kit as kit
 from ui import pixel_art
 from utils import freezer_utils
+from utils.module_utils import missing_module_text
 
 WORDS = {"take": "TAKE", "store": "STORE", "move": "MOVE", "status": "STATUS", "clear": "CLEAR"}
 NOTES = {"take": "To the party", "store": "Into this box", "move": "To another place: choose it, then A",
@@ -181,6 +184,9 @@ class FreezerPane(Pane):
         pet = self.menu["pet"] if self.menu is not None else self.focused_pet()
         if pet is not None:
             self.menu = None
+            missing = missing_module_text(pet.module)
+            if missing:                          # its stats are its module's to read
+                return self.nope(f"{pet.name}: {missing}")
             self.sound()
             self.view.scene.show_stats(pet)
 
@@ -221,6 +227,8 @@ class FreezerPane(Pane):
             return
         if getattr(pet, "state", None) == "dead":
             keys = ["clear", "status"]
+        elif missing_module_text(pet.module):
+            keys = ["move"]
         elif self.zone == "box":
             keys = ["take", "move", "status"]
         else:
@@ -324,6 +332,9 @@ class FreezerPane(Pane):
                 return f"{pet.name} is gone: A to clear it"
             if game_globals.is_pet_arena_locked(pet):
                 return f"{pet.name}: arena team, {lock_time(game_globals.arena_lock_remaining(pet))}"
+            missing = missing_module_text(pet.module)
+            if missing:
+                return f"{pet.name} ({pet.module}): {missing}"
             return f"{pet.name} ({pet.module}): A take, move, status"
         if pet is None:
             return "An empty party slot: A for a new egg"

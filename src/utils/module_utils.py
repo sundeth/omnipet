@@ -5,7 +5,8 @@ from core.constants import MODULES_FOLDER
 from models.game_module import GameModule
 from core import runtime_globals, game_globals
 from utils.asset_utils import resolve_path
-from utils.module_names import RENAMED_MODULE_FOLDERS
+from utils import game_version
+from utils.module_names import RENAMED_MODULE_FOLDERS, all_digimon_names, current_module_name
 
 
 def get_modules_dir() -> str:
@@ -43,10 +44,12 @@ def load_modules():
     # or mid-rebuild dict — important because module syncing can call this
     # from a background thread.
     new_modules = {}
+    blocked = {}
     if not os.path.isdir(module_dir):
         runtime_globals.game_console.log(
             f"[load_modules] modules dir missing: {module_dir}")
         runtime_globals.game_modules = new_modules
+        runtime_globals.blocked_modules = blocked
         return runtime_globals.game_modules
     superseded = _adopt_renamed_folders(module_dir)
     for folder in os.listdir(module_dir):
@@ -55,6 +58,13 @@ def load_modules():
         folder_path = os.path.join(module_dir, folder)
         module_json_path = os.path.join(folder_path, "module.json")
         if os.path.isdir(folder_path) and os.path.exists(module_json_path):
+            # A module made for a newer game stays unloaded (its pets stay in
+            # the save untouched) until the game is updated.
+            minimum = game_version.declared_minimum(folder_path)
+            if not game_version.satisfies(minimum):
+                blocked[folder] = minimum
+                _report_module_too_new(_declared_name(folder_path) or folder, minimum)
+                continue
             # A corrupt or malformed module must never take the whole game
             # down — skip it, log the cause, and surface a player-facing
             # notice so they know which module failed.
@@ -64,6 +74,7 @@ def load_modules():
             except Exception as e:
                 _report_module_load_error(folder, e)
     runtime_globals.game_modules = new_modules
+    runtime_globals.blocked_modules = blocked
     runtime_globals.game_console.log(f"[SceneEggSelection] Loaded Modules: {len(new_modules)}")
     return runtime_globals.game_modules
 
@@ -140,11 +151,77 @@ def _report_module_load_error(module_label: str, error: Exception):
         # Never let the error-reporting path itself break module loading.
         pass
 
+
+def needs_newer_game_text(minimum) -> str:
+    """"Needs Omnipet 1.1.0", or "Needs a newer Omnipet" for a minimum
+    this game cannot read."""
+    parsed = game_version.parse(minimum)
+    return f"Needs Omnipet {game_version.text(parsed)}" if parsed else "Needs a newer Omnipet"
+
+
+def missing_module_text(name) -> str:
+    """Why module *name* is not loaded, for a Digimon kept in the freezer:
+    "Needs Omnipet 1.2.0" when it is installed and made for a newer game,
+    else "Module not installed". "" when it is loaded."""
+    if name in runtime_globals.game_modules:
+        return ""
+    for folder, minimum in (runtime_globals.blocked_modules or {}).items():
+        if name in (folder, _declared_name(os.path.join(get_modules_dir(), folder))):
+            return needs_newer_game_text(minimum)
+    return "Module not installed"
+
+
+#: The modules whose "update the game" slide this run has shown: a reload
+#: (after a sync or a download) does not show it again.
+_too_new_announced = set()
+
+
+def _report_module_too_new(name: str, minimum) -> None:
+    """Log a module this game is too old to run and, once a run, queue a
+    yellow slide: it is not broken, the game needs an update."""
+    runtime_globals.game_console.log(
+        f"[load_modules] Not loaded: {name} needs Omnipet {minimum or '?'} "
+        f"(this is {game_version.VERSION})")
+    if name in _too_new_announced:
+        return
+    _too_new_announced.add(name)
+    parsed = game_version.parse(minimum)
+    needed = f"Omnipet {game_version.text(parsed)}" if parsed else "a newer Omnipet"
+    try:
+        runtime_globals.game_message.add_slide(
+            f"{name} needs {needed}: update the game", (255, 255, 0), 90)
+    except Exception:
+        pass
+
 def get_module(name):
     """
     Returns the loaded GameModule instance by name.
     """
     return runtime_globals.game_modules[name]
+
+
+def installed_digimon_name(module_name, name):
+    """The name the installed *module_name* gives the Digimon a save, a
+    Friend list or another player calls *name*.
+
+    A module can rename a Digimon (module_names.RENAMED_DIGIMON) while a
+    player still has the copy from before installed, and a module updates
+    apart from the game: the name the installed copy holds wins, the current
+    one before an old one. With the module not installed, the current name;
+    with neither held, *name* as it was.
+    """
+    if not isinstance(name, str):
+        return name
+    names = all_digimon_names(module_name, name)
+    if len(names) < 2:
+        return name
+    module = (runtime_globals.game_modules or {}).get(current_module_name(module_name))
+    if module is None:
+        return names[0]
+    for candidate in names:
+        if module.has_monster(candidate):
+            return candidate
+    return name
 
 
 def safe_module_folder(module_name: str, module_id: str = "") -> str:
@@ -198,6 +275,15 @@ def _move_into_place(src: str, dst: str) -> None:
             raise
 
 
+#: Why the last install_zip_into refused its zip, for the player ("" when it
+#: did not refuse one): "Needs Omnipet 1.2.0".
+last_install_refusal = ""
+
+
+class ModuleTooNew(ValueError):
+    """A module zip made for a newer game than this one."""
+
+
 def install_zip_into(target_dir: str, zip_bytes: bytes, log_name: str = "") -> bool:
     """Unpack a module zip into *target_dir*, replacing what is there only once
     the new one is known good.
@@ -205,11 +291,15 @@ def install_zip_into(target_dir: str, zip_bytes: bytes, log_name: str = "") -> b
     The zip goes into a sibling folder first (a single wrapping folder
     inside it is the module's root); only once module.json is there is the
     installed module swapped out. A broken or cut-off download used to
-    delete the module the player had before it was found to be bad.
+    delete the module the player had before it was found to be bad. A
+    module made for a newer game is refused the same way, the installed
+    copy kept (last_install_refusal says why).
     """
     import io
     import zipfile
     import shutil
+    global last_install_refusal
+    last_install_refusal = ""
     staging = target_dir + ".installing"
     retired = target_dir + ".replaced"
     try:
@@ -225,6 +315,10 @@ def install_zip_into(target_dir: str, zip_bytes: bytes, log_name: str = "") -> b
             root = os.path.join(staging, entries[0])
         if not os.path.exists(os.path.join(root, 'module.json')):
             raise ValueError("the download has no module.json")
+        minimum = game_version.declared_minimum(root)
+        if not game_version.satisfies(minimum):
+            last_install_refusal = needs_newer_game_text(minimum)
+            raise ModuleTooNew(f"needs Omnipet {minimum} (this is {game_version.VERSION})")
         shutil.rmtree(retired, ignore_errors=True)
         if os.path.isdir(target_dir):
             _rename(target_dir, retired)
@@ -290,12 +384,18 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
     if not ok or not isinstance(listing, list):
         return False
     id_to_info = {}
+    # Modules with no version this game can run (Omninet's ``compatible``,
+    # or a minimum the game itself does not meet): never downloaded here.
+    too_new = {}
     for entry in listing:
         if isinstance(entry, dict):
             mid = str(entry.get('id') or '')
             nm = entry.get('name')
             if mid and nm:
                 id_to_info[mid] = (nm, entry.get('version', '1.0'))
+                minimum = entry.get('min_game_version') or entry.get('latest_min_game_version')
+                if entry.get('compatible') is False or not game_version.satisfies(entry.get('min_game_version')):
+                    too_new[mid] = minimum
 
     # Index installed modules by their on-disk folder name so we can match a
     # server module to its installed copy regardless of whether the shop
@@ -321,6 +421,11 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
         # Only (re)download when missing or the server has a different version
         # — the same rule the shop uses.
         if existing is not None and str(getattr(existing, 'version', '')) == str(server_version):
+            continue
+        if str(mid) in too_new:
+            if download_missing:
+                runtime_globals.game_console.log(
+                    f"[ModuleSync] Skipped {name}: {needs_newer_game_text(too_new[str(mid)])}")
             continue
         if not download_missing:
             # Reconcile-names-only pass: don't fetch anything here.

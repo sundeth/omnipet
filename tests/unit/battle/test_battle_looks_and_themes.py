@@ -153,12 +153,13 @@ class ThemeCase(unittest.TestCase):
 
     def test_modules_of_one_line_share_it(self):
         for module, theme in (("DMXW", "DMX"), ("DMVR", "DM20"), ("DMOG", "DMC"), ("DMH", "DMC"),
-                              ("PENGZ", "PENC"), ("D-3", "PENC"), ("PEN20", "PENOG"), ("VB", "VBE")):
+                              ("PENGZ", "PENC"), ("D-3", "PENC"), ("PEN20", "PENOG"), ("VB", "VBE"),
+                              ("XWM", "DMM")):
             with self.subTest(module=module):
                 self.assertEqual(theme_for(module).name, theme)
 
     def test_no_device_is_the_dmx(self):
-        for module in (None, "", "ACCEL", "PENX", "XWM", "SOMETHING"):
+        for module in (None, "", "ACCEL", "PENX", "SOMETHING"):
             with self.subTest(module=module):
                 self.assertEqual(theme_for(module).name, "DMX")
 

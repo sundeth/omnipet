@@ -20,16 +20,13 @@ each set is a file of its own:
 
 A banner is any object with ``draw(player, surface, t)`` (``t`` seconds since
 it started; the player gives the scale, the 1x screen size, a cache, the
-beats, the shared sparkles); two kinds are here:
+beats, the shared sparkles). The word banners are:
 
     Banner       a word on a band, drawn in code: the band opens from the
                  middle, chevrons run in from its ends, the letters (a 5x7
                  pixel font) drop in one after another and settle with a
                  bounce, a ripple and a shine run across them; sparkles
                  (GREAT, EXCELLENT), a slump (BAD)
-    StripBanner  frames drawn by us in a device's motif (a PNG strip, frames
-                 side by side, 1x), on a background colour; played in a loop
-                 or stepped on the beats; the shared shine and sparkles
 
 READY's beats: the READY sound's beeps (``utils.sound_beats``, as fractions of
 its length, scaled to the READY's duration; muted, the same fractions) reach
@@ -60,6 +57,7 @@ GLYPHS = {
     "G": (".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".###."),
     "H": ("#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"),
     "I": ("#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"),
+    "J": ("..###", "...#.", "...#.", "...#.", "#..#.", "#..#.", ".##.."),
     "K": ("#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"),
     "L": ("#....", "#....", "#....", "#....", "#....", "#....", "#####"),
     "M": ("#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"),
@@ -76,6 +74,7 @@ GLYPHS = {
     "Y": ("#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."),
     "Z": ("#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"),
     "!": ("..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."),
+    "?": (".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."),
     "+": (".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."),
     "-": (".....", ".....", ".....", "#####", ".....", ".....", "....."),
     "0": (".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."),
@@ -423,60 +422,6 @@ class Banner:
                     surface.fill(c, ((x0 + dx) * s, (cy + j) * s, 2 * s, s))
 
 
-class StripBanner:
-    """Frames drawn by us in a device's motif: a PNG strip of *frames* frames
-    side by side (1x), centred on a *background* colour, played every
-    *frame_ms* (looping) or, given *beat_frames* (a frame per beat), stepped
-    on READY's beats; it slides in from above at the start. *shine* and
-    *sparkles* as a Banner's."""
-
-    def __init__(self, path, frames=1, frame_ms=250, background=(0, 0, 0), beat_frames=None,
-                 sparkles=0, sparkle_color=WHITE, slide=True):
-        self.path = path
-        self.count = max(1, frames)
-        self.frame_ms = frame_ms
-        self.background = background
-        self.beat_frames = beat_frames
-        self.sparkles = sparkles
-        self.sparkle_color = sparkle_color
-        self.slide = slide
-
-    def _frames(self, player):
-        s = player.scale()
-        key = ("strip", self.path, s)
-        frames = player.cache.get(key)
-        if frames is None:
-            from utils.asset_utils import image_load
-            strip = image_load(self.path).convert_alpha()
-            width = strip.get_width() // self.count
-            frames = []
-            for i in range(self.count):
-                frame = strip.subsurface((i * width, 0, width, strip.get_height())).copy()
-                if s > 1:
-                    frame = pygame.transform.scale(frame, (frame.get_width() * s, frame.get_height() * s))
-                frames.append(frame)
-            player.remember(key, frames)
-        return frames
-
-    def draw(self, player, surface, t):
-        frames = self._frames(player)
-        beats = player.beats
-        if self.beat_frames and beats:
-            passed = max(0, sum(1 for b in beats if t >= b) - 1)
-            index = self.beat_frames[min(passed, len(self.beat_frames) - 1)]
-        else:
-            index = int(t * 1000 / self.frame_ms) % len(frames)
-        frame = frames[index % len(frames)]
-        surface.fill(self.background)
-        sw, sh = surface.get_size()
-        dy = int(-(1 - ease_back(t / 0.25)) * frame.get_height() * 0.5) if self.slide else 0
-        surface.blit(frame, ((sw - frame.get_width()) // 2, (sh - frame.get_height()) // 2 + dy))
-        if self.sparkles and t > 0.25:
-            player.sparkles(surface, self.sparkles, t, self.sparkle_color)
-        if beats and t >= beats[-1]:
-            player.burst(surface, t - beats[-1], self.sparkle_color)
-
-
 class ImpactBanner:
     """The impact screen: the device's two pictures (``Combat_Impact1`` and
     ``2``: a yellow blast round a skull on black, then the same inverted)
@@ -643,8 +588,7 @@ class MinigameBanners(AnimatedSprite):
         self._banner = None
         self.cache = {}
         self.beats = ()
-        #: The impact screen's hit (1-3) and debris colours, set by the training
-        self.impact_power = 2
+        #: The impact screen's debris colours, set by the training
         self.impact_colors = None
 
     # ------------------------------------------------------------ playing
@@ -663,7 +607,6 @@ class MinigameBanners(AnimatedSprite):
         self.sprites = [None]                 # AnimatedSprite's "something to show"
         self.background_colors = [(0, 0, 0)]
         self.is_playing = True
-        self.manual_mode = False
         self.animation_duration = duration_seconds
         self.start_time = pygame.time.get_ticks()
 

@@ -865,6 +865,8 @@ class ICAttackSpriteTests(unittest.TestCase):
     #: (battles2.txt 53-54).
     RAVEMON_BEAST_CLAW = ["D137", "4B07", "2B37", "0007", "4177"]
     RAVEMON_FOWL_TORNADO = ["D137", "4B07", "4C27", "3FF7", "91F7"]
+    #: The Burst's forms reached by item: Unobtainable for now, not enemies.
+    BURST_ITEM_FORMS = {"Belphemon: Rage Mode", "Beelzemon"}
 
     def dcom(self):
         return DComBattleSimulator(None, battle_format="IC")
@@ -1332,6 +1334,14 @@ class ICAttackSpriteTests(unittest.TestCase):
             return
         records = json.load(open(path, encoding="utf-8"))["monster"]
         by_key = {(r["version"], r["index"]): r for r in records}
+        # A Burst-only form (a temporary evolution no Coliseum fields) shoots
+        # as its type, like a raisable form (owner, 2026-12-02: "burst forms
+        # use their shots as expected, based on their type").
+        battle = json.load(open(os.path.join(REPO_ROOT, "modules", "IC", "battle.json"), encoding="utf-8-sig"))
+        fought = {(p["name"], p.get("version")) for j in battle.get("journeys", [])
+                  for a in j.get("areas", []) for r in a.get("rounds", []) for p in r.get("pets", [])}
+        burst_only = {(t["to"], r["version"]) for r in records
+                      for t in r.get("temporary-evolution") or []} - fought
         self.assertEqual(by_key[(1, 20)]["atk_alt_2"], 2, "ShineGreymon: claw")
         self.assertEqual(by_key[(1, 22)]["atk_alt_2"], 3, "MirageGaogamon: wolf head")
         self.assertEqual(by_key[(2, 19)]["atk_alt_2"], 4, "Ravemon: wing")
@@ -1340,9 +1350,12 @@ class ICAttackSpriteTests(unittest.TestCase):
                 continue
             # Enemies throw the standard sprites only (owner, 2026-10-01),
             # and below Perfect nothing has a strong shot (owner, 2026-10-05).
-            # The Burst's two item forms are Unobtainable until their items
-            # exist (owner, 2026-11-23), not an enemy roster.
-            enemy = record.get("availability") == "Unobtainable" and record.get("version") != 3
+            # The Burst's enemies too, Colosseum additions such as Keramon
+            # included (owner, 2026-11-27); only its two item forms are
+            # Unobtainable until their items exist (owner, 2026-11-23).
+            enemy = (record.get("availability") == "Unobtainable"
+                     and record["name"] not in self.BURST_ITEM_FORMS
+                     and (record["name"], record["version"]) not in burst_only)
             alt = 1 if enemy else 2
             if record["stage"] < protocol_constants.IC.MAX_RELIABILITY_MIN_STAGE:
                 alt = 0

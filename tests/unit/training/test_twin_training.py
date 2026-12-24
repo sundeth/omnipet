@@ -208,11 +208,6 @@ class TwinChargeTests(unittest.TestCase):
         self.assertEqual((charge.presses, charge.arrows, charge.stage()), (0, 0, "alert"))
         self.assertEqual(charge.shot(), SINGLE)
 
-    def test_a_count_from_elsewhere_can_be_shown(self):
-        self.charge.start(10)
-        self.charge.set_presses(7)
-        self.assertEqual((self.charge.arrows, self.charge.shot()), (2, DOUBLE))
-
     def test_no_press_ends_on_a_single(self):
         self.charge.start(10)
         self.clock.advance(tc.ALERT_MS + tc.WINDOW_MS + tc.SETTLE_MS)
@@ -281,6 +276,57 @@ class TwinChargeTests(unittest.TestCase):
         self.assertFalse(seen["settle"], "the arrows go with the window")
         mark = {c for row in tc.dots("alert") for c in row if c}
         self.assertEqual(seen["alert"], mark | {tc.INK})
+
+    def test_panic_shows_its_mark_then_four_arrows_escape_it(self):
+        """A battle's Digimon in Panic (owner, 2026-12-07): Panic's mark a
+        little while, no call; then the minigame as any, each press the
+        Event's laugh. 4 arrows escape it (a Hyper goes out), less does not
+        (a Single, and it is hit)."""
+        runtime_globals.UI_SCALE = 1
+        config = mock.patch.object(game_globals, "configuration",
+                                   SimpleNamespace(flashy_animations=False), create=True)
+        config.start()
+        self.addCleanup(config.stop)
+        charge = self.charge
+        charge.start(10, panicked=True)
+        runtime_globals.game_sound.play.assert_not_called()
+        surface = pygame.Surface((240, 240))
+        mark = {c for row in tc.dots("panic") for c in row if c} | {tc.INK}
+
+        def colours():
+            surface.fill((10, 200, 10))
+            charge.update()
+            charge.draw(surface, (120, 150))
+            return {tuple(surface.get_at((x, y)))[:3] for x in range(240) for y in range(240)} - {(10, 200, 10)}
+
+        def art(count):
+            return {c for i in range(1, count + 1) for row in tc.dots("arrow_%d" % i) for c in row if c}
+        self.assertEqual(colours(), mark)
+        self.clock.advance(tc.ALERT_MS)
+        for _ in range(10):
+            self.assertTrue(charge.handle_event(("A", {})))
+        runtime_globals.game_sound.play.assert_called_with(TwinCharge.PANIC_PRESS_SOUND)
+        self.assertEqual(runtime_globals.game_sound.play.call_count, 10, "the laugh, a press each")
+        self.assertNotIn(mock.call(TwinCharge.PRESS_SOUND, loops=-1),
+                         runtime_globals.game_sound.play.call_args_list)
+        self.assertEqual(colours(), art(3) | {tc.INK}, "the arrows, as any charge")
+        # A Hyper's presses are not enough: 3 arrows, no escape, a Single goes out
+        self.assertEqual(charge.shot(), HYPER)
+        self.assertFalse(charge.recovered)
+        self.assertEqual(charge.battle_shot(), SINGLE)
+        for _ in range(2):
+            charge.press()
+        self.assertTrue(charge.recovered, "4 arrows: 12 presses")
+        self.assertEqual(charge.battle_shot(), HYPER)
+        self.assertEqual(colours(), art(4) | {tc.INK})
+        # Not in Panic: recovered from the start, the call sounds, the shot is the charge's
+        charge.start(10)
+        self.assertTrue(charge.recovered)
+        runtime_globals.game_sound.play.assert_called_with(TwinCharge.CALL_SOUND)
+        self.clock.advance(tc.ALERT_MS)
+        for _ in range(5):
+            charge.press()
+        self.assertEqual(charge.battle_shot(), charge.shot())
 
     def test_a_battle_gets_no_helpers(self):
         with_helpers = self.draw_at(flashy=False, in_training=True)["window"]

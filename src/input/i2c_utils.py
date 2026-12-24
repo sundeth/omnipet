@@ -16,6 +16,8 @@ except ImportError:
 
 import platform
 
+from input.battery_range import VoltageRange
+
 IS_LINUX = platform.system() == "Linux"
 IS_RPI = IS_LINUX and HAS_SMBUS  # Only True if running on Linux with smbus available
 # python-for-android always sets ANDROID_ARGUMENT in the environment.
@@ -36,19 +38,54 @@ MAX17040_REG_SOC = 0x04
 MAX17040_REG_MODE = 0x06
 UPS_LITE_POWER_GPIO = 4
 
+# INA219 current/voltage monitor, used by UPS HATs that report no level
+# (Waveshare's UPS HATs: 0x42 on the (A)/(B), 0x43 on the Pi Zero (C)/(D)).
+# Big-endian registers (smbus words are byte-swapped). Bus voltage: bits 15-3
+# at 4 mV a step. Shunt voltage: signed, 10 uV a step. Only read, never
+# configured: the chip's power-on setting converts continuously.
+INA219_ADDRESSES = (0x43, 0x42, 0x41, 0x40)
+INA219_REG_CONFIG = 0x00
+INA219_REG_SHUNT = 0x01
+INA219_REG_BUS = 0x02
+# Shunt steps (10 uV) of current into the battery that count as charging.
+# Waveshare's sample code shows the current positive while charging and
+# negative on battery (inferred from their samples, not measured here).
+INA219_CHARGING_SHUNT = 50
+
+# Linux power supplies (/sys/class/power_supply): a battery may give its
+# capacity, or only its voltage (voltage_now / voltage_avg, in microvolts).
+POWER_SUPPLY_DIR = "/sys/class/power_supply"
+
+
+def _swap16(word):
+    return ((word & 0xFF) << 8) | (word >> 8)
+
+
+def _read_text(path):
+    try:
+        with open(path, "r") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
 class I2CUtils:
     def __init__(self):
         i2c_device_exists = os.path.exists("/dev/i2c-1")
         self.bus = smbus.SMBus(1) if IS_RPI and i2c_device_exists else None
         self.battery_addr = CW2015_ADDRESS
-        self.battery_chip = None  # "max17040" (UPS-Lite) or "cw2015"
+        # "max17040" (UPS-Lite), "cw2015" or "ina219" (a UPS HAT with no level)
+        self.battery_chip = None
         self.bmi160_addr = BMI160_ADDRESS
         self.valid = IS_RPI and i2c_device_exists
         self.charging = False
         self.battery_percent = 0.0
+        # The level from the voltage alone, where the interface gives no level
+        self.voltage_range = VoltageRange()
 
         self._last_voltage = None
         self._charging_counter = 0  # For debounce
+        self._warned = set()  # read errors already printed (the clock reads every 5 s)
         self._gpio_ready = False
 
         if IS_RPI and self.bus is not None:
@@ -57,7 +94,8 @@ class I2CUtils:
             self.init_bmi160()
 
     def _detect_battery_chip(self):
-        """Probe for a fuel gauge: UPS-Lite (MAX17040 @0x36) first, then CW2015."""
+        """Probe for a fuel gauge: UPS-Lite (MAX17040 @0x36) first, then CW2015,
+        then an INA219 UPS HAT (a voltage and no level)."""
         try:
             self.bus.read_word_data(MAX17040_ADDRESS, MAX17040_REG_SOC)
             self.battery_chip = "max17040"
@@ -72,8 +110,31 @@ class I2CUtils:
             self.battery_chip = "cw2015"
             self.battery_addr = CW2015_ADDRESS
             print("[I2C] Battery gauge: CW2015")
-        except Exception as e:
-            print(f"[I2C] No battery gauge detected: {e}")
+            return
+        except Exception:
+            pass
+        for address in INA219_ADDRESSES:
+            if self._looks_like_ina219(address):
+                self.battery_chip = "ina219"
+                self.battery_addr = address
+                print(f"[I2C] Battery monitor: INA219 at 0x{address:02X} (level from the voltage)")
+                return
+        print("[I2C] No battery gauge detected")
+
+    def _looks_like_ina219(self, address):
+        """An INA219 at *address*: its configuration's unused bit 14 reads 0,
+        the bus voltage's reserved bit 2 reads 0 and the voltage is a
+        battery's, twice."""
+        try:
+            for _ in range(2):
+                config = _swap16(self.bus.read_word_data(address, INA219_REG_CONFIG))
+                bus = _swap16(self.bus.read_word_data(address, INA219_REG_BUS))
+                volts = (bus >> 3) * 0.004
+                if config & 0x4000 or bus & 0x0004 or not 2.5 <= volts <= 26.0:
+                    return False
+            return True
+        except Exception:
+            return False
 
     def _init_power_gpio(self):
         """UPS-Lite external-power sense pin (GPIO4 high = on external power)."""
@@ -88,6 +149,11 @@ class I2CUtils:
         except Exception as e:
             print(f"[I2C] UPS-Lite power GPIO unavailable: {e}")
 
+    def _warn_once(self, kind, message):
+        if kind not in self._warned:
+            self._warned.add(kind)
+            print(f"[I2C] {message} (not repeated)")
+
     def quick_start(self):
         """Kept for compatibility: fuel-gauge init now runs in _detect_battery_chip."""
         return
@@ -97,8 +163,11 @@ class I2CUtils:
         if not IS_RPI or self.battery_chip is None:
             return None
         try:
+            if self.battery_chip == "ina219":
+                bus = _swap16(self.bus.read_word_data(self.battery_addr, INA219_REG_BUS))
+                return (bus >> 3) * 0.004
             vcell = self.bus.read_word_data(self.battery_addr, MAX17040_REG_VCELL)
-            swapped = ((vcell & 0xFF) << 8) | (vcell >> 8)
+            swapped = _swap16(vcell)
             if self.battery_chip == "max17040":
                 # 12-bit reading, 1.25mV per LSB
                 voltage = (swapped >> 4) * 1.25 / 1000
@@ -118,12 +187,23 @@ class I2CUtils:
 
             return voltage
         except Exception as e:
-            print(f"Voltage read error: {e}")
+            self._warn_once("voltage", f"Voltage read error: {e}")
             return None
+
+    def _read_ina219_charging(self):
+        """An INA219 UPS HAT: charging while current flows into the battery
+        (the shunt voltage's sign). None if unreadable."""
+        try:
+            shunt = _swap16(self.bus.read_word_data(self.battery_addr, INA219_REG_SHUNT))
+        except Exception:
+            return None
+        if shunt & 0x8000:
+            shunt -= 0x10000
+        return shunt > INA219_CHARGING_SHUNT
 
     def read_capacity(self):
         """ Read battery capacity (%) on RPI """
-        if not IS_RPI or self.battery_chip is None:
+        if not IS_RPI or self.battery_chip in (None, "ina219"):
             return None
         try:
             soc = self.bus.read_word_data(self.battery_addr, MAX17040_REG_SOC)
@@ -131,7 +211,7 @@ class I2CUtils:
             capacity = swapped / 256
             return max(0.0, min(100.0, capacity))
         except Exception as e:
-            print(f"Capacity read error: {e}")
+            self._warn_once("capacity", f"Capacity read error: {e}")
             return None
 
     def _read_ups_lite_charging(self):
@@ -181,40 +261,94 @@ class I2CUtils:
         except Exception:
             return None
 
-    def get_battery_info(self):
-        if IS_ANDROID:
-            info = self._read_android_battery()
-            if info is not None:
-                self.battery_percent, self.charging = info
-            else:
-                # Unreadable on this device -- report a full, non-charging
-                # battery so the clock widget shows a neutral icon instead
-                # of a permanently empty one.
-                self.battery_percent = 100.0
-                self.charging = False
-            return self.battery_percent, self.charging
-        if HAS_PSUTIL:
-            battery_stats = psutil.sensors_battery()
-            if battery_stats == None:
-                self.battery_percent = 0.0
-                self.charging = True
-            elif battery_stats.power_plugged == True:
-                self.battery_percent = battery_stats.percent
-                self.charging = True
-            else:
-                self.battery_percent = battery_stats.percent
-                self.charging = False
-        elif IS_RPI:
-            capacity = self.read_capacity()
-            self.battery_percent = capacity if capacity is not None else 0.0
-            self.read_voltage()  # keeps the voltage-trend charging fallback fed
+    def _read_gauge(self):
+        """The Pi's battery chip: its level, or, where the chip gives none (an
+        INA219) or its level fails to read, the level from its voltage
+        (battery_range). Returns (percent, charging) or None."""
+        voltage = self.read_voltage()  # also feeds the voltage-trend charging fallback
+        if self.battery_chip == "ina219":
+            charging = self._read_ina219_charging()
+            if charging is not None:
+                self.charging = charging
+        else:
             gpio_charging = self._read_ups_lite_charging()
             if gpio_charging is not None:
                 self.charging = gpio_charging
+        capacity = self.read_capacity()
+        if capacity is None:
+            capacity = self.voltage_range.level(voltage)
+        if capacity is None:
+            return None
+        return capacity, self.charging
+
+    def _read_power_supply(self):
+        """Linux (/sys/class/power_supply): a battery's capacity, or the level
+        from its voltage when it reports only that. Returns (percent,
+        charging) or None when there is no battery."""
+        try:
+            names = sorted(os.listdir(POWER_SUPPLY_DIR))
+        except OSError:
+            return None
+        battery = None
+        plugged = False
+        for name in names:
+            folder = os.path.join(POWER_SUPPLY_DIR, name)
+            kind = _read_text(os.path.join(folder, "type"))
+            if kind == "Battery":
+                # scope "Device": a gamepad's or a mouse's battery, not the system's
+                if (battery is None and _read_text(os.path.join(folder, "present")) != "0"
+                        and _read_text(os.path.join(folder, "scope")) != "Device"):
+                    battery = folder
+            elif kind in ("Mains", "USB", "USB_C", "USB_PD"):
+                plugged = plugged or _read_text(os.path.join(folder, "online")) == "1"
+        if battery is None:
+            return None
+        status = _read_text(os.path.join(battery, "status"))
+        charging = status in ("Charging", "Full") or (status != "Discharging" and plugged)
+        capacity = _read_text(os.path.join(battery, "capacity"))
+        try:
+            return max(0.0, min(100.0, float(capacity))), charging
+        except (TypeError, ValueError):
+            pass
+        for field in ("voltage_now", "voltage_avg"):
+            microvolts = _read_text(os.path.join(battery, field))
+            try:
+                level = self.voltage_range.level(int(microvolts) / 1_000_000)
+            except (TypeError, ValueError):
+                continue
+            if level is not None:
+                return level, charging
+        return None
+
+    @staticmethod
+    def _read_psutil():
+        """Windows, macOS (and Linux's fallback): (percent, plugged in) or
+        None when there is no battery."""
+        if not HAS_PSUTIL:
+            return None
+        try:
+            stats = psutil.sensors_battery()
+        except Exception:
+            return None
+        if stats is None or stats.percent is None:
+            return None
+        return float(stats.percent), stats.power_plugged is True
+
+    def get_battery_info(self):
+        """(percent, charging), or None when there is no battery to read:
+        the clock then shows no battery."""
+        if IS_ANDROID:
+            info = self._read_android_battery()
+        elif self.battery_chip is not None:
+            info = self._read_gauge()
         else:
-            self.battery_percent = 0.0
-            self.charging = False
-        return self.battery_percent, self.charging
+            info = self._read_power_supply() if IS_LINUX else None
+            if info is None:
+                info = self._read_psutil()
+        if info is None:
+            return None
+        self.battery_percent, self.charging = info
+        return info
 
     def test_battery(self):
         """ Run continuous battery monitoring """

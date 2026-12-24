@@ -150,55 +150,38 @@ def _get_screen_width():
 
 # Timing constants - evaluated lazily via update_combat_constants()
 ALERT_DURATION_FRAMES = 50
-WAIT_AFTER_BAR_FRAMES = 30
 IMPACT_DURATION_FRAMES = 60
 WAIT_ATTACK_READY_FRAMES = 20
 RESULT_SCREEN_FRAMES = 90
 BAR_HOLD_TIME_MS = 2500
 PUNCH_HOLD_TIME_MS = 18000
+#: A Digimon whose set draws its dodge (PetFrame.DODGE) takes the pose this
+#: long before a shot that misses reaches it, and holds it this long after (ms)
+DODGE_LEAD_MS = 350
+DODGE_HOLD_MS = 450
 ATTACK_SPEED = 4
 
 ENEMY_ENTRY_SPEED = 1
 IDLE_ANIM_DURATION = 90
-ALERT_FRAME_DELAY = 10
-AFTER_ATTACK_DELAY_FRAMES = 50
 LEVEL_DURATION_FRAMES = 60
-
-READY_FRAME_COUNTER = 60
-ALERT_FRAME_COUNTER = 90
-
-# How long the critical-attack special-frame slide-in takes, in seconds.
-# Increase to slow the entrance down; decrease to speed it up.
-SPECIAL_SLIDE_IN_SECONDS = 0.5
 
 def update_combat_constants():
     """Update combat constants based on current frame rate and screen width."""
-    global ALERT_DURATION_FRAMES, WAIT_AFTER_BAR_FRAMES, IMPACT_DURATION_FRAMES, WAIT_ATTACK_READY_FRAMES
+    global ALERT_DURATION_FRAMES, IMPACT_DURATION_FRAMES, WAIT_ATTACK_READY_FRAMES
     global RESULT_SCREEN_FRAMES, ATTACK_SPEED, ENEMY_ENTRY_SPEED, IDLE_ANIM_DURATION
-    global ALERT_FRAME_DELAY, AFTER_ATTACK_DELAY_FRAMES, LEVEL_DURATION_FRAMES
-    global READY_FRAME_COUNTER, ALERT_FRAME_COUNTER
+    global LEVEL_DURATION_FRAMES
 
     frame_rate = _get_frame_rate()
     screen_width = _get_screen_width()
     
     ALERT_DURATION_FRAMES = int(60 * (frame_rate / 30))
-    WAIT_AFTER_BAR_FRAMES = int(30 * (frame_rate / 30))
     IMPACT_DURATION_FRAMES = int(60 * (frame_rate / 30))
     WAIT_ATTACK_READY_FRAMES = int(20 * (frame_rate / 30))
     RESULT_SCREEN_FRAMES = int(90 * (frame_rate / 30))
     ATTACK_SPEED = 4 * (screen_width / 240)
     ENEMY_ENTRY_SPEED = 1 * (screen_width / 240)
     IDLE_ANIM_DURATION = int(90 * (frame_rate / 30))
-    ALERT_FRAME_DELAY = int(10 * (frame_rate / 30))
-    AFTER_ATTACK_DELAY_FRAMES = int(50 * (frame_rate / 30))
     LEVEL_DURATION_FRAMES = int(60 * (frame_rate / 30))
-    READY_FRAME_COUNTER = int(60 * (frame_rate / 30))
-    ALERT_FRAME_COUNTER = int(90 * (frame_rate / 30))
-
-
-# Usage elsewhere:
-# speed = get_attack_speed()
-# entry_speed = get_enemy_entry_speed()
 
 
 #: ``opponent_device_version`` value meaning "any device that is not the one

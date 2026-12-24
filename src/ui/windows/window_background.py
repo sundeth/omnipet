@@ -1,4 +1,3 @@
-import pygame
 import time
 import os
 
@@ -6,7 +5,6 @@ from core import runtime_globals, game_globals
 from utils.module_utils import get_module
 from utils.pygame_utils import blit_with_cache, sprite_load_percent
 from utils.asset_utils import resolve_path
-from core import constants
 
 
 class WindowBackground:
@@ -26,7 +24,6 @@ class WindowBackground:
 
     def draw(self, surface):
         if self.image:
-            #surface.blit(self.image, self.center)
             blit_with_cache(surface, self.image, self.center)
 
     def set_override(self, override):

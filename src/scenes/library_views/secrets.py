@@ -41,7 +41,6 @@ class SecretsPane(Pane):
         self.on_door = False
         self.swap_t, self.swap_d = -9.0, 0
         self._rows = {}
-        self._icons = {}
         self._fit()
 
     def has_codes(self):

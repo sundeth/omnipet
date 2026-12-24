@@ -68,12 +68,15 @@ import random
 from datetime import datetime, timedelta
 
 from core import game_globals, pet_stats, runtime_globals
-from utils import ailments, care_rules
+from utils import ailments, care_rules, need_meters
 from utils.module_utils import get_module
 
 #: Effects an item can name that do nothing yet: the inventory refuses them
 #: rather than consuming the item.
 NOT_IMPLEMENTED_EFFECTS = ("training_limit",)
+#: The stats a food fills: Hunger, Strength and the need meters
+#: (utils.need_meters: Thirst, Happiness). An item filling one is eaten.
+FOOD_STATS = ("hunger", "strength") + need_meters.METERS
 
 #: Effects that act on the pets themselves rather than feeding them.
 PET_EFFECTS = ("cure", "bedding", "accessory", "closeup", "evolve", "random_evolve", "encounter",
@@ -81,9 +84,6 @@ PET_EFFECTS = ("cure", "bedding", "accessory", "closeup", "evolve", "random_evol
 
 #: The `multiplier` targets something here multiplies.
 MULTIPLIER_TARGETS = ("pp", "vp")
-
-#: Accessory slots (an `accessory` item's `status`).
-ACCESSORY_SLOTS = ("head", "face", "aura")
 
 #: status -> (index in `GamePet.bonus_stats`, the module's cap attribute).
 _BONUS_STATS = {
@@ -144,6 +144,9 @@ def apply_status(pet, status, amount) -> bool:
         _note_refilled(pet)
         return pet.strength != old
 
+    if status in need_meters.METERS:
+        return need_meters.fill(pet, module, status, amount)
+
     if status == "dp":
         old = pet.dp
         pet.dp = max(0, min(max(pet.energy, old), old + amount))
@@ -166,6 +169,18 @@ def apply_status(pet, status, amount) -> bool:
 
     if status == "injury_rate":
         return pet.add_injury_rate(amount) != 0
+
+    if status == "bp":
+        # The Digivice Burst's Burst Points, within the form's maximum
+        # (utils.burst_utils): the Burst's BP-MAX is +999. A pet with no BP
+        # (a maximum of 0) takes nothing.
+        from utils import burst_utils
+        cap = burst_utils.burst_points(pet)
+        if cap <= 0:
+            return False
+        old = burst_utils.bp(pet)
+        pet.bp = max(0, min(cap, old + amount))
+        return pet.bp != old
 
     _log(f"[ItemEffects] status '{status}' is not a stat an item can change")
     return False
@@ -205,22 +220,25 @@ def pay_currency(item, currency_name, amount):
 
 def shows_stat(pet, name) -> bool:
     """Whether *pet*'s module shows the stat *name* (visible_stats). A
-    module that lists no visible stats (or is not loaded) hides nothing."""
+    module that lists no visible stats (or is not loaded) hides nothing,
+    except a need meter, which a module has only where it names it."""
     try:
         module = get_module(getattr(pet, "module", None))
     except Exception:
         module = None
+    if str(name).lower() in need_meters.METERS:
+        return need_meters.shown(module, str(name).lower())
     stats = pet_stats.parse_visible_stats(getattr(module, "visible_stats", None) if module else None)
     return not stats or pet_stats.shows_stat(stats, name)
 
 
 def plain_food(item) -> bool:
-    """Whether *item* only fills Hunger or Strength (its own weight change
-    aside): any Digimon whose module shows that stat may eat it, whatever
-    module the item is from (owner, 2026-11-07)."""
+    """Whether *item* only fills Hunger, Strength or a need meter (its own
+    weight change aside): any Digimon whose module shows that stat may eat
+    it, whatever module the item is from (owner, 2026-11-07)."""
     if (getattr(item, "effect", "") or "") not in ("", "status_change"):
         return False
-    if getattr(item, "status", "") not in ("hunger", "strength"):
+    if getattr(item, "status", "") not in FOOD_STATS:
         return False
     return all(str(row.get("status", "")).lower() == "weight"
                for row in getattr(item, "extra_effects", None) or [])
@@ -520,10 +538,24 @@ def _evolve_with(item, pet, name, version) -> bool:
     return evolution_shows.evolve(pet, name, version, kind="item", item=item.name)
 
 
+def count_meals(item, pets):
+    """Each pet that took *item* eats one meal of its diet group, if it has
+    one (`utils.evolution_rules.meal_group`: the standard Food counts as the
+    pet's module's `diet_food_group`)."""
+    from utils import evolution_rules
+    for pet in pets or ():
+        try:
+            module = get_module(getattr(pet, "module", None))
+        except Exception:
+            module = None
+        evolution_rules.count_meal(pet, evolution_rules.meal_group(item, module))
+
+
 def finish_use(item, pets):
-    """Everything that follows a main effect: the weight change, then the
-    extra effects. Returns lines for the player."""
+    """Everything that follows a main effect: the meal's diet group, the
+    weight change, then the extra effects. Returns lines for the player."""
     if not pets:
         return []
+    count_meals(item, pets)
     apply_weight(item, pets)
     return apply_extra_effects(item, pets)

@@ -45,13 +45,18 @@ Runs (--runs):
               highlight, taps on other controls, a second press right
               after the right one. Each must leave the tutorial on its
               step or move it on as the right input does, in the tutorial,
-              and a refused one must answer "cancel"
+              and a refused one must answer "cancel". At every dialog B
+              first: it must do nothing, not even a sound (owner,
+              2026-12-01)
     skip      the playthrough replayed to the first stop of every step
               that waits on the player and skipped there: START on replay,
-              the SKIP pill on the shop first run (Android's); split into
-              PARTS processes
+              SKIP tapped on the shop first run (Android's); split into
+              PARTS processes. Before each skip the game saves, as quitting
+              does (main.py) and the autosave every minute: it must write
+              nothing while the tutorial plays
 
-Findings (FAIL: crash, stuck, escape, end; the rest are for review):
+Findings (FAIL: crash, stuck, escape, end, save, dialog; the rest are for
+review):
 
     crash     an exception escaped an input, update or draw
     stuck     the input the tutorial shows did not move it on: what was
@@ -62,15 +67,31 @@ Findings (FAIL: crash, stuck, escape, end; the rest are for review):
               the party back, the Tutorial module unloaded, the battle's
               scene exit restored (the tutorial patches it), show_tutorial
               off in the save
-    save      the save after the tutorial differs from the save before it
-              in something besides show_tutorial (the module bought in
-              the shop fixtures excepted); files added to the save folder
+    save      the tutorial leaves the save as it found it (owner,
+              2026-12-01): the save after it differs from the save before
+              it in something besides show_tutorial (in the shop fixtures
+              the module bought: its purchase, the shop's caches and the
+              entries keyed by its name); a file of the save folder added
+              or changed (the Digidex); a save written while the tutorial
+              plays (its Digimon as the party); an Omninet reward claimed
+              during it
+    dialog    B at a dialog read it on or made a sound (owner, 2026-12-01:
+              B does nothing there)
     logged    an exception caught and logged
     sound     a refused input played "menu" instead of "cancel"; a press
               in a minigame or battle got the dispatcher's "cancel" (UI-06)
-    overlap   the SKIP pill lies over a dialog or the highlight, so
-              a tap meant for them skips the tutorial
+    overlap   SKIP lies over a dialog's words or the highlight, so a tap
+              meant for them skips the tutorial; a dialog lies over the
+              highlight, hiding what the step points at
     paint     sentinel pixels left after a frame (UI-05)
+
+The tutorial's look since 2026-11-29 (UI rework 3.0): the highlight is a
+hole in the dim with the standard cursor's corners (TutorialFocus; it slides
+from one part to the next: the player acts once it stands still), SKIP sits
+in the corner of the dialog that shows or in a free corner of the screen, and
+a press on SKIP (or START) is ui.press's: the skip comes 0.2 s later. In the
+inventory A is the chosen row's USE, so the keyboard player's cursor there is
+the USE chip.
 
     python -B tests/release/tutorial_crawl.py [--runs play fumble skip]
         [--family keyboard mouse touch] [--fixture replay first shop shop-free]
@@ -112,9 +133,13 @@ RUNS = ("play", "fumble", "skip")
 NEXT_SCENE = {"replay": "SceneMainGame", "first": "SceneEggSelection",
               "shop": "SceneEggSelection", "shop-free": "SceneEggSelection"}
 #: Save keys the tutorial may change: show_tutorial (it is done), the
-#: Android offline record, and in the shop fixtures what buying a module does.
+#: Android offline record, and in the shop fixtures what buying a module does
+#: (its purchase, the shop's caches; the entries keyed by the module's name in
+#: the others are allowed apart: Player.check_end). Coins are not: the first
+#: module is free, and the tutorial earns nothing (it claimed 11 coins for
+#: the Tutorial's area and adventure until 2026-12-01).
 MAY_CHANGE = {"show_tutorial", "android_offline"}
-SHOP_CHANGES = {"purchases", "coins", "shop_items_data", "shop_access", "currency"}
+SHOP_CHANGES = {"purchases", "shop_items_data"}
 #: Frames a player gives a press or tap before trying it again (about 7 s:
 #: longer than the main game's wash, which a second press would restart).
 RETRY = 200
@@ -122,6 +147,8 @@ RETRY = 200
 TRIES = 2
 #: Frames a step with nothing shown is watched before the player presses anyway (5 s).
 PATIENCE = 150
+#: Frames a skip is given: SKIP's press (0.2 s), then the game's next scene
+SKIP_FRAMES = 12
 #: Frames with nothing changing and nothing left to try: stuck (20 s).
 IDLE_STUCK = 600
 #: Arrow presses the keyboard player spends looking for the highlighted control.
@@ -130,7 +157,7 @@ MAX_MOVES = 16
 MAX_FRAMES = 20000
 #: Real time a request thread of the shop fixtures is given before a frame.
 WORKER_WAIT = 5.0
-FAIL_KINDS = ("crash", "stuck", "escape", "end")
+FAIL_KINDS = ("crash", "stuck", "escape", "end", "save", "dialog")
 ARROWS = ("UP", "DOWN", "LEFT", "RIGHT")
 
 
@@ -178,6 +205,7 @@ class Player:
         self.before_names = [p.name for p in gg.pet_list]
         self.before_save = save_summary(gg)
         self.before_files = folder_snapshot(env.save_root)
+        self.before_modules = set(rg.game_modules)
         self.stop_at = stop_at
         self.stops = []              # (state, step index, label) of every state that waited on the player
         self.assisted = []
@@ -189,6 +217,8 @@ class Player:
         self.fumbled_at = None
         self.screens_checked = set()
         self.game = env.game("tutorial")
+        watch_saves(gg)
+        WATCH["player"] = self
         self.frames(2)
 
     def _shop_fixture(self):
@@ -256,10 +286,11 @@ class Player:
         return None
 
     def holes(self, t):
-        """The highlight as drawn: what the focus overlay leaves undimmed, its
-        border included (every pixel that is not the overlay's dimming)."""
+        """The highlight as drawn: what the focus overlay leaves undimmed
+        (every pixel that is not the overlay's dimming), once it has faded in
+        and stopped sliding."""
         f = t.focus
-        if f.state != f.STATE_ACTIVE or f.overlay_surface is None or not f.focus_rects:
+        if not f.is_fully_visible() or f.overlay_surface is None or not f.focus_rects:
             return []
         dim = f.overlay_surface.get_at((0, 0))
         mask = self.pygame.mask.from_threshold(f.overlay_surface, dim, (1, 1, 1, 1))
@@ -305,6 +336,10 @@ class Player:
                     continue
                 if hasattr(c, "stock") and hasattr(c, "cursor"):          # the Shop's board: its cursor
                     r = self.board_cursor(c)
+                    if r is not None:
+                        return r
+                if hasattr(c, "use_chip_rect"):                           # the item list: A is the row's USE
+                    r = c.use_chip_rect()
                     if r is not None:
                         return r
                 if hasattr(c, "card_rect") and hasattr(c, "cards"):       # a tile grid: the tile under its cursor
@@ -552,6 +587,10 @@ class Player:
                 elif tries == 0 or idle >= 30 * tries:
                     if tries == 0 and self.run == "fumble" and self.family == "keyboard":
                         self.fumbled_at = key
+                        if not self.b_at_dialog(t, dialog):
+                            return
+                        if self.left_step(self.tutorial()):
+                            continue
                         if not self.checked(t, ("key", "LEFT"), refusal=False):
                             return
                         if self.left_step(self.tutorial()):
@@ -623,6 +662,44 @@ class Player:
             action = ("tap", (int(m.group(1)), int(m.group(2))))
         self.checked(t2, action, refusal=False)
 
+    def b_at_dialog(self, t, dialog):
+        """B at a waiting dialog (fumble runs): it must leave the dialog on
+        its words, waiting, and make no sound (owner, 2026-12-01). False:
+        the run is over (the tutorial was left)."""
+        message, sounds, at = dialog.current_message, len(self.env.sounds), (self.step_label(t), self.where(t))
+        self.send(("key", "B"))
+        self.frames(3)
+        t2 = self.tutorial()
+        if t2 is None:
+            self.finding("escape", t, "B at the dialog left the tutorial for "
+                         f"{type(self.game.scene).__name__}" + self.leftovers(), action="B", at=at)
+            self.ended = "escape"
+            return False
+        if self.waiting_dialog(t2) is not dialog or dialog.current_message != message:
+            self.finding("dialog", t, f"B read the dialog on ('{message[:50]}')", action="B", at=at,
+                         dedupe="B reads on")
+        heard = self.env.sounds[sounds:]
+        if heard:
+            self.finding("dialog", t, f"B at the dialog played {heard}", action="B", at=at, dedupe="B sounds")
+        return True
+
+    def saved(self):
+        """A save was written (watch_saves). While the tutorial plays
+        (show_tutorial still on) it holds the tutorial's Digimon as the
+        party: quitting then would load them as the player's."""
+        t = self.tutorial()
+        if t is not None and self.gg.show_tutorial:
+            self.finding("save", t, "a save was written during the tutorial (the party "
+                         f"{[p.name for p in self.gg.pet_list]})", dedupe="a save written during the tutorial")
+
+    def claimed(self, event_type, key):
+        """An Omninet reward was claimed (watch_saves): never during the
+        tutorial (in Progress Mode it pays coins)."""
+        t = self.tutorial()
+        if t is not None:
+            self.finding("save", t, f"an Omninet reward was claimed during the tutorial: {event_type} ({key})",
+                         dedupe=f"an Omninet reward ({event_type}) claimed during the tutorial")
+
     def stuck(self, t, detail):
         """Report the step, then help the run past it."""
         self.finding("stuck", t, detail)
@@ -648,13 +725,19 @@ class Player:
         t = self.tutorial()
         if t is None:
             return False
+        # The game saves here as quitting does (main.py) and the autosave
+        # every minute: nothing may be written while the tutorial plays
+        # (Player.saved reports it)
+        from harness import quiet
+        with quiet():
+            self.game.save()
         if self.family in ("touch", "mouse"):
             self.send(("tap", t._skip_overlay._rect().center))
         else:
             self.send(("key", "START"))
-        self.frames(3)
+        self.frames(SKIP_FRAMES)
         if self.tutorial() is not None:
-            self.finding("end", t, f"skipping ({'SKIP pill' if self.family in ('touch', 'mouse') else 'START'}) "
+            self.finding("end", t, f"skipping ({'SKIP' if self.family in ('touch', 'mouse') else 'START'}) "
                          "did not leave the tutorial")
             return False
         self.ended = "skip"
@@ -662,23 +745,31 @@ class Player:
 
     # .............................................................. checking
     def check_screen(self, t):
-        """Once per screen: paint (UI-05); the SKIP pill over a dialog or the highlight."""
+        """Once per screen: paint (UI-05). Every state: SKIP over a dialog's
+        words or the highlight; a dialog over the highlight."""
         label = self.where(t)
         if label not in self.screens_checked:
             self.screens_checked.add(label)
             left = self.env.unpainted()
             if left:
                 self.finding("paint", t, f"{left} px never painted", dedupe=label)
+        holes = self.holes(t)
+        dialogs = [d for d in (t.dialog, t.dialog_top) if d.is_waiting()]
+        for d in dialogs:
+            for r in holes:
+                if d.rect.colliderect(r):
+                    self.finding("overlap", t, f"the dialog {tuple(d.rect)} covers the highlight {tuple(r)}",
+                                 dedupe=("dialog over hole", tuple(r)))
         pill = t._skip_overlay._rect() if t._skip_overlay.shown() else None
         if pill is None:
             return
-        for d in (t.dialog, t.dialog_top):
-            if d.is_active() and pill.colliderect(d.rect):
-                self.finding("overlap", t, f"the SKIP pill {tuple(pill)} covers the dialog {tuple(d.rect)}",
+        for d in dialogs:
+            if any(pill.colliderect(line) for line in d.line_rects()):
+                self.finding("overlap", t, f"SKIP {tuple(pill)} covers the dialog's words {tuple(d.rect)}",
                              dedupe=("dialog", tuple(d.rect)))
-        for r in self.holes(t):
+        for r in holes:
             if pill.colliderect(r):
-                self.finding("overlap", t, f"the SKIP pill {tuple(pill)} covers the highlight {tuple(r)}",
+                self.finding("overlap", t, f"SKIP {tuple(pill)} covers the highlight {tuple(r)}",
                              dedupe=("hole", tuple(r)))
 
     def check_logs(self, t):
@@ -736,10 +827,16 @@ class Player:
         if after.get("show_tutorial") is not False:
             self.finding("end", None, f"the save still has show_tutorial on after {how}")
         allowed = MAY_CHANGE | (SHOP_CHANGES if self.fixture.startswith("shop") else set())
+        # What installing the module bought in the tutorial's shop wrote:
+        # the entries keyed by its name
+        bought = {k for k in rg.game_modules if k.lower() != "tutorial"} - self.before_modules
         for k in sorted(set(after) | set(self.before_save or {})):
             if k in allowed:
                 continue
             old, new = (self.before_save or {}).get(k), after.get(k)
+            if bought and isinstance(old, dict) and isinstance(new, dict):
+                old = {m: v for m, v in old.items() if m not in bought}
+                new = {m: v for m, v in new.items() if m not in bought}
             if old != new:
                 self.finding("save", None, f"{how} changed the save's {k}: {difference(old, new)}",
                              dedupe=f"the save's {k}")
@@ -752,6 +849,8 @@ class Player:
                 shown = "<player save>/" + path[len(mine):] if path.startswith(mine) else path
                 self.finding("save", None, f"{how} {change} {shown} in the save folder: "
                              f"{difference(old and old[1], new and new[1])}", dedupe=f"{shown} in the save folder")
+        if WATCH["player"] is self:
+            WATCH["player"] = None
 
     def finding(self, kind, t, detail, action=None, trace=None, dedupe=None, at=None):
         """*at*: (step, scene) as they were before the input that found it."""
@@ -820,6 +919,51 @@ def folder_snapshot(root):
                 content = None
             out[os.path.relpath(path, root).replace(os.sep, "/")] = (hashlib.sha1(raw).hexdigest(), content)
     return out
+
+
+#: The player the save watch reports to (watch_saves): the one playing now
+WATCH = {"player": None}
+
+
+def save_files(gg):
+    """The numbered saves in the player's folder: path -> (mtime, size)."""
+    out = {}
+    for path in glob.glob(os.path.join(gg.get_save_dir(), "save_data_*.dat")):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        out[path] = (st.st_mtime_ns, st.st_size)
+    return out
+
+
+def watch_saves(gg):
+    """gg.save and Omninet's reward claims, watched for WATCH's player
+    (Player.saved: a save written; Player.claimed). Installed once per
+    process; with no player watching they are the real ones."""
+    if not getattr(gg.save, "crawl_watch", False):
+        real_save = gg.save
+
+        def save(*args, **kwargs):
+            before = save_files(gg)
+            result = real_save(*args, **kwargs)
+            player = WATCH["player"]
+            if player is not None and save_files(gg) != before:
+                player.saved()
+            return result
+        save.crawl_watch = True
+        gg.save = save
+    from services.omninet_service import omninet_service
+    if not getattr(omninet_service.claim_reward, "crawl_watch", False):
+        real_claim = omninet_service.claim_reward
+
+        def claim(event_type, key, *args, **kwargs):
+            player = WATCH["player"]
+            if player is not None:
+                player.claimed(event_type, key)
+            return real_claim(event_type, key, *args, **kwargs)
+        claim.crawl_watch = True
+        omninet_service.claim_reward = claim
 
 
 def difference(old, new):
@@ -986,9 +1130,11 @@ def merge_parts(results):
 KIND_TITLES = [("crash", "Crashes"), ("stuck", "Stuck: the shown input does not move the tutorial on"),
                ("escape", "Escapes: an input leaves the tutorial or moves its scene on without it"),
                ("end", "End state after finishing or skipping"),
-               ("save", "Save changed by the tutorial"), ("logged", "Exceptions caught and logged"),
+               ("save", "Save changed by the tutorial"),
+               ("dialog", "B at a dialog read it on or made a sound"),
+               ("logged", "Exceptions caught and logged"),
                ("sound", "Input sounds (UI-06): a refused input answered 'menu', a press in play answered 'cancel'"),
-               ("overlap", "The touch SKIP pill over a dialog or the highlight"),
+               ("overlap", "SKIP over a dialog's words or the highlight; a dialog over the highlight"),
                ("paint", "Unpainted canvas (UI-05)")]
 
 

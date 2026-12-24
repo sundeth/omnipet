@@ -57,6 +57,7 @@ from training.training import Training
 from utils.asset_utils import image_load
 from utils.currency_utils import pay_earnings
 from utils.pet_utils import get_training_targets
+from utils.sprite_utils import pet_in_square
 from ui.fx_settings import animated_backgrounds, flashy
 
 LCD = 32
@@ -535,7 +536,7 @@ class ICMinigame(ICReady, Training):
             if sprite is None and frames:
                 sprite = frames[PetFrame.IDLE1.value]
             size = PET_DOTS * self.dot()
-            self._pet_frames[frame] = (keyed(pygame.transform.scale(sprite, (size, size)))
+            self._pet_frames[frame] = (keyed(pet_in_square(sprite, size))
                                        if sprite is not None else None)
         return self._pet_frames[frame]
 

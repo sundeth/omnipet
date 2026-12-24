@@ -11,7 +11,7 @@ class ProtocolType(Enum):
     """Supported DCom protocols"""
     V_PET = "V"  # V-Pet / Pendulum / Progress (2-prong)
     PEN_X = "X"  # Pendulum X (3-prong)
-    PEN_Y = "Y"  # Pendulum Y
+    PEN_Y = "Y"  # Mini Xros Wars (dmcomm's Y: the inverted 3-prong line)
     IC = "IC"    # iC (Accel/Twin)
     COLOR = "C"  # Color/DMX
     BARCODE = "BC"  # Barcode scanner
@@ -22,7 +22,7 @@ class ProtocolType(Enum):
         names = {
             ProtocolType.V_PET: "V-Pet / Pendulum / Progress",
             ProtocolType.PEN_X: "Pendulum X",
-            ProtocolType.PEN_Y: "Pendulum Y", 
+            ProtocolType.PEN_Y: "Mini Xros Wars",
             ProtocolType.IC: "iC / Accel / Twin",
             ProtocolType.COLOR: "Color / DMX",
             ProtocolType.BARCODE: "Barcode Scanner"

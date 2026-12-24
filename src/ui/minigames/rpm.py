@@ -184,43 +184,55 @@ def plate_word():
     return render_word("RPM", 3, (WHITE, PALE, (176, 206, 255)), INK)
 
 
-def paint_lcd(canvas, L, T):
+#: The iC's LCD: (the light, lower down, the faint dots, the bands, their
+#: edge). The Burst's Air Signal paints the same screen in its own
+#: (ui.minigames.air_signal.BURST_TONES; owner, 2026-12-02: "the IC ones
+#: share one and the burst minigames could use a distinct one in the same
+#: motif as ic, but distinct colors").
+IC_TONES = (PALE, PALE_LOW, GRID, NAVY, BLUE)
+
+
+def paint_lcd(canvas, L, T, tones=IC_TONES):
     """The iC's pale LCD on *canvas* at 1x (the layout's (0, 0) at (L, T)):
     a soft gradient, its dots faint on the device's own pitch (7.5: 7 and 8
-    by turns), navy bands top and bottom as its START screen has."""
+    by turns), navy bands top and bottom as its START screen has (*tones*:
+    another device's colours, IC_TONES' order)."""
+    pale, low, grid, band, edge = tones
     W, H = canvas.get_size()
     for cy in range(H):
         t = max(0.0, min(1.0, (cy - T) / 240))
-        canvas.fill(mix(PALE, PALE_LOW, t), (0, cy, W, 1))
+        canvas.fill(mix(pale, low, t), (0, cy, W, 1))
     for k in range(-(L // 7) - 2, (W - L) // 7 + 2):
         x = L + round(k * 7.5)
         if 0 <= x < W:
             for j in range(-(T // 7) - 2, (H - T) // 7 + 2):
                 y = T + round(j * 7.5)
                 if 0 <= y < H:
-                    canvas.fill(GRID, (x, y, 1, 1))
-    canvas.fill(NAVY, (0, 0, W, T + 4))
-    canvas.fill(BLUE, (0, T + 4, W, 1))
-    canvas.fill(NAVY, (0, T + 236, W, H - T - 236))
-    canvas.fill(BLUE, (0, T + 235, W, 1))
+                    canvas.fill(grid, (x, y, 1, 1))
+    canvas.fill(band, (0, 0, W, T + 4))
+    canvas.fill(edge, (0, T + 4, W, 1))
+    canvas.fill(band, (0, T + 236, W, H - T - 236))
+    canvas.fill(edge, (0, T + 235, W, 1))
 
 
-def scenery(ui):
-    """The pale LCD alone: training's attack plays on it. Once per size."""
+def scenery(ui, tones=IC_TONES, lines=None):
+    """The pale LCD alone: training's attack plays on it. Once per size
+    (*tones*, *lines*: another device's LCD and speed lines)."""
     width, height = runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT
-    key = ("rpm-scenery", width, height, ui.ui_scale, ui.ui_offset_x, ui.ui_offset_y)
+    line, light = lines or (LINE, LINE_LIGHT)
+    key = ("rpm-scenery", tones, line, width, height, ui.ui_scale, ui.ui_offset_x, ui.ui_offset_y)
 
     def build():
         layer = Layer(ui, width, height)
         canvas = layer.canvas
-        paint_lcd(canvas, layer.L, layer.T)
+        paint_lcd(canvas, layer.L, layer.T, tones)
         # Speed lines, as trail the iC's swooshes, faint
         W = canvas.get_width()
         for tile in range(-(layer.L // 240) - 2, (W - layer.L) // 240 + 2):
             for x, y, length in SPEED_LINES:
                 x0 = layer.L + tile * 240 + x
-                canvas.fill(LINE, (x0, layer.T + y, length, 2))
-                canvas.fill(LINE_LIGHT, (x0, layer.T + y, 3, 2))
+                canvas.fill(line, (x0, layer.T + y, length, 2))
+                canvas.fill(light, (x0, layer.T + y, 3, 2))
         return layer.finish()
 
     return _cached(key, build)

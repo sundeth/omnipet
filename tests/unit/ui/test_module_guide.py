@@ -34,7 +34,7 @@ class ModuleGuide(unittest.TestCase):
         os.makedirs(os.path.join(path, "documentation"))
         with open(os.path.join(path, "module.json"), "w", encoding="utf-8") as fh:
             json.dump({"name": name, "version": "1.0.0", "description": f"The {name} module."}, fh)
-        open(os.path.join(path, "logo.png"), "wb").close()      # a module needs a logo or Flag.png
+        open(os.path.join(path, "logo.png"), "wb").close()      # a module needs a logo or BattleIcon.png
         if documented:
             open(os.path.join(path, "documentation", "index.html"), "w").close()
 

@@ -10,14 +10,10 @@ if __name__ == "__main__":
         sys.path.insert(0, project_root)
 
 try:
-    from battle_utils import get_attack_pattern, get_attack_damage
-    from battle_utils import get_dm20_attack_pattern, get_dm20_single_battle_attack_pattern
     from models import *
     import protocol_constants
 except ImportError:
     # Absolute imports for direct testing
-    from battle.sim.battle_utils import get_attack_pattern, get_attack_damage
-    from battle.sim.battle_utils import get_dm20_attack_pattern, get_dm20_single_battle_attack_pattern
     from battle.sim.models import *
     from battle.sim import protocol_constants
 
@@ -49,6 +45,7 @@ class BattleSimulator:
         BattleProtocol.DMOG_BS: protocol_constants.DMOG,
         BattleProtocol.PENOG_BS: protocol_constants.PENOG,
         BattleProtocol.DMM_BS: protocol_constants.DMM,
+        BattleProtocol.XWM_BS: protocol_constants.XWM,
         BattleProtocol.IC_BS: protocol_constants.IC,
         BattleProtocol.DMC_BS: protocol_constants.DMC,
         BattleProtocol.DM20_BS: protocol_constants.DM20,
@@ -198,40 +195,6 @@ class BattleSimulator:
         log("[DCom Validator Format]")
         log(" ".join(parts) + " t")
 
-    def _get_dm_slot_from_power(self, power: int) -> tuple:
-        """
-        Map power level to DM slot (A-L).
-        Based on original Digital Monster slot system.
-        
-        Returns:
-            Tuple of (slot_letter, slot_index) where slot_index is 0-11 (A=0, L=11)
-        """
-        # Power to slot mapping based on documentation
-        if power <= 10:
-            return ('A', 0)
-        elif power <= 15:
-            return ('B', 1)
-        elif power <= 20:
-            return ('C', 2)
-        elif power <= 25:
-            return ('D', 3)
-        elif power <= 30:
-            return ('E', 4)
-        elif power <= 35:
-            return ('F', 5)
-        elif power <= 40:
-            return ('G', 6)
-        elif power <= 45:
-            return ('H', 7)
-        elif power <= 50:
-            return ('I', 8)
-        elif power <= 55:
-            return ('J', 9)
-        elif power <= 59:
-            return ('K', 10)
-        else:  # 60+
-            return ('L', 11)
-
     def _get_dm_win_probability(self, my_slot_index: int, opponent_slot_index: int, my_boost: int = 0, opponent_boost: int = 0) -> int:
         """Chance out of 16 for a Digital Monster slot matchup.
 
@@ -244,12 +207,6 @@ class BattleSimulator:
             my_slot_index, opponent_slot_index, my_boost, opponent_boost)
 
 
-
-
-
-    
-    
-    
 class DMCDevice:
     """
     A Digimon Color device on the DMC wire: two 16-byte packets.
@@ -272,11 +229,6 @@ class DMCDevice:
         #: where a Digital Monster Color spends 5, and taking DMC's constant
         #: whatever the format made every PENC versus battle fight as a DMC.
         self.limits = limits or protocol_constants.DMC
-        #: What this side declares in packet 2 when it holds the result. On
-        #: the Colour line that is the INITIATOR for a Digital Monster Color
-        #: and the RESPONDER for a Pendulum Color -- see
-        #: `battle_utils.penc_result_from_wire`.
-        self.declared_outcome = 0
         self.declared_hits = 0
         self.data = data
         self.hp = self.data.hp
@@ -284,8 +236,6 @@ class DMCDevice:
         self.attribute = self.data.attribute
         self.index = self.data.index
         self.shot = self.data.shot1
-        self.packet_index = 0
-        self.received_packets = []  # Store received packets
 
     def generate_packet1(self, operation):
         return DMCBSPacket(
@@ -347,12 +297,6 @@ class DMCDevice:
                                   outcome if reports else 0,
                                   self.declared_hits if reports else 0),
         ]
-
-    def process_packet(self, packet):
-        """
-        Processes an incoming packet and stores it for later use.
-        """
-        self.received_packets.append(packet)
 
     def calculate_outcome(self, opponent):
         """
@@ -673,16 +617,6 @@ class PENOGDevice:
                 bits |= 1 << turn
         return bits & ((1 << protocol_constants.PENOG.TURNS) - 1)
 
-    @staticmethod
-    def hits_pattern(rate: float) -> int:
-        """Roll five PENOG hits at an explicit rate from the protocol slot model."""
-        limits = protocol_constants.PENOG
-        bits = 0
-        for turn in range(limits.TURNS):
-            if random.randint(1, 100) <= rate:
-                bits |= 1 << turn
-        return bits
-
     # ------------------------------------------------------------------
     # Reading the other side
     # ------------------------------------------------------------------
@@ -849,6 +783,96 @@ class DMMDevice:
         }
 
 
+class XWMDevice(DMMDevice):
+    """The Digimon Mini Xros Wars' battle signal -- the Mini's four packets
+    on its own wire (``protocol_constants.XWM``).
+
+    What differs from the Mini's builder: every packet ends in 7 and the
+    sixteen digits sum to C; packet 2's top nibble and packet 3's top two
+    bits go out 0 (no projectile, no attribute); and packet 4 carries
+    **HitMe**, a set bit a round the sender is hit, where the Mini's Hit is a
+    round it lands. `generate_packet4` takes the Mini's sense and `parse`
+    gives it back, so the exchange and the replay read one meaning on both
+    wires. The charge reads the device's own count table, by the index, the
+    Strength and the count (`battle_utils.get_xwm_pattern`).
+    """
+
+    WIRE_NAME = "XWM"
+
+    def __init__(self, digimon: Digimon):
+        self.digimon = digimon
+        limits = protocol_constants.XWM
+        index = int(getattr(digimon, 'index', 0) or 0)
+        self.index = index if 0 < index <= limits.MAX_INDEX else limits.COMPATIBILITY_INDEX
+
+    def generate_packet1(self, eol=protocol_constants.XWM.EOL) -> bytes:
+        """Version(4) Slot(8) EOL(4)."""
+        return super().generate_packet1(eol=eol)
+
+    def generate_packet2(self, eol=protocol_constants.XWM.EOL) -> bytes:
+        """0(4) Power(8) EOL(4): no projectile on this wire."""
+        power = max(0, min(0xFF, int(getattr(self.digimon, 'power', 0) or 0)))
+        return self._word((power << 4) | (eol & 0xF))
+
+    def default_pattern(self):
+        """This Digimon's count row: by its index and Strength (an XWM pet's
+        own, `xwm_strength` set by pet_to_digimon, else the Strength its
+        Power holds), or, index 0 an outsider, by its Power alone."""
+        from battle.sim.battle_utils import get_xwm_pattern
+        return get_xwm_pattern(getattr(self.digimon, 'mini_game', 0) or 0,
+                               index=getattr(self.digimon, 'index', None),
+                               strength=getattr(self.digimon, 'xwm_strength', None),
+                               power=getattr(self.digimon, 'power', 0))
+
+    def generate_packet3(self, pattern, eol=protocol_constants.XWM.EOL) -> bytes:
+        """0(2) Shot Sizes(10) EOL(4): no attribute on this wire."""
+        return self._word((self.pack_rounds(pattern) << 4) | (eol & 0xF))
+
+    @staticmethod
+    def generate_packet4(earlier, hits, flags=0,
+                         eol=protocol_constants.XWM.EOL) -> bytes:
+        """Check(4) ???(3) HitMe(5) EOL(4). *hits* is the Mini's sense (a
+        round this side lands); HitMe is its inverse, the rounds it is hit."""
+        limits = protocol_constants.XWM
+        hit_me = (~int(hits)) & 0x1F
+        body = ((flags & 0x7) << 9) | (hit_me << 4) | (eol & 0xF)
+        total = sum((byte >> 4) + (byte & 0xF) for packet in earlier for byte in packet)
+        total += sum((body >> shift) & 0xF for shift in (0, 4, 8))
+        check = (limits.CHECKSUM_REMAINDER - total) % 16
+        return struct.pack(">H", (check << 12) | body)
+
+    def generate_all_packets(self, hits=0, pattern=None) -> list:
+        if pattern is None:
+            pattern = self.default_pattern()
+        packets = [self.generate_packet1(), self.generate_packet2(),
+                   self.generate_packet3(pattern)]
+        packets.append(self.generate_packet4(packets, hits))
+        return packets
+
+    @staticmethod
+    def parse(packets) -> dict:
+        """Every field of a side. ``hits`` is in the Mini's sense (the
+        rounds the side lands); ``hit_me`` is the wire's own field.
+        ``attribute`` is always none: the wire carries none, and its two
+        bits are kept as ``spare``."""
+        words = [struct.unpack(">H", bytes(p[:2]))[0] for p in packets[:4]]
+        first, second, third, fourth = words
+        hit_me = (fourth >> 4) & 0x1F
+        return {
+            'version': first >> 12,
+            'index': (first >> 4) & 0xFF,
+            'projectile': second >> 12,
+            'power': (second >> 4) & 0xFF,
+            'attribute': protocol_constants.XWM.NO_ATTRIBUTE,
+            'spare': third >> 14,
+            'rounds': DMMDevice.unpack_rounds((third >> 4) & 0x3FF),
+            'check': fourth >> 12,
+            'flags': (fourth >> 9) & 0x7,
+            'hits': (~hit_me) & 0x1F,
+            'hit_me': hit_me,
+        }
+
+
 class ICDevice(DMMDevice):
     """The Digivice iC's own battle signal -- five packets on the IR wire.
 
@@ -879,11 +903,10 @@ class ICDevice(DMMDevice):
     for the frame and the shot packing, and owns packets 3 and 4 outright.
     """
 
-    #: **Packet 4 is the attack pattern**, measured 2026-09-22 across six
-    #: battles. It was called the empty packet because all six fan-made codes
-    #: carry `0007` -- which under the real reading is simply a zero charge.
-    #: See `ICDevice.generate_packet4`.
-    PATTERN_PACKET_INDEX = 3
+    # **Packet 4 is the attack pattern**, measured 2026-09-22 across six
+    # battles. It was called the empty packet because all six fan-made codes
+    # carry `0007` -- which under the real reading is simply a zero charge.
+    # See `ICDevice.generate_packet4`.
     #: Which constants `default_pattern` reads its attribute order from.
     WIRE_NAME = "IC"
 
@@ -1759,7 +1782,6 @@ class DMXDevice:
         self.version = getattr(digimon, 'version', 0) & 0x0F  # 4-bit version from Digimon
         self.hits = 0  # Hit pattern (5 bits for 5 turns)
         self.check = 0  # Check value
-        self.received_packets = []  # Store received packets
 
     def generate_packet1(self):
         """
@@ -1834,93 +1856,6 @@ class DMXDevice:
         ) + struct.pack(
             ">B", ((self.power & 0x0F) << 4) | 0b1110
         )
-
-    def generate_packet6(self, eol=0b1110):
-        """
-        Generates Packet 6: Check(4) COU(3) Hits(5) EOL(4).
-        Calculates checksum from all previous packets and hits pattern.
-        """
-        if len(self.received_packets) < 5:
-            raise ValueError("Not enough packets received to calculate checksum.")
-
-        # Extract opponent's power from Packet 5
-        opponent_power_byte = self.received_packets[4][0]
-        opponent_power = ((opponent_power_byte & 0x0F) << 4) | ((self.received_packets[4][1] >> 4) & 0x0F)
-
-        # Extract opponent's attribute from Packet 2
-        opponent_attribute = (self.received_packets[1][1] >> 4) & 0x03
-
-        # Attribute advantage. Vaccine beats Virus, Virus beats Data, Data
-        # beats Vaccine; the winner's Power is raised, which the manual puts
-        # as a "+32 bonus to your Digimon's Power stat". The amount and the
-        # fact that it is spent on Power rather than on the roll are the DMX
-        # module's own values, hardcoded in protocol_constants because the
-        # protocol is usable without that module installed.
-        # One formula for every wire, and the FORMAT's own constants --
-        # this read `protocol_constants.DMX` literally, which is right
-        # for PENZ only because it inherits the same 32 on Power.
-        limits = (protocol_constants.get_constants(
-            getattr(self, 'battle_format', None) or 'DMX')
-            or protocol_constants.DMX)
-        hitrate = protocol_constants.hit_rate(
-            limits, self.power, self.attribute,
-            opponent_power, opponent_attribute)
-
-        hits = 0
-        for i in range(protocol_constants.DMX.TURNS):
-            attack_roll = random.randint(0, 99)
-            hit = 1 if attack_roll < hitrate else 0
-            hits |= (hit << i)
-
-        self.hits = hits
-        cou3 = 0  # 3-bit COU value
-
-        # Calculate checksum - sum all nibbles from packets 1-5 (sent by this device)
-        checksum = 0
-        # We need to sum our OWN packets that were sent, not received packets
-        # For simulation, we need to recalculate what we sent
-        # This is tricky - we should track sent packets properly
-        # For now, use a simplified approach
-        
-        # Generate the first 5 packets again to get nibble sums
-        from io import BytesIO
-        temp_packets = [
-            self.generate_packet1(),
-            self.generate_packet2(),
-            self.generate_packet3(),
-            self.generate_packet4(),
-            self.generate_packet5()
-        ]
-        
-        for pkt in temp_packets:
-            for byte in pkt:
-                checksum += (byte >> 4) & 0x0F  # Upper nibble
-                checksum += byte & 0x0F  # Lower nibble
-        
-        # Build packet 6 structure without check
-        byte1_without_check = (cou3 << 1) | (hits >> 4)
-        byte2 = ((hits & 0x0F) << 4) | eol
-        
-        # Add nibbles from packet 6 (without check nibble)
-        checksum += byte1_without_check & 0x0F
-        checksum += (byte2 >> 4) & 0x0F
-        checksum += byte2 & 0x0F
-        
-        # Find check value that makes (checksum + check) % 16 == 8
-        intended_remainder = 8
-        check = (intended_remainder - (checksum % 16)) % 16
-        self.check = check
-        
-        # Build final packet
-        byte1 = (check << 4) | byte1_without_check
-        
-        return struct.pack(">BB", byte1, byte2)
-
-    def process_packet(self, packet):
-        """
-        Processes an incoming packet and stores it for later use.
-        """
-        self.received_packets.append(packet)
 
     def generate_all_packets_for_dcom(self, eol=protocol_constants.DMX.EOL):
         """

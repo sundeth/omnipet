@@ -28,7 +28,7 @@ from ui.components.evolution_info import EvolutionInfo
 from ui.components.library_view import LibraryView, TAB_KEYS
 from ui.components.library_popups import PetStats, RewardBanner
 from utils.asset_utils import image_load, resolve_path
-from utils.pygame_utils import sprite_load, sprite_load_percent
+from utils.pygame_utils import sprite_load_percent
 
 
 def load_module_battle_icon(module, size):
@@ -210,7 +210,15 @@ class SceneLibrary(BaseScene):
         monsters = [m for m in module.get_all_monsters() if m.get("version") == entry.version]
         names = {m["name"] for m in monsters}
         tree = {m["name"]: [evo["to"] for evo in m.get("evolve", []) if evo.get("to") in names] for m in monsters}
-        root = next((e for e in data["eggs"] if e.version == entry.version), entry)
+        root = next((e for e in data["eggs"] if e.version == entry.version), None)
+        if root is None:
+            # No egg: the form the version's device gives at once (the Mini
+            # Xros Wars' starter, egg_rules.starting_forms), else the entry
+            from utils.egg_rules import is_egg, starting_forms
+            first = {m["name"] for m in starting_forms(module)
+                     if not is_egg(m) and m.get("version") == entry.version}
+            root = next((e for e in data["entries"] if e.version == entry.version
+                         and getattr(e, "real_name", e.name) in first), entry)
         self.tree.set_pets(pets)
         self.tree.set_root(root, tree, selected_pet=entry)
         self._tree_open = True
@@ -327,9 +335,7 @@ class SceneLibrary(BaseScene):
         for pet in game_globals.pet_list:
             pet.load_sprite()
             if pet.state == "dead":
-                dead = sprite_load(constants.DEAD_FRAME_PATH, size=(runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT))
-                runtime_globals.pet_sprites[pet][0] = dead
-                runtime_globals.pet_sprites[pet][1] = dead
+                pet.show_grave()
 
     def _sync_title(self):
         excess = self.party_excess()

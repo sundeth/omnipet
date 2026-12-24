@@ -21,6 +21,8 @@ STAGES = {0: "Digitama", 1: "Baby I", 2: "Baby II", 3: "Child", 4: "Adult", 5: "
 #: Range criteria, in the order they are written: key, label, unit
 RANGES = (
     ("mistakes", "Care Mistakes", ""),
+    ("life_mistakes", "Mistakes in life", ""),
+    ("discipline_mistakes", "Scoldings missed", ""),
     ("condition_hearts", "Condition Hearts", ""),
     ("training", "Training", ""),
     ("overfeed", "Overfeed", ""),
@@ -122,6 +124,26 @@ def unlock_label(module, name):
     return name
 
 
+def diet_foods(module, group):
+    """The foods of diet *group* in the player's words: the module's items of
+    that group, and the standard Food where the module counts it there."""
+    names = [item.name for item in getattr(module, "items", None) or ()
+             if int(getattr(item, "diet_group", 0) or 0) == group]
+    if int(getattr(module, "diet_food_group", 0) or 0) == group:
+        names.append("Food")
+    return "/".join(names) if names else f"group {group}"
+
+
+def _diet_lines(evo, module):
+    for key, label in (("diet", "Diet"), ("total_diet", "Diet in life")):
+        for pair in evo.get(key) or ():
+            try:
+                group, percent = int(pair[0]), int(pair[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            yield label, f"{diet_foods(module, group)} {percent}%+"
+
+
 def _jogress(evo, name_of=None):
     if evo.get("jogress_attribute") is not None:
         words = attribute_name(evo["jogress_attribute"])
@@ -168,6 +190,7 @@ def route_lines(evo, source=None, module=None, target=None, name_of=None):
             lines.append((f"{stage_name(stage)} beaten", span(evo[f"stage-{stage}"])))
     if "form_minutes" in evo:
         lines.append(("Time in form", minutes_span(evo["form_minutes"])))
+    lines.extend(_diet_lines(evo, module))
     if evo.get("digisoul_dna"):
         label = "DigiSoul given last" if evo.get("digisoul_latest") else "DigiSoul given most"
         lines.append((label, ", ".join(str(t) for t in evo["digisoul_dna"])))

@@ -1,4 +1,3 @@
-import sys
 import pygame
 import os
 from core import game_globals
@@ -102,6 +101,50 @@ class GameSound:
             60: "twin_event_clockmon",
             61: "twin_event_bomb",
             62: "twin_event_egg",
+            # The Digivice Burst, lifted from the owner's Air Signal
+            # recordings of 2026-12-02 (device_sound_extract.py): its Burst
+            # Evolution, and a point (the 1st to 8th; from the 9th, high).
+            63: "burst_evolution",
+            64: "air_signal_hit",
+            65: "air_signal_high",
+            # The Twin's Banana (its slip, in an Event and fed), rendered from
+            # the owner's video of 2026-12-04 (clean_event_sounds_20261125.py).
+            66: "twin_event_slip",
+            # The Twin's Burpmon change, into it or out of it (the same both
+            # ways), rendered from the owner's video of 2026-12-06
+            # (clean_event_sounds_20261125.py).
+            67: "twin_burpmon",
+            # The RakuRaku DinoKun's key and its Jokenpo tunes (a hand to
+            # choose, the pet's hand, the pet wins, the pet loses), made
+            # clean from the notes measured on the owner's recording of
+            # 2026-12-19 (utilities/DINOKUN/tools/make_kun_sounds.py).
+            68: "kun_press",
+            69: "kun_choose",
+            70: "kun_hand",
+            71: "kun_win",
+            72: "kun_lose",
+            # The original Tamagotchi's scolding, made from its notes read
+            # off its running program (2026-12-21,
+            # utilities/TAMAGOTCHI/tools/make_chi_sounds.py): the Care
+            # scene's SCOLD (owner: only Tamagotchis are scolded).
+            73: "chi_scold",
+            # Its game, "Look This Way!" (training.look_training), from the
+            # same program: the key, the pet's sway one way and the other,
+            # a round right, a round wrong, and the five-note count after
+            # the fifth round (then right = won, wrong = lost).
+            74: "chi_press",
+            75: "chi_tick",
+            76: "chi_tock",
+            77: "chi_right",
+            78: "chi_wrong",
+            79: "chi_count",
+            # The original Tamagotchi's death tone, played by the `_chi`
+            # death show (same program, same tool).
+            80: "chi_death",
+            # Its evolution tune and its egg cracking, played by the `_chi`
+            # evolution show (ui.evolution.chi_evolution) the device's way.
+            81: "chi_evolution",
+            82: "chi_hatch",
         }
 
         # Initialize pygame mixer with a small buffer to minimise playback latency.
@@ -201,10 +244,3 @@ class GameSound:
         if isinstance(sound, pygame.mixer.Sound):
             return sound.get_length()
         return 0.0
-
-    def stop_all(self) -> None:
-        """
-        Stops all currently playing sounds.
-        """
-        pygame.mixer.stop()
-

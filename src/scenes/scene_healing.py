@@ -28,8 +28,7 @@ from ui.components.healing_plates import HealingPlates, KINDS, ICONS, LIQUID, PU
 from ui.components.pet_selector import PetSelector
 from core import runtime_globals, game_globals, constants
 from models.animation import PetFrame
-from utils import ailments
-from utils.asset_utils import image_load
+from utils import ailments, care_rules
 from utils.pet_utils import distribute_pets_evenly
 
 
@@ -40,6 +39,9 @@ def give_dose(kind):
     given = []
     for pet in [p for p in game_globals.pet_list if ailments.doses(p, kind) > 0]:
         left = ailments.heal_dose(pet, kind)
+        if left == 0:
+            # Cured: a module whose medicine empties the needs (the DinoKun)
+            care_rules.medicine_empties(pet, (runtime_globals.game_modules or {}).get(getattr(pet, "module", None)))
         pet.set_state("angry")
         runtime_globals.game_console.log(f"[SceneHealing] {pet.name} healed. Doses left: {left}")
         given.append((pet, left))
@@ -254,14 +256,15 @@ class SceneHealing(BaseScene):
             y = sy + (ty - sy) * q - 10 * (4 * q * (1 - q))
             self._blit_1x(surface, self._drop_art(kind), int(x), int(y))
 
-    def _mad(self, phase):
-        key = ("mad", phase)
+    def _mad(self, phase, pet=None):
+        """The Mad mark, frame *phase*: *pet*'s module's (utils.art_overrides),
+        at one pixel a dot."""
+        from utils import art_overrides
+        art = (art_overrides.pet_frame("mad", pet, phase) if pet is not None
+               else (art_overrides.load_frames(art_overrides.set_for("mad"), 2) + [None, None])[phase])
+        key = ("mad", id(art))
         if key not in self._art:
-            try:
-                art = image_load(f"assets/pet/mad{phase + 1}.png").convert_alpha()
-                self._art[key] = pixel_art.native_pixels(art)
-            except (pygame.error, FileNotFoundError):
-                self._art[key] = None
+            self._art[key] = pixel_art.native_pixels(art) if art is not None else None
         return self._art[key]
 
     def _draw_marks(self, surface):
@@ -273,7 +276,9 @@ class SceneHealing(BaseScene):
                 del self._treated[i]
                 continue
             cell = self._cell(i)
-            mark = self._mad(int(seconds / 0.25) % 2)
+            pets = getattr(self.pet_selector, "pets", None) or []
+            pet = pets[i] if isinstance(i, int) and 0 <= i < len(pets) else None
+            mark = self._mad(int(seconds / 0.25) % 2, pet)
             if cell is None or mark is None:
                 continue
             base = self.pet_selector.base_rect or self.pet_selector.rect

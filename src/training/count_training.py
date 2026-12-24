@@ -299,12 +299,9 @@ class CountMatchTraining(Training):
         self.rotation_index = 0
         self.start_time = 0
         self.final_color = 3
-        self.correct_color = 0
         self.super_hits = {}
         self.color_band = 0
-        self.result_text = None
         self.flash_frame = 0
-        self.anim_counter = -1
         
         # Initialize the count match minigame with our AnimatedSprite component
         self.count_match = None
@@ -324,7 +321,6 @@ class CountMatchTraining(Training):
         self.pengz_targets = None
         self._pengz_lanes = []
         self._pengz_supers = []
-        self._pengz_launched = False
         self._pengz_end = None
         self._pengz_hold = 0
 
@@ -365,19 +361,7 @@ class CountMatchTraining(Training):
             self.press_counter = self.count_match.get_press_counter()
             self.rotation_index = self.count_match.get_rotation_index()
 
-    def get_first_pet_attribute(self):
-        pet = self.pets[0]
-        attr = getattr(pet, "attribute", "")
-        if attr in ["", "Va"]:
-            return 0  # Default/Vaccine -> Ready0
-        elif attr == "Da":
-            return 1  # Data -> Ready1
-        elif attr == "Vi":
-            return 2  # Virus -> Ready2
-        return 0
-
     def calculate_results(self):
-        self.correct_color = self.get_first_pet_attribute()
         self.final_color = self.rotation_index
         pets = self.pets
         if not pets:
@@ -469,7 +453,6 @@ class CountMatchTraining(Training):
             # came, coming in as the pets wait to fire
             self._pengz_lanes = lanes
             self._pengz_supers = [bool(value) for value in self.hud_values]
-            self._pengz_launched = False
             self._pengz_end = None
             self._pengz_hold = 0
             self.pengz_targets = PengzTargets(self.anguirus, self.fx)

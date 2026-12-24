@@ -29,6 +29,8 @@ motif: its border rows tiled round our 5x7 word.
                         the edge passes it; a shine, sparkles
     CHAMPION    crown   the letters stamp in, a crown drops on the band;
                         confetti, rays
+    RETIRE      fall    as LOSE: the party leaves the adventure (no device
+                        has a screen for it: always made in its motif)
     ERROR       glitch  the band arrives cut in slices that settle in two
                         0.2 s steps; now and then one more glitch
 
@@ -71,8 +73,9 @@ ART = os.path.join("assets", "ui", "battle_banners")
 
 #: A battle's steps: OK (a PvP that is not local: in place of BATTLE),
 #: BATTLE, WARNING (a boss is next), WIN or LOSE, CLEAR (an area), CHAMPION
-#: (the adventure completed), ERROR (a PvP link failed); DRAW on a result
-STEPS = ("OK", "BATTLE", "WARNING", "WIN", "LOSE", "CLEAR", "CHAMPION", "ERROR", "DRAW")
+#: (the adventure completed), ERROR (a PvP link failed); DRAW on a result;
+#: RETIRE (the party leaves an adventure: chosen, or nobody can fight on)
+STEPS = ("OK", "BATTLE", "WARNING", "WIN", "LOSE", "CLEAR", "CHAMPION", "ERROR", "DRAW", "RETIRE")
 
 
 def _own(*names, how="still"):
@@ -97,8 +100,8 @@ SCREENS = {
     "PENZ": {"BATTLE": _own("PENZ/battle_banner", how="negative"), "OK": _own("PENZ/ok"),
              "WARNING": _own("PENZ/boss_banner", how="negative"), "CLEAR": _own("PENZ/area_clear")},
     "DMM": {"OK": _own("DMM/ok"), "WIN": _own("DMM/win"), "LOSE": _own("DMM/lose")},
-    # The Twin's WIN/LOSE are not gathered: the DMM's
-    "TWIN": {"OK": _own("TWIN:event_ok"), "WIN": _own("DMM/win"), "LOSE": _own("DMM/lose")},
+    # The Twin's WIN! and LOSE... are the owner's drawings (utilities/TWIN/ui/1x)
+    "TWIN": {"OK": _own("TWIN:event_ok"), "WIN": _own("TWIN:win"), "LOSE": _own("TWIN:lose")},
     "IC": {"OK": _own("IC/ok"), "BATTLE": _own("IC/battle"), "WIN": _own("IC/win"), "LOSE": _own("IC/lose"),
            "ERROR": _own("IC/error")},
     "DMC": {"BATTLE": _own("DMC/119"), "OK": _own("DMC/120"), "WARNING": _own("DMC/125", "DMC/126", how="pair"),
@@ -141,14 +144,15 @@ MONO = {
 }
 #: A black-and-white screen's letters, by step (else the ink)
 TINT = {"WIN": (255, 222, 86), "LOSE": (176, 182, 206), "ERROR": (255, 118, 96), "WARNING": (255, 204, 64),
-        "CLEAR": (128, 232, 255), "CHAMPION": (255, 222, 86), "DRAW": (220, 224, 236)}
+        "CLEAR": (128, 232, 255), "CHAMPION": (255, 222, 86), "DRAW": (220, 224, 236),
+        "RETIRE": (255, 150, 150)}
 #: Our words on a colour screen, by step (the colours its own screens use)
 WORD_COLOUR = {"OK": (0, 231, 58), "BATTLE": (0, 231, 58), "WARNING": (255, 215, 0), "WIN": (255, 215, 0),
                "LOSE": (150, 160, 196), "CLEAR": (0, 190, 230), "CHAMPION": (255, 255, 16),
-               "ERROR": (255, 45, 16), "DRAW": (220, 224, 236)}
+               "ERROR": (255, 45, 16), "DRAW": (220, 224, 236), "RETIRE": (255, 120, 120)}
 SHOWN = {"OK": "OK!", "WIN": "WIN!", "CLEAR": "CLEAR!"}
 STYLE = {"OK": "clash", "BATTLE": "clash", "WARNING": "drop", "WIN": "rise", "LOSE": "fall", "CLEAR": "wipe",
-         "CHAMPION": "crown", "ERROR": "glitch", "DRAW": "rise"}
+         "CHAMPION": "crown", "ERROR": "glitch", "DRAW": "rise", "RETIRE": "fall"}
 SHINE = {"OK", "BATTLE", "WIN", "CLEAR", "CHAMPION"}
 SPARKLE = {"WIN", "CLEAR", "CHAMPION"}
 MARQUEE = {"OK", "BATTLE", "WARNING", "CLEAR"}
@@ -736,7 +740,7 @@ def paint(out, look, t, cy=None, full=True):
     px, py = (w - pw * k) // 2, cy - ph * k // 2 + look.lift * k
     S = look.settle
     o = max(1, k // 3)
-    if step == "LOSE" and t > S and full:
+    if step in ("LOSE", "RETIRE") and t > S and full:
         band = mix(band, (70, 72, 84), 0.5 * int(min(1.0, (t - S) / 0.6) * 4) / 4)
     if full:
         background(out, look, t, state)
@@ -865,7 +869,7 @@ def paint(out, look, t, cy=None, full=True):
                 beat = (t - S) % 1.6 - 0.6 - 0.06 * i
                 if 0 <= beat < 0.12:
                     y -= max(1, k // 2)
-        elif step == "LOSE":
+        elif step in ("LOSE", "RETIRE"):
             y += k
             pic = dim
         if state == 1 and pic is not dim:
@@ -924,7 +928,6 @@ class BattleBanners(MinigameBanners):
         self.sprites = [None]                 # AnimatedSprite's "something to show"
         self.background_colors = [(0, 0, 0)]
         self.is_playing = True
-        self.manual_mode = False
         self.animation_duration = duration_seconds
         self.start_time = pygame.time.get_ticks()
 
@@ -954,6 +957,9 @@ class BattleBanners(MinigameBanners):
 
     def play_draw(self, duration_seconds=1.0):
         self.play_step("DRAW", duration_seconds)
+
+    def play_retire(self, duration_seconds=1.0):
+        self.play_step("RETIRE", duration_seconds)
 
     @property
     def step(self):
@@ -1002,7 +1008,3 @@ class BattleBanners(MinigameBanners):
                 surface.blit(canvas, (0, 0))
             else:
                 pygame.transform.scale(canvas, (w * s, h * s), surface.subsurface((0, 0, w * s, h * s)))
-
-
-def clear_cache():
-    _CACHE.clear()

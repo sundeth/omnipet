@@ -9,18 +9,25 @@ without the SaveAll() that button does first, so nothing is written).
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/editor_report.ps1 [-Modules DMC,IC] [-OutDir path] [-Exe path]
 
+Without -Modules: every module of the release in the making
+(module_audit.NEXT_RELEASE_MODULES).
+
 Writes <OutDir>/<MODULE>.txt (the report) and <OutDir>/editor_report.json
 ({module, load_errors[], errors, warnings, infos, error_lines[]}). Exit 1 when
 any module has a load error or an [Error] line.
 #>
 param(
-    [string[]]$Modules = @("D-3","DM20","DMC","DMGZ","DMH","DMM","DMOG","DMVR","DMX","DMXW",
-                           "DW1","IC","PEN20","PENC","PENGZ","PENOG","PENZ","VB","VBE","VH"),
+    [string[]]$Modules = @(),
     [string]$OutDir = "",
     [string]$Exe = "E:\Omnipet Module Editor\OmnipetModuleEditor\bin\Release\OmnipetModuleEditor.exe",
     [string]$ModulesRoot = ""
 )
 $ErrorActionPreference = "Stop"
+if (-not $Modules) {
+    # The release's modules, from their one list (module_audit.NEXT_RELEASE_MODULES)
+    $Modules = @(& python -B -c "import sys; sys.path.insert(0, r'$PSScriptRoot'); import module_audit; print(','.join(module_audit.NEXT_RELEASE_MODULES))")
+    if ($LASTEXITCODE -ne 0 -or -not $Modules) { Write-Error "Could not read module_audit.NEXT_RELEASE_MODULES" }
+}
 # -File passes "DMC,IC" as one string
 $Modules = @($Modules | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 $root =(Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path

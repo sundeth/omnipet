@@ -7,7 +7,7 @@ only with the win: the card's Encounter effect names an area of the special
 journey (areas 2-7 since the journeys, 2026-10-27; card_utils.
 apply_card_effects), the pet's device picks the opponent
 (GameModule.get_enemies), and the won battle pays the round's prize
-(battle_encounter).The Burst's wait for the Burst. The 20X's Asuramon and
+(battle_encounter). The Burst's (File Island's table) came with 1.1. The 20X's Asuramon and
 HippoGryphonmon fight at an assumed power since 2026-10-24 (owner: valid
 values for launch; utilities/IC/ic_launch_values_20261024.py).
 """
@@ -30,6 +30,16 @@ BATTLES = (
     ("11111", "L", 4, "LadyDevimon", "Asuramon", "Reliability Max"),
     ("11111", "R", 5, "WereGarurumon", "HippoGryphonmon", "Reliability Max"),
     ("11111", "L/R", 6, "Kuwagamon", "Puppetmon", "Reliability Max"),
+)
+
+#: (pattern, side, area, the Burst's opponent, prize): BP-Max needs its own areas
+BURST = (
+    ("10101", "L", 8, "MegaSeadramon", "BP-MAX"),
+    ("10111", "L/R", 9, "Orochimon", "BP-MAX"),
+    ("11110", "R", 4, "ShogunGekomon", "Metal Armor"),
+    ("11111", "L", 5, "Digitamamon", "Reliability Max"),
+    ("11111", "R", 6, "Myotismon", "Reliability Max"),
+    ("11111", "L/R", 7, "Monzaemon", "Reliability Max"),
 )
 
 
@@ -68,6 +78,16 @@ class PlateBattles(ICCase):
                     self.assertEqual(enemy.name, name)
                     self.assertEqual([(p.type, p.name, p.chance) for p in prizes], [("item", prize, 100)])
                     self.assertIn(prize, {item.name for item in self.ic.items})
+
+    def test_the_burst_has_its_own_opponents(self):
+        for pattern, side, area, name, prize in BURST:
+            with self.subTest(pattern=pattern, side=side):
+                pet = self.pet(stage=3, version=3)
+                outcome = self.cards.apply_card_effects("IC", self.effects(pattern, side), pet)
+                self.assertEqual(outcome["encounter"], ("IC", area, 1, JOURNEY))
+                enemy, = self.ic.get_enemies(area, 1, [3], special_encounter=True, journey=JOURNEY)
+                self.assertEqual(enemy.name, name)
+                self.assertEqual([p.name for p in self.ic.journey(JOURNEY).round_at(area, 1).prizes], [prize])
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ highlighted (focused, hovered or pressed).
 from ui.components.button import Button
 from ui.ui_constants import TEXT_FONT
 from ui.scene_palette import scene_palette, dim, ICON_COLOR
-from core import constants
 from ui import pixel_art, press
 from utils.asset_utils import base_font
 

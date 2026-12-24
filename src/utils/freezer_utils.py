@@ -54,8 +54,22 @@ def save_freezer(pages):
         if not hasattr(page, "game_mode") or page.game_mode == -1:
             page.game_mode = game_globals.game_mode
     os.makedirs(game_globals.get_save_dir(), exist_ok=True)
-    with open(_path(), "wb") as f:
+    # Written beside it first: a game closed halfway leaves the old file whole.
+    temporary = _path() + ".saving"
+    with open(temporary, "wb") as f:
         pickle.dump(pages, f)
+    os.replace(temporary, _path())
+
+
+def _set_aside(path):
+    """Keep a freezer file that cannot be read, under a name of its own,
+    instead of saving empty boxes over it. Its new path."""
+    number = 1
+    while os.path.exists(f"{path}.unreadable{number}"):
+        number += 1
+    kept = f"{path}.unreadable{number}"
+    os.replace(path, kept)
+    return kept
 
 
 def load_freezer():
@@ -77,8 +91,10 @@ def load_freezer():
                 page.pets = tidy(page.pets)
                 page.rebuild()
             return pages
-        except Exception as exc:                      # a damaged file: start with empty boxes
-            runtime_globals.game_console.log(f"[Freezer] Failed to load freezer data: {exc}")
+        except Exception as exc:                      # a damaged file: kept aside, empty boxes
+            kept = _set_aside(path)
+            runtime_globals.game_console.log(
+                f"[Freezer] Failed to load freezer data: {exc}. Kept as {os.path.basename(kept)}")
     pages = [GameFreezer([], i, "default_bg", "default_module", game_mode=game_globals.game_mode)
              for i in range(BOXES)]
     save_freezer(pages)

@@ -409,7 +409,7 @@ def freezer_deposit_pets(pets: list) -> int:
             from core import runtime_globals
             runtime_globals.game_console.log(
                 f"[freezer_deposit_pets] load failed: {exc}")
-            freezer_pages = []
+            return 0            # never save new boxes over a file that holds pets
 
     if not freezer_pages:
         # Build a minimal freezer of 10 pages.  Done lazily to avoid
@@ -482,8 +482,6 @@ def freezer_deposit_pets(pets: list) -> int:
     return deposited
 
 
-SAVE_FILE = "save/save_data.dat"  # Legacy reference, use get_save_dir() instead
-SAVE_DIR = "save"  # Legacy reference, use get_save_dir() instead
 MAX_BACKUPS = 10  # Keep 10 backup files
 
 # Persistent variables
@@ -492,6 +490,10 @@ background_module_name = None
 background_high_res = False
 
 pet_list = []
+#: Pets whose module is not loaded (made for a newer game, or gone): kept in
+#: the save exactly as they were and put back in pet_list by the first load
+#: that has their module. Never in play meanwhile.
+held_pets = []
 poop_list = []
 traited = []
 #: "module@version" -> the generation its waiting Traited Egg hatches as
@@ -514,6 +516,9 @@ battle_effects = {}
 # Password redemptions: "module@CODE" -> unix timestamp of the last
 # redemption. Used to enforce codes.json cooldowns (-1 = one use only).
 redeemed_codes = {}
+#: The room the party lives in: its temperature and AC (utils.room_temperature;
+#: the DinoKun's, 2026-12-18); filled in place by room_temperature.ensure
+room = {}
 quests = []
 event = None
 event_time = None
@@ -577,7 +582,6 @@ player_id = None  # Player UUID for Progress Mode save folder (loaded from omnin
 # shop item's UUID string.
 shop_items_data = {}        # id -> {name, sprite_name, description, ...}
 shop_backgrounds = {}       # id -> {name, sprite_name, day_night, high_res, label}
-shop_gameplay_data = {}     # id -> {name, description, item_type}
 
 # Note: Python doesn't support module-level properties directly.
 # Code should access these via configuration.* or use the helper functions.
@@ -656,7 +660,7 @@ def get_latest_save_file():
         new_save_path = os.path.join(save_dir, "save_data_1.dat")
         try:
             os.rename(old_save_path, new_save_path)
-            print(f"[Save] Migrated save_data.dat to save_data_1.dat")
+            print("[Save] Migrated save_data.dat to save_data_1.dat")
         except Exception as e:
             print(f"[Save] Failed to migrate save_data.dat: {e}")
     
@@ -706,13 +710,39 @@ def cleanup_old_saves():
             except Exception as e:
                 print(f"[Save] Failed to remove old backup {file_path}: {e}")
 
+#: The tutorial's hold on the player's progress (scenes.scene_tutorial; owner,
+#: 2026-12-01: the tutorial leaves the save untouched): a callable that says
+#: whether it still holds, or None. While it holds, save() writes nothing (the
+#: party is the tutorial's Digimon), the Digidex records nothing
+#: (models.game_digidex) and no reward is claimed from Omninet
+#: (utils.reward_utils). The tutorial puts the player's state back and saves
+#: it once it is finished or skipped.
+progress_hold = None
+
+
+def progress_held() -> bool:
+    """Whether the tutorial holds the player's progress (``progress_hold``)."""
+    hold = progress_hold
+    if hold is None:
+        return False
+    try:
+        return bool(hold())
+    except Exception:
+        return False
+
+
 def save() -> None:
     """
     Saves the current global game state to a file with backup rotation.
     Will not save if game mode preference has not been set yet,
-    or if in Progress Mode without a player_id.
+    or if in Progress Mode without a player_id, or while the tutorial holds
+    the player's progress (``progress_held``: the autosave, a quit, a battle
+    or a purchase during the tutorial would save its Digimon as the party).
     """
     from core import runtime_globals
+    if progress_held():
+        print("[Save] Skipping save - the tutorial holds the player's progress")
+        return
     if not _can_access_save_dir():
         print("[Save] Skipping save - save directory not accessible")
         return
@@ -743,6 +773,7 @@ def save() -> None:
     data = {
         "android_offline": offline_metadata,
         "pet_list": pet_list,
+        "held_pets": held_pets,
         "poop_list": poop_list,
         "traited": traited,
         "generations": generations,
@@ -760,6 +791,7 @@ def save() -> None:
         "inventory": inventory,
         "battle_effects": battle_effects,
         "redeemed_codes": redeemed_codes,
+        "room": room,
         "background_high_res": background_high_res,
         "quests": quests,
         "event": event,
@@ -819,10 +851,7 @@ def _rename_saved_modules() -> None:
     An entry already under the new name wins -- the player has played since
     the rename, and that is the current state.
     """
-    global pet_list, unlocks, battle_area, battle_round, total_victories, versus_progress
-    global friends, card_collection, card_cooldowns, currency, shop_access, event_progress
     global last_adventure_module, background_module_name
-    global traited, gcell_fragments
 
     renamed = []
     for old_name, new_name in LEGACY_MODULE_NAMES.items():
@@ -874,10 +903,42 @@ def _rename_saved_modules() -> None:
             globals()[name] = [current_module_key(k) for k in keys]
             renamed.append(name)
     if isinstance(offline.get("digidex_pending"), list):
-        offline["digidex_pending"] = renamed_digidex(offline["digidex_pending"])[0]
+        from utils.module_utils import installed_digimon_name
+        offline["digidex_pending"] = renamed_digidex(offline["digidex_pending"], installed_digimon_name)[0]
 
     if renamed:
         print(f"[Save] Migrated renamed modules: {len(renamed)} entry/entries "
+              f"({', '.join(sorted(set(renamed))[:6])})")
+
+
+def _rename_saved_digimon() -> None:
+    """Move what a save says by a Digimon's name onto the name its installed
+    module gives it (module_names.RENAMED_DIGIMON, module_utils.
+    installed_digimon_name). The pets (party and freezer) rename themselves as
+    they are read (GamePet.__setstate__) and the Digidex goes through
+    renamed_digidex; here are the Friend lists and the promised Friend Event
+    Battle. Runs after _rename_saved_modules, on current module names."""
+    from utils.module_utils import installed_digimon_name
+    renamed = []
+    for module_name, names in list((friends or {}).items()) if isinstance(friends, dict) else ():
+        if not isinstance(names, list):
+            continue
+        current = []
+        for name in names:
+            new = installed_digimon_name(module_name, name)
+            if new != name:
+                renamed.append(f"{name}->{new}")
+            if new not in current:
+                current.append(new)
+        friends[module_name] = current
+    pending = friend_event_pending
+    if isinstance(pending, dict) and isinstance(pending.get("pet"), str):
+        new = installed_digimon_name(pending.get("module"), pending["pet"])
+        if new != pending["pet"]:
+            renamed.append(f"{pending['pet']}->{new}")
+            pending["pet"] = new
+    if renamed:
+        print(f"[Save] Migrated renamed Digimon: {len(renamed)} entry/entries "
               f"({', '.join(sorted(set(renamed))[:6])})")
 
 
@@ -890,7 +951,8 @@ def _rename_modules_in_save_files() -> None:
     import re
     from models.game_digidex import load_digidex, save_digidex
     try:
-        entries, changed = renamed_digidex(load_digidex())
+        from utils.module_utils import installed_digimon_name
+        entries, changed = renamed_digidex(load_digidex(), installed_digimon_name)
         if changed:
             save_digidex(entries)
     except Exception as exc:
@@ -934,8 +996,9 @@ def load() -> None:
     """
     from core import runtime_globals
     global pet_list, poop_list, traited, generations, gcell_fragments, items_day, unlocks, battle_area, battle_round, last_adventure_module, xai, xai_date, background_high_res
-    global game_background, background_module_name, showClock, inventory, battle_effects, redeemed_codes
-    global quests, event, event_time, total_victories, versus_progress, purchases, coins, configuration, setup_input, setup_graphics, show_tutorial, game_mode
+    global held_pets
+    global game_background, background_module_name, showClock, inventory, battle_effects, redeemed_codes, room
+    global quests, event, event_time, total_victories, versus_progress, purchases, coins, setup_input, setup_graphics, show_tutorial, game_mode
     global contribution_points
     global friends, friend_event_pending, card_collection, card_cooldowns, currency, shop_access
     global event_progress
@@ -966,7 +1029,7 @@ def load() -> None:
         new_save_path = os.path.join(save_dir, "save_data_1.dat")
         try:
             os.rename(old_save_path, new_save_path)
-            print(f"[Save] Migrated save_data.dat to save_data_1.dat")
+            print("[Save] Migrated save_data.dat to save_data_1.dat")
         except Exception as e:
             print(f"[Save] Failed to migrate save_data.dat: {e}")
 
@@ -991,12 +1054,23 @@ def load() -> None:
             with open(save_path, "rb") as f:
                 data = pickle.load(f)
 
-                # Load pet list with error handling
-                loaded_pet_list = data.get("pet_list", [])
+                # Load pet list with error handling. The pets held aside by an
+                # earlier load come back once their module is loaded.
+                loaded_pet_list = list(data.get("pet_list", [])) + list(data.get("held_pets") or [])
                 valid_pets = []
+                held = []
+                loaded_modules = runtime_globals.game_modules or {}
                 
                 for pet in loaded_pet_list:
                     if pet is None:
+                        continue
+                    # A pet whose module is not loaded (one made for a newer
+                    # game, or gone) waits in the save, untouched, rather
+                    # than being dropped or breaking the load.
+                    if getattr(pet, 'module', None) not in loaded_modules:
+                        held.append(pet)
+                        print(f"[Game] Held aside until its module {getattr(pet, 'module', None)} loads: "
+                              f"{getattr(pet, 'name', '?')}")
                         continue
                         
                     try:
@@ -1022,7 +1096,7 @@ def load() -> None:
                             valid_pets.append(pet)
                             print(f"[Game] Successfully loaded pet: {pet.name}")
                         else:
-                            print(f"[Game] Pet missing required attributes, skipping")
+                            print("[Game] Pet missing required attributes, skipping")
                             continue
                             
                     except Exception as e:
@@ -1031,6 +1105,7 @@ def load() -> None:
                 
                 android_offline = data.get("android_offline") if runtime_globals.IS_ANDROID else None
                 pet_list = valid_pets
+                held_pets = held
                 poop_list = data.get("poop_list", [])
                 for poop in poop_list:
                     poop.patch()  # Ensure all poops have necessary attributes
@@ -1051,6 +1126,7 @@ def load() -> None:
                 inventory = data.get("inventory", {})
                 battle_effects = data.get("battle_effects", {})
                 redeemed_codes = data.get("redeemed_codes", {})
+                room = data.get("room") or {}
                 background_high_res = data.get("background_high_res", False)
                 quests = data.get("quests", [])
                 event = data.get("event", None)
@@ -1080,8 +1156,10 @@ def load() -> None:
                 show_tutorial = data.get("show_tutorial", True)
                 game_mode = data.get("game_mode", GAME_MODE_PROGRESS)
 
-                # A module renamed on disk takes its saved state with it.
+                # A module renamed on disk takes its saved state with it, and
+                # so does a Digimon its module renamed.
                 _rename_saved_modules()
+                _rename_saved_digimon()
                 _rename_modules_in_save_files()
 
                 # Verify player_id for Progress Mode saves
@@ -1131,9 +1209,10 @@ def load() -> None:
     
     # If we get here, all save files failed to load
     android_offline = None
-    print(f"[Game] All save files failed to load. Starting with fresh game state.")
+    print("[Game] All save files failed to load. Starting with fresh game state.")
     # Reset to default values
     pet_list = []
+    held_pets = []
     poop_list = []
     traited = []
     generations = {}
@@ -1151,6 +1230,7 @@ def load() -> None:
     inventory = {}
     battle_effects = {}
     redeemed_codes = {}
+    room = {}
     background_high_res = False
     total_victories = {}
     versus_progress = {}

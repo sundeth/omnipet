@@ -4,7 +4,6 @@ import random
 
 class EventClock:
     FOREGROUND_SECONDS = 60
-    NOTIFICATION_SECONDS = 300
 
     @staticmethod
     def tick(state, choose_event, choose_friend, rng=random, choose_scheduled=None):

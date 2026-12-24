@@ -283,8 +283,15 @@ class ICDataTests(unittest.TestCase):
         drops = {(area, self.pack_of(p["name"]), p.get("chance", 100))
                  for area, r in self.adventure_rounds for p in r.get("prizes") or []
                  if p["type"] == "card_pack"}
+        # Areas 5 and 6 are the Burst's Zone 2 (Coliseums 5 and 6, 2026-12-06):
+        # their champions' pack is the 10X's Coliseum 4's, ASSUMED (the
+        # Burst's guide names none; ic_burst_coliseum_6_20261205.py).
         self.assertEqual(drops, {(1, "iD Plate 01", 10), (2, "iD Plate 02", 10),
-                                 (3, "iD Plate 03", 10), (4, "Digimon iD Plate Limited", 10)})
+                                 (3, "iD Plate 03", 10), (4, "Digimon iD Plate Limited", 10),
+                                 (5, "Digimon iD Plate Limited", 10),
+                                 (6, "Digimon iD Plate Limited", 10),
+                                 # Coliseum 7 is a 1.1 guess (utilities/IC/guesses_1.1.json).
+                                 (7, "Digimon iD Plate Limited", 10)})
 
     def test_the_digishops_sell_packs(self):
         sold = {name: [(self.pack_of(line["card_pack"]), line["price"])

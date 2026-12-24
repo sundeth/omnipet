@@ -52,6 +52,7 @@ from ui.minigames.dummy_charge import (COLD_TO, GOOD, GREAT, OUTLINE, PROMPT_DOW
                                        RIM_DARK, RIM_LIGHT, SLOT, WELL, WHITE)
 from ui.ui_manager import UIManager
 from utils.asset_utils import image_load
+from utils.sprite_utils import pet_in_square
 
 KEY = (255, 0, 255)
 #: The effects step at 30 a second
@@ -181,8 +182,6 @@ class HeadCharge:
             self._sprite_cache["left_shot"] = _keyed(self.left_attack_sprite)
         if self.right_attack_sprite is not None:
             self._sprite_cache["right_shot"] = _keyed(self.right_attack_sprite)
-        # Kept for callers of the old attribute
-        self.left_attack_sprite_flipped = self.left_attack_sprite
 
         # The pointer's UP and DOWN (UI coordinates, 240 base), above and
         # below the lanes; drawn by the minigame itself
@@ -219,7 +218,7 @@ class HeadCharge:
                 if side == "left":
                     own = right_pairs.get(sprite)
                     sprite = own if own is not None else pygame.transform.flip(sprite, True, False)
-                scaled = pygame.transform.scale(sprite, (size, size))
+                scaled = pet_in_square(sprite, size)
                 self._sprite_cache[(side, frame)] = _keyed(scaled)
                 self._sprite_cache[(side, frame, "lit")] = _lit(scaled)
 
@@ -237,7 +236,6 @@ class HeadCharge:
         #: The upper lane's top, where the player's shot flies when UP (the
         #: tests read it)
         self.left_y = self.lane_centres[0] - shot_h // 2
-        self.right_y = self.pet_y
 
     # ------------------------------------------------------------ play
     def select_pattern(self):

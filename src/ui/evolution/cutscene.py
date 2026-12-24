@@ -34,13 +34,38 @@ utilities/claude/docs/evolution-cutscene.md.
                two spiral together: DW3, DW2's counter-spin), fuse (the
                storm in both colours); the new form's cells fly in from each
                partner's side in its colour
-    DigiXros:  arrive (the materials come to the leader's side, one after
-               another), xslash (the X, two brush strokes across the screen:
-               the Xros Wars devices'), xmerge (all drawn into its crossing),
-               curtain (the new form behind two curtains of the X's colour
-               parting: the devices' reveal)
-    release:   a DigiXros undone: xflash (an X over the form), split (its
-               parts fly off to both sides), pop (the starter blinks in)
+    DigiXros:  XWM's permanent one (a material beaten and taken) is drawn
+               by ui.evolution.xros_mini (owner, 2026-12-01: its own, after
+               the DMXW's DEVICE) on the devices' beats: start, arrive (each
+               material, a blip), leader, xslash (the X), name (the curtains
+               part on the new form, the DigiXros band), exit
+    release:   XWM's DigiXros undone (its death route, back to the starter;
+               owner, 2026-12-03), drawn by ui.evolution.xros_mini as the
+               DigiXros in reverse: start (the form), xslash (the X), split
+               (it comes apart), leave (each material back to the right, a
+               blip), back (the starter steps back), name (its band), exit
+    kun:       a `_kun` device's form change, the hatching too (the
+               DinoKun; owner, 2026-12-18), drawn by ui.evolution.kun_egg:
+               every one a little hatching. focus, gather (dots of light
+               land on it), shell (an egg closes round it), rock, crack,
+               burst (on a bar line: the shell flies apart), fill (the new
+               form a row of dots at a time), name; the endings' variants
+               add rise (the Angel's egg lifts into light) or gloom (the
+               Demon's sky darkens, smoke, eyes in the egg). The hatching is
+               the device's own where the module has its drawings (owner,
+               2026-12-19; ui.evolution.kun_burst): spark (a dot of light
+               grows in the dark), blaze (it bursts, large and small in
+               turn), close (to a bar), grow (the newborn's outline), born
+               (light spreads from it), name
+    chi:       a `_chi` device's form change, the hatching too (the
+               Tamagotchi; owner, 2026-12-21), drawn by ui.evolution.
+               chi_evolution on the main screen: with Flashy Effects off
+               the device's (its tune as the screen's rows close, the old
+               pet once more, closing again, the new one; the egg wobbling,
+               its burst, the baby), on ours on the same beats: call,
+               close (blinds of the new form's colour), dark, again (the
+               old pet hops and glows, stars drift in), close2, dark2,
+               name (the blinds part, stars burst, its plate), exit
     Super Ultimate (tier 5): prism (the wireframe splits into the seven
                colours of the rainbow, fanning round it), implode (the world
                and the form drawn into one point of light), nova (it bursts
@@ -81,15 +106,18 @@ from ui.evolution import audio
 from ui.evolution.hero import HeroSprite, display_format
 from ui.evolution.layers import (
     BLACK, GOLD, WHITE, Banner, BlockWipe, CodeRain, DaySky, Flames, FloorRings, GlyphRing, NameRows,
-    NightSky, Palette, Pillar, Rays, Sparkles, Starburst, Static, Streaks, clamp01, curtains,
-    ease_in, ease_out, iris_close, iris_open, mix, x_stroke,
+    NightSky, Palette, Pillar, Rays, Sparkles, Starburst, Static, Streaks, clamp01,
+    ease_in, ease_out, iris_close, iris_open, mix,
 )
 from utils.asset_utils import image_load
 
 #: digimental: an armor evolution (a DigiMental); item: any other item's;
 #: digixros: a permanent DigiXros (XWM: a material beaten, then taken);
-#: release: a DigiXros undone (XWM's revert to the starter).
-KINDS = ("evolution", "hatch", "digimental", "item", "jogress", "digixros", "release")
+#: release: a DigiXros undone (XWM's revert to the starter); kun: a `_kun`
+#: device's form change or hatching (the DinoKun's egg of light).
+#: "farewell" is a Tamagotchi's death (ui.evolution.chi_farewell; 2026-12-21),
+#: "chi" its form change or hatching (ui.evolution.chi_evolution; 2026-12-21).
+KINDS = ("evolution", "hatch", "digimental", "item", "jogress", "digixros", "release", "kun", "farewell", "chi")
 #: Variants of a storyboard by what its route is (EvolutionShow.style).
 STYLES = ("", "death", "dark", "x", "gcell", "digisoul", "virus", "dud", "holy", "demon", "night",
           "day")
@@ -154,7 +182,9 @@ class EvolutionShow:
     item_frames: list = field(default_factory=list)
     #: The name card's label; empty for the storyboard's.
     label: str = ""
-    #: A variant of the storyboard (STYLES); "" the plain one.
+    #: A variant of the storyboard (STYLES); "" the plain one. Kind "kun":
+    #: its variant (KUN_BEATS: "", "angel", "demon", "hatch",
+    #: "burst").
     style: str = ""
     #: The old form in a pose to open on (a death evolution: its lose pose,
     #: sprite frame 14).
@@ -169,6 +199,18 @@ class EvolutionShow:
     #: The party slot of the evolving pet: a death's prelude hides it on the
     #: main screen and draws the dying form in its place; -1, none.
     pet_index: int = -1
+    #: Kind "farewell" (a Tamagotchi's death, ui.evolution.chi_farewell): the
+    #: module's angel and skull and its stars, in the pet's format, the age,
+    #: the weight in its unit, and whether it is a Dot set ({"angel",
+    #: "skull", "stars", "age", "weight", "dot"}); from_frames are its sick
+    #: drawings.
+    farewell: dict = field(default_factory=dict)
+    #: Kind "chi" (a Tamagotchi's form change or hatching, ui.evolution.
+    #: chi_evolution): the forms' own `_chi` drawings in the pet's format,
+    #: the egg's burst, the module's stars and the new form's colour
+    #: ({"old", "new", "joy", "burst", "stars", "colour", "dot"}); its
+    #: style "hatch" for a hatching.
+    chi: dict = field(default_factory=dict)
     #: The debug shortcut's playlist entry (ui.evolution.demo): holds on the
     #: name card; *title* names it in the scene's hint.
     demo: bool = False
@@ -281,18 +323,80 @@ KIND_BEATS = {
         ("enter", 0.35), ("focus", 0.9), ("charge", 1.0), ("scan", 0.7), ("orbs", 2.2),
         ("fuse", 1.25), ("white", 0.3), ("build", 1.2), ("fill", 0.6), ("name", 2.2),
         ("exit", 0.35)),
-    # A permanent DigiXros (XWM), after the devices' temporary one
-    # (ui.components.xros_animation): the material comes, the X is drawn in
-    # its sound's 1.2 s, the two go into it, and the new form stands behind
-    # curtains of the X's colour that part.
+    # A permanent DigiXros (XWM: ui.evolution.xros_mini draws it, 2026-12-01)
+    # on the devices' beats, each as long as its sound (the DMXW's DEVICE,
+    # ui.components.xros_animation): enter and start together xros_start's
+    # 1.1 s, a material 0.4 s (ARRIVE_EACH) with a blip, the leader 0.5 s,
+    # the X 1.2 s (xros_animation), the reveal 5.4 s (xros_evolution: the
+    # curtains part over 3 s, then the form and its name). No white-out.
     "digixros": (
-        ("enter", 0.35), ("focus", 0.7), ("arrive", 0.8), ("xslash", 1.2), ("xmerge", 0.8),
-        ("white", 0.2), ("curtain", 1.6), ("name", 1.8), ("exit", 0.35)),
-    # A DigiXros undone (XWM's revert to the starter).
+        ("enter", 0.35), ("start", 0.75), ("arrive", 0.4), ("leader", 0.5), ("xslash", 1.2),
+        ("name", 5.4), ("exit", 0.35)),
+    # A DigiXros undone (XWM's revert to the starter; ui.evolution.xros_mini,
+    # 2026-12-03), the DigiXros in reverse on the same sounds: the form, the
+    # X, it comes apart, each material leaves (ARRIVE_EACH, a blip), the
+    # starter steps back, its band (the devices' fail). With no material
+    # known, straight from the X to the starter (storyboard). No white-out.
     "release": (
-        ("enter", 0.35), ("focus", 0.8), ("xflash", 0.6), ("split", 1.0), ("pop", 0.6),
-        ("name", 1.6), ("exit", 0.35)),
+        ("enter", 0.35), ("start", 0.75), ("xslash", 1.2), ("split", 0.5), ("leave", 0.0),
+        ("back", 0.5), ("name", 2.6), ("exit", 0.35)),
 }
+# A `_kun` device's form changes and its hatching (the DinoKun; ui.evolution.
+# kun_egg, owner 2026-12-18: "more in line with the others with 2 variations
+# for the angel/demon ... applied to all including the egg hatch"): every
+# one a little hatching, an egg of light round the pet. By variant
+# (EvolutionShow.style of kind "kun"): "" an evolution, "angel" and "demon"
+# the endings, "hatch" a hatching with none of its device's, "burst" the
+# device's own (ui.evolution.kun_burst). Timed to the module's own music
+# (2026-12-19, utilities/DINOKUN/tools/build_music.py, 120 bpm): an
+# evolution's beats start on its eighth notes, the rock on bar 2, the burst
+# on bar 3 at 4.25 s; the endings' on their beats (the Angel's in 3/4, the
+# Demon's in 4/4), the gather on bar 1 at 1.25 s, the burst on the bar at
+# 7.25 s. No white-out.
+KUN_BEATS = {
+    "": (
+        ("enter", 0.35), ("focus", 0.4), ("gather", 0.75), ("shell", 0.75), ("rock", 1.5), ("crack", 0.5),
+        ("burst", 0.5), ("fill", 0.5), ("name", 2.0), ("exit", 0.35)),
+    "angel": (
+        ("enter", 0.35), ("focus", 0.9), ("gather", 1.0), ("shell", 1.0), ("rise", 1.5), ("rock", 1.5),
+        ("crack", 1.0), ("burst", 0.5), ("fill", 1.0), ("name", 2.5), ("exit", 0.35)),
+    "demon": (
+        ("enter", 0.35), ("focus", 0.9), ("gather", 1.0), ("shell", 1.0), ("gloom", 1.5), ("rock", 1.5),
+        ("crack", 1.0), ("burst", 0.5), ("fill", 1.0), ("name", 2.5), ("exit", 0.35)),
+    "hatch": (
+        ("enter", 0.35), ("focus", 0.8), ("rock", 1.6), ("crack", 0.8), ("burst", 0.6), ("fill", 0.5),
+        ("name", 1.6), ("exit", 0.35)),
+    # The device's own hatching, where the module has its drawings
+    # (ui.evolution.kun_burst; owner, 2026-12-19)
+    "burst": (
+        ("enter", 0.35), ("spark", 2.45), ("blaze", 3.2), ("close", 1.2), ("grow", 1.8), ("born", 0.8),
+        ("name", 1.9), ("exit", 0.35)),
+}
+#: Their cards: the endings say which they are (2026-12-19, the owner left
+#: it to us), as the Digimon's dark evolution does.
+KUN_LABELS = {"": "Evolution", "angel": "Holy Evolution", "demon": "Dark Evolution", "hatch": "Hatched",
+              "burst": "Hatched"}
+#: Digimon World 1's sounds as the others place them (a pulse as it starts
+#: to charge, a shard per crack, the swell 1.2 s before the climax) and
+#: Digimon World 3's Digitama crack on the burst; the endings a whoosh as
+#: the egg rises or the dark comes. The hatching has no music: the device's
+#: jingle on its card, as the Digimon one.
+_KUN_CUES = (("gather", 0.0, "dw1_pulse"), ("crack", 0.0, "dw1_shard_a"), ("crack", 0.3, "dw1_shard_b"),
+             ("burst", -1.2, "dw1_swell"), ("burst", 0.0, "digitama"))
+KUN_CUES = {
+    "": _KUN_CUES,
+    "angel": _KUN_CUES + (("rise", 0.0, "dw1_start"), ("crack", 0.7, "dw1_shard_c")),
+    "demon": _KUN_CUES + (("gloom", 0.0, "dw1_start"), ("crack", 0.7, "dw1_shard_c")),
+    "hatch": (("rock", 0.0, "dw1_pulse"), ("crack", 0.0, "dw1_shard_a"), ("burst", 0.0, "digitama"),
+              ("name", 0.0, "evolution")),
+    # (the device hatches in silence)
+    "burst": (("spark", 0.35, "dw1_pulse"), ("blaze", -1.2, "dw1_swell"), ("born", 0.0, "digitama"),
+              ("name", 0.0, "evolution")),
+}
+#: A `_kun` route's cutscene (utils.evolution_shows.route_show's style) ->
+#: the variant it plays: the module data says which ending is which (the
+#: DinoKun's routes into the Angel choose "holy", into the Demon "demon").
+KUN_STYLES = {"holy": "angel", "demon": "demon", "dark": "demon"}
 KIND_CUES = {
     "hatch": (("shake", 0.0, "dw1_pulse"), ("crack", 0.0, "digitama"), ("name", 0.0, "evolution")),
     # No swell: Digimon World 2's music builds to the white-out itself.
@@ -303,9 +407,9 @@ KIND_CUES = {
                 ("orbs", 0.8, "dw1_shard_a"), ("orbs", 1.6, "dw1_shard_b"),
                 ("white", -1.2, "dw1_swell")),
     # The devices' own sounds, as the temporary DigiXros plays them.
-    "digixros": (("focus", 0.0, "xros_start"), ("arrive", 0.0, "menu"),
-                 ("xslash", 0.0, "xros_animation"), ("curtain", 0.0, "xros_evolution")),
-    "release": (("xflash", 0.0, "xros_animation"), ("split", 0.0, "dw1_start")),
+    "digixros": (("enter", 0.0, "xros_start"), ("arrive", 0.0, "menu"),
+                 ("xslash", 0.0, "xros_animation"), ("name", 0.0, "xros_evolution")),
+    "release": (("enter", 0.0, "xros_start"), ("xslash", 0.0, "xros_animation"), ("name", 0.0, "fail")),
 }
 
 STYLE_BEATS = {
@@ -373,8 +477,9 @@ X_PINK = (255, 90, 220)
 #: Each orb's blip, and the pulse when all are lit.
 XORB_CUES = tuple(("xorb", XORB_FIRST + i * XORB_EACH, "menu") for i in range(len(X_ORBS))) + (
     ("xorb", XORB_GLOW, "dw1_pulse"),)
-#: Seconds more a DigiXros's arrive takes for each further material.
-ARRIVE_EACH = 0.5
+#: Seconds a DigiXros's arrive takes for each material: the devices' friend
+#: beat (ui.components.xros_animation.XrosAnimation.SEG_PER_FRIEND).
+ARRIVE_EACH = 0.4
 
 # Shatter, in fractions of the beat: the first cell leaves at SHATTER_FIRST,
 # the last at SHATTER_FIRST + SHATTER_SPREAD (by the square root of its
@@ -412,7 +517,7 @@ def _styled(board, style, kind):
     """*board* in *style* (STYLES). Death and dud replace an evolution's
     beats, dark and holy an item evolution's; the others vary those of an
     evolution, an item one or a jogress."""
-    if not style or style not in STYLES or kind in ("hatch", "digixros", "release"):
+    if not style or style not in STYLES or kind in ("hatch", "digixros", "release", "kun", "farewell", "chi"):
         return board
     theme = STYLE_THEMES.get(style)
     item = kind in ("digimental", "item")
@@ -503,8 +608,40 @@ def storyboard(show):
                         beats=tuple((name, length + ARRIVE_EACH * more if name == "arrive" else length)
                                     for name, length in KIND_BEATS["digixros"]))
     elif show.kind == "release":
-        board = replace(TIERS[1], label="DigiXros Release", beats=KIND_BEATS["release"], music="",
-                        cues=KIND_CUES["release"])
+        # Each material given back leaves on its own beat, with its call;
+        # none known, the X gives the starter at once.
+        given = (1 if show.partner_name else 0) + len(show.materials)
+        beats = tuple((name, ARRIVE_EACH * given if name == "leave" else length)
+                      for name, length in KIND_BEATS["release"]
+                      if given or name not in ("split", "leave", "back"))
+        board = replace(TIERS[1], label="DigiXros Release", beats=beats, music="",
+                        cues=KIND_CUES["release"] + tuple(("leave", ARRIVE_EACH * i, "menu")
+                                                          for i in range(given)))
+    elif show.kind == "kun":
+        # The evolution music (or the module's song) under every form change
+        # but the hatching, as the Digimon ones
+        variant = show.style if show.style in KUN_BEATS else ""
+        board = replace(TIERS[1], label=KUN_LABELS[variant], beats=KUN_BEATS[variant],
+                        music="" if variant in ("hatch", "burst") else "evolution", cues=KUN_CUES[variant])
+    elif show.kind == "farewell":
+        # A Tamagotchi's death: the device's, or ours with Flashy Effects
+        # (ui.evolution.chi_farewell); its tone, no song
+        from ui.evolution import chi_farewell
+        from ui.fx_settings import flashy
+        board = replace(TIERS[1], label="Farewell", beats=chi_farewell.beats(flashy()), music="",
+                        cues=chi_farewell.CUES, theme=chi_farewell.NIGHT)
+    elif show.kind == "chi":
+        # A Tamagotchi's form change or hatching: the device's, or ours with
+        # Flashy Effects (ui.evolution.chi_evolution), ours under the
+        # module's song where it has one and the music is on (the song opens
+        # with the device's tune, which otherwise sounds alone)
+        from ui.evolution import chi_evolution
+        from ui.fx_settings import flashy
+        lively, variant = flashy(), "hatch" if show.style == "hatch" else ""
+        song = bool(lively and not variant and show.music and audio.evolution_music_on())
+        board = replace(TIERS[1], label="Hatched" if variant else "Evolution",
+                        beats=chi_evolution.beats(lively, variant), music="evolution" if song else "",
+                        cues=chi_evolution.cues(variant, song))
     board = _styled(board, show.style, show.kind)
     if show.label:
         board = replace(board, label=show.label)
@@ -529,10 +666,22 @@ def moods(show):
     return None, None if stage <= 2 else "happy" if stage <= 4 else "angry"
 
 
-def tomb_frame():
-    """The game's tomb (constants.DEAD_FRAME_PATH: the sprite a dead pet
-    shows), or None."""
+def tomb_frame(show=None):
+    """The tomb the dying Digimon leaves (its module's grave, in its format:
+    utils.art_overrides), the game's own without one, or None."""
     try:
+        from core import game_globals
+        from utils import art_overrides
+        pets = getattr(game_globals, "pet_list", None) or []
+        index = getattr(show, "pet_index", -1)
+        if 0 <= index < len(pets):
+            grave = art_overrides.grave(pets[index])
+            if grave is not None:
+                return grave
+        module = runtime_globals.game_modules.get(getattr(show, "module", "") or "")
+        grave = art_overrides.grave(module_folder=getattr(module, "folder_path", None))
+        if grave is not None:
+            return grave
         return image_load(constants.DEAD_FRAME_PATH).convert_alpha()
     except Exception:
         return None
@@ -550,10 +699,13 @@ class EvolutionCutscene:
         paired = self.kind in ("jogress", "digixros")
         self.old = HeroSprite(show.from_name, show.from_frames, mirror=paired)
         self.new = HeroSprite(show.to_name, show.to_frames)
-        self.partner = HeroSprite(show.partner_name, show.partner_frames) if paired else None
-        #: A DigiXros's further materials, in a row after the first.
+        # A release's material given back, when one is known
+        given = self.kind == "release" and bool(show.partner_name)
+        self.partner = HeroSprite(show.partner_name, show.partner_frames) if paired or given else None
+        #: A DigiXros's further materials, in a row after the first (a
+        #: release's, given back).
         self.extras = ([HeroSprite(name, frames) for name, frames in show.materials]
-                       if self.kind == "digixros" else [])
+                       if self.kind in ("digixros", "release") else [])
         self.item = (HeroSprite(show.item_name, show.item_frames)
                      if self.kind in ("digimental", "item") else None)
         #: A golden DigiMental's crest, drawn huge behind the Digimon.
@@ -572,7 +724,7 @@ class EvolutionCutscene:
         dying = show.style == "death"
         self.dying = HeroSprite(show.from_name, show.from_frames) if dying else None
         self.dying_pose = HeroSprite(show.from_name, show.pose_frames) if dying and show.pose_frames else None
-        tomb = tomb_frame() if dying else None
+        tomb = tomb_frame(show) if dying else None
         self.tomb = HeroSprite("", [tomb]) if tomb is not None else None
         self.world = None
         #: The game's last frame, broken up as the cutscene starts.
@@ -647,7 +799,8 @@ class EvolutionCutscene:
         # evolution's, on its song's peak), and fade it out before the exit
         # (a dud's, as it fizzles).
         begin = self.starts.get(self.board.music_from, 0.0)
-        white = self.starts.get("white")
+        # (a `_kun` form change has no white-out: its burst is the moment)
+        white = self.starts.get("white", self.starts.get("burst"))
         if self.board.music_lead and white is not None:
             begin = max(0.0, white - self.board.music_lead)
         offset = audio.song_offset(self.song, None if white is None else white - begin, self.show.module)
@@ -664,6 +817,29 @@ class EvolutionCutscene:
         self.finished = False
         self.holding = False
         self.layout_size = None
+        #: XWM's DigiXros and its release draw themselves
+        #: (ui.evolution.xros_mini), at 1x; a `_kun` form change its egg of
+        #: light (ui.evolution.kun_egg).
+        self.mini = None
+        if self.kind == "digixros":
+            from ui.evolution.xros_mini import MiniXros
+            self.mini = MiniXros(self)
+        elif self.kind == "release":
+            from ui.evolution.xros_mini import MiniRelease
+            self.mini = MiniRelease(self)
+        elif self.kind == "farewell":
+            from ui.evolution.chi_farewell import ChiFarewell
+            self.mini = ChiFarewell(self)
+        elif self.kind == "chi":
+            from ui.evolution.chi_evolution import ChiEvolution
+            self.mini = ChiEvolution(self)
+        elif self.kind == "kun":
+            if self.show.style == "burst":
+                from ui.evolution.kun_burst import KunBurst
+                self.mini = KunBurst(self)
+            else:
+                from ui.evolution.kun_egg import KunEgg
+                self.mini = KunEgg(self)
 
     # ------------------------------------------------------------------
     # Time and sound
@@ -718,7 +894,11 @@ class EvolutionCutscene:
 
     @property
     def prelude_end(self):
-        """Seconds a death's prelude on the main screen lasts (0: none)."""
+        """Seconds a death's prelude on the main screen lasts (0: none); a
+        Tamagotchi's farewell, form change and hatching are on the main
+        screen to their end."""
+        if self.kind in ("farewell", "chi"):
+            return self.total
         return self.starts.get("flash", 0.0) if "omen" in self.starts else 0.0
 
     def beat(self):
@@ -881,9 +1061,6 @@ class EvolutionCutscene:
             self.crest_pos = (int(self.cx - mid_x), int(self.old_pos[1] + 0.1 * h - mid_y))
         if "omen" in self.lengths:
             self._layout_prelude()
-        # A DigiXros's reveal: curtains across the screen around the new form.
-        pad = int(0.06 * h)
-        self.curtain_rect = pygame.Rect(0, self.new_pos[1] - pad, w, self.new.size[1] + 2 * pad)
         if self.item is not None:
             # A sixth of the screen: item art is drawn 1x or 3x.
             build(self.item, 0.17)
@@ -1046,6 +1223,9 @@ class EvolutionCutscene:
     # ------------------------------------------------------------------
 
     def draw(self, surface):
+        if self.mini is not None:
+            self.mini.draw(surface, self)
+            return
         if surface.get_size() != self.layout_size:
             self._layout(surface.get_size())
         beat, p = self.beat()
@@ -1124,19 +1304,6 @@ class EvolutionCutscene:
             return self.palette.flicker[tick % len(self.palette.flicker)]
         grey = 200 + (tick * 37) % 56
         return (grey, grey, grey)
-
-    def _x(self, surface, p, outer, inner):
-        """The DigiXros X across the screen at *p*: the first stroke (top
-        right to bottom left), then the second crossing it, as the Xros Wars
-        devices draw it (DMXW animations/cross*)."""
-        w, h = self.layout_size
-        cx, cy = self.meet
-        dx, dy = 0.46 * w, 0.3 * h
-        width = 0.14 * min(w, h)
-        for (a, b), q in ((((cx + dx, cy - dy), (cx - dx, cy + dy)), clamp01(p / 0.55)),
-                          (((cx - dx, cy - dy), (cx + dx, cy + dy)), clamp01((p - 0.45) / 0.55))):
-            x_stroke(surface, a, b, width, outer, ease_out(q))
-            x_stroke(surface, a, b, width * 0.45, inner, ease_out(q))
 
     def _idle(self, hero):
         """The form's idle animation frame (frames 0 and 1, half a second each)."""
@@ -1864,14 +2031,6 @@ class EvolutionCutscene:
                     pygame.draw.circle(surface, mix(X_PINK, WHITE, age), (ox + cx, oy + cy), r, self.line * 2)
         self._ring(surface, 1, True)
 
-    def _draw_xslash(self, surface, p):
-        """The X drawn across the screen over a DigiXros's forms (the cut
-        belongs to the DigiXros, owner 2026-11-03)."""
-        self._backdrop(surface)
-        for hero, pos, _centre, _palette in self._actors():
-            surface.blit(self._idle(hero), pos)
-        self._x(surface, p, self.palette.theme, WHITE)
-
     # --- G-Cells (style "gcell") ----------------------------------------
 
     def _draw_erode(self, surface, p):
@@ -2016,68 +2175,3 @@ class EvolutionCutscene:
                 radius = max(1, int(4 * self.unit * (1 - q / 0.4)))
                 pygame.draw.circle(surface, (170, 170, 170),
                                    (int(self.cx + side * hero.size[0] * (0.3 + q)), self.floor_y - radius), radius)
-
-    # --- DigiXros (kind "digixros") -------------------------------------
-
-    def _draw_arrive(self, surface, p):
-        """The materials come in from the side one after another, hopping."""
-        self._backdrop(surface)
-        surface.blit(self._idle(self.old), self.old_pos)
-        w, s = self.layout_size[0], self._seconds("arrive", p)
-        for i, (hero, (px, py)) in enumerate(zip([self.partner] + self.extras,
-                                                 [self.partner_pos] + self.extra_pos)):
-            q = ease_out(clamp01((s - i * ARRIVE_EACH) / 0.56))
-            hop = int(abs(math.sin(q * math.pi * 2)) * 6 * self.unit) if q < 1 else 0
-            surface.blit(self._idle(hero), (int(w + (px - w) * q), py - hop))
-
-    def _draw_xmerge(self, surface, p):
-        """Under the X, both forms turn to light and are drawn into its
-        crossing; rings flash out from it."""
-        self._backdrop(surface)
-        self._x(surface, 1.0, self.palette.theme, WHITE)
-        q, (mx, my) = ease_in(p), self.meet
-        blink = WHITE if int(self.clock * 12) % 2 else self.palette.light
-        for hero, (x, y), (cx, cy), _palette in self._actors():
-            surface.blit(hero.silhouette(blink), (int(x + (mx - cx) * q), int(y + (my - cy) * q)))
-        for k in (0, 1):
-            r = p * 1.6 - k * 0.4
-            if 0 < r < 1:
-                pygame.draw.circle(surface, mix(WHITE, self.palette.void, r), self.meet,
-                                   int(r * 0.5 * min(self.layout_size)), self.line * 2)
-
-    def _draw_curtain(self, surface, p):
-        """The devices' reveal: the new form stands behind two curtains of
-        the X's colour that part from the middle."""
-        self._backdrop(surface, new=True, burst=p)
-        surface.blit(self._idle(self.new), self.new_pos)
-        curtains(surface, self.curtain_rect, self.palette.theme, p)
-
-    # --- a DigiXros undone (kind "release") -----------------------------
-
-    def _draw_xflash(self, surface, p):
-        """An X flashes over the DigiXros form."""
-        self._backdrop(surface)
-        surface.blit(self._idle(self.old), self.old_pos)
-        if p < 0.75 or int(self.clock * 16) % 2:
-            self._x(surface, clamp01(p / 0.6), self.palette.theme, WHITE)
-
-    def _draw_split(self, surface, p):
-        """Its parts fly off to both sides, hopping, in their own colours."""
-        self._backdrop(surface)
-        cx, w = self.old_centre[0], self.layout_size[0]
-        for rect, leave, _ux, _uy, speed, _flare, rgb in self.shards:
-            age = clamp01((p - leave * 0.5) / 0.6)
-            side = -1 if rect.centerx < cx else 1
-            dx = side * ease_in(age) * 0.6 * w * speed
-            dy = -math.sin(age * math.pi) * 24 * self.unit * speed
-            surface.fill(rgb, (int(rect.x + dx), int(rect.y + dy), rect.w, rect.h))
-
-    def _draw_pop(self, surface, p):
-        """The starter is what is left: it blinks in."""
-        self._backdrop(surface, new=True)
-        blink = p < 0.5 and int(self.clock * 20) % 2
-        surface.blit(self.new.silhouette(WHITE) if blink else self._idle(self.new), self.new_pos)
-        r = p * 1.4
-        if r < 1:
-            pygame.draw.circle(surface, mix(WHITE, self.palette.void, r), self.new_centre,
-                               int(r * 0.4 * min(self.layout_size)), self.line)

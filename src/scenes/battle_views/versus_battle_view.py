@@ -24,7 +24,6 @@ class VersusBattleView:
             protocol: Battle protocol to use
         """
         self.ui_manager = ui_manager
-        self.change_view = change_view_callback
         self.pet1 = pet1
         self.pet2 = pet2
         self.protocol = protocol

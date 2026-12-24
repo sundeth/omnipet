@@ -17,9 +17,10 @@ a loop; the iC's Bonus games among the others):
     grid       MinigameGrid (a Grid): eight minigame tiles a page, every one
                whole on screen; first the party's own (a gold star and their
                Digimon in the footer: the ones the party's modules battle
-               with and, with an iC Digimon, the iC's games), then the rest
-               alphabetically, last RANDOM; pips under the tiles for the
-               pages; a tile with an icon strip (ui.minigame_icons) plays its
+               with and the bonus games of the party's pets, the iC's with an
+               iC Digimon, Study with a DinoKun: training_modes.plays_bonus),
+               then the rest alphabetically, last RANDOM; pips under the
+               tiles for the pages; a tile with an icon strip (ui.minigame_icons) plays its
                animation while focused. A, a click or a tap starts a tile;
                arrows past the edge, L/R, a swipe or the wheel turn the page
                (owner, 2026-11-07: the wheel before it cut icons at the edges
@@ -28,7 +29,8 @@ a loop; the iC's Bonus games among the others):
                corner, every input mode, is B; A plays and B cancels in every
                minigame (training.Training.handle_input)
     strip      the Digimon strip (scenes.party_strip): the Digimon that would
-               play the chosen minigame lit (the iC's games: iC Digimon only),
+               play the chosen minigame lit (a bonus game: its own pets only,
+               the iC's games iC Digimon, Study the DinoKun's pets),
                under each its Strength hearts, or its Reliability gauge (the
                iC, Digimon World); a Digimon whose module charges training as
                a battle and that cannot pay shows the food it needs, blinking,
@@ -40,14 +42,13 @@ Reliability below its maximum (pet_utils.needs_training).
 """
 import pygame
 
-from battle.ic_attacks import is_ic_native
 from core import game_globals, runtime_globals
 from core import constants
 from models.animation import PetFrame
 from scenes.base_scene import BaseScene
 from scenes.party_strip import PartyStrip, chosen_pets, cost_icon, living_pets
 from training.training_modes import (BONUS_MODES, TRAINING_GAMEPLAY_IDS, TRAINING_MODES, module_trains,
-                                     order_training_modes)
+                                     order_training_modes, plays_bonus)
 from ui import pixel_art
 from ui.components.frame_button import FrameButton
 from ui.components.header_button import HeaderButton
@@ -55,31 +56,39 @@ from ui.components.minigame_grid import Card, MinigameGrid
 from ui.minigame_icons import load_icon
 from ui.scene_palette import scene_palette
 from ui.ui_constants import TEXT_FONT
+from utils import pet_formats
 from utils.asset_utils import base_font
 from utils.pet_utils import (field_limit_note, needs_training, over_field_limit, scene_strategy, stat_hearts,
                              training_cost_short, training_stat, training_targets)
 
-#: What the description bar says of each minigame
+#: What the description bar says of each minigame ({one}/{many}: the
+#: party's word, utils.pet_formats.worded: Digimon, Tamagotchi, DinoKun, pets)
 CARD_TEXT = {
     "dummy": "Charge the bar, then break the training wall",
-    "head": "Two of your Digimon charge at each other: time your press",
+    "head": "Two of your {many} charge at each other: time your press",
     "tag": "Stop the tag meter, charge the bar, then break the wall in turns",
     "classic_shuffle": "One of the Digital Monster's trainings, picked at random",
     "twin": "Mash to enter the command before each of three attacks",
-    "count": "Shake to the colour that suits your Digimon's attribute",
+    "count": "Shake to the colour that suits your {one}'s attribute",
     "count_classic": "Shake as many times as you can",
-    "count_z": "Fill the meter up to your Digimon's target",
+    "count_z": "Fill the meter up to your {one}'s target",
     "count_bar": "Press as fast as you can for five seconds",
-    "rpm": "Press in a steady rhythm, at your Digimon's own pace",
+    "rpm": "Press in a steady rhythm, at your {one}'s own pace",
     "excite": "Stop the Xai roll on red, then charge the bar",
     "punch": "Shake to throw punches",
     "mogera": "Counter Mogera's attacks, then charge and strike back",
+    "jokenpo": "Rock, paper, scissors: let your pet win three of five",
+    "look": "Guess which way your pet will look: three right of five",
+    "higher_lower": "Is the next number higher or lower? Three right of five",
     "building_smash": "iC: stop the cursor to smash the building, for Fight Money",
     "poop_dodge": "iC: dodge Sukamon's poop on the way to the goal",
     "shuffle": "iC: find Chuumon under the buckets",
     "digi_whack": "iC: stop the cursor, then whack the Digimon",
     "digi_mash": "iC: mash A as fast as you can",
     "gotcha": "iC: drop the trap on Chuumon",
+    "digi_press": "iC: press the skulls in time, and spare Botamon",
+    "air_signal": "Burst: wave or press as the shadow crosses the middle, for Burst Points",
+    "study": "DinoKun: count the dots on each page, for Education",
     "random": "A training chosen for you",
 }
 
@@ -96,9 +105,9 @@ class SceneTraining(BaseScene):
     GRID_RECT = (4, 24, 232, 156)
     #: What the description bar says of each selection mode
     MODE_NOTES = {
-        "all": "ALL: every Digimon trains",
-        "only": "ONLY: the Digimon that need training train",
-        "sel": "SEL: the Digimon you chose train",
+        "all": "ALL: every {one} trains",
+        "only": "ONLY: the {many} that need training train",
+        "sel": "SEL: the {many} you chose train",
     }
     #: LOOP (this session): a finished training starts again
     _loop = False
@@ -209,18 +218,22 @@ class SceneTraining(BaseScene):
             spec = TRAINING_MODES[key]
             pets = players(spec)
             card = Card(key, spec["name"], self._art(spec.get("label"), False),
-                        self._art(spec.get("label"), True), CARD_TEXT.get(key, ""),
+                        self._art(spec.get("label"), True), pet_formats.worded(CARD_TEXT.get(key, ""), party),
                         featured=bool(pets), pets=pets)
             (cards if pets else rest).append(card)
-        ic_party = [pet for pet in party if is_ic_native(pet)]
-        if ic_party:
-            # The iC's own games, beside its RPM: played by iC Digimon only.
-            for key, spec in BONUS_MODES.items():
-                if spec["cls"] is None:
-                    continue
-                cards.append(Card(key, spec["name"], self._art(spec.get("label"), False),
-                                  self._art(spec.get("label"), True),
-                                  CARD_TEXT.get(key, ""), featured=True, pets=ic_party))
+        # The bonus games (the iC's beside its RPM, the DinoKun's Study),
+        # each played by its own pets only (plays_bonus; one that only some
+        # of them play, `takes`: the Air Signal, a Digimon with Burst Points)
+        # and shown while one of them is in the party.
+        for key, spec in BONUS_MODES.items():
+            if spec["cls"] is None:
+                continue
+            takers = [pet for pet in party if plays_bonus(spec, pet)]
+            if not takers:
+                continue
+            cards.append(Card(key, spec["name"], self._art(spec.get("label"), False),
+                              self._art(spec.get("label"), True),
+                              CARD_TEXT.get(key, ""), featured=True, pets=takers))
         random_card = Card("random", "Random", self._random_art(False), self._random_art(True),
                            CARD_TEXT["random"])
         return [self._animate(card) for card in cards + rest + [random_card]]
@@ -243,12 +256,13 @@ class SceneTraining(BaseScene):
         return card.key if card else None
 
     def _takers(self, chosen, key=None):
-        """Who of *chosen* would play minigame *key* (the chosen card's): the
-        iC's games only iC Digimon."""
+        """Who of *chosen* would play minigame *key* (the chosen card's): a
+        bonus game only its own pets (the iC's iC Digimon, Study the
+        DinoKun's)."""
         key = key or self._current_key()
         targets = training_targets(chosen)
         if key in BONUS_MODES:
-            targets = [pet for pet in targets if is_ic_native(pet)]
+            targets = [pet for pet in targets if plays_bonus(BONUS_MODES[key], pet)]
         return targets
 
     def _playable(self, key, targets=None):
@@ -264,9 +278,11 @@ class SceneTraining(BaseScene):
             return "Not playable yet"
         targets = self._takers(chosen_pets(), key) if targets is None else targets
         if not targets:
-            return "No Digimon can play it now" if key in BONUS_MODES else "No Digimon can train now"
+            if key in BONUS_MODES:
+                return f"No {spec.get('one', 'Digimon')} can play it now"
+            return f"No {pet_formats.noun(chosen_pets(), many=False)} can train now"
         if len(targets) < spec["min_targets"]:
-            return f"Needs {spec['min_targets']} Digimon"
+            return f"Needs {spec['min_targets']} {pet_formats.noun()}"
         if over_field_limit(targets):
             # One lane each on the screen: the player leaves some out on the
             # strip (A or a tap on a Digimon), which is the SEL selection.
@@ -333,8 +349,11 @@ class SceneTraining(BaseScene):
         if cost:
             return f"{name} needs {'food' if cost == 'Hunger' else 'DP'} to train"
         key = self._current_key()
-        if key in BONUS_MODES and not is_ic_native(pet):
-            return f"Only iC Digimon play {self._spec(key)['name']}"
+        spec = BONUS_MODES.get(key)
+        if spec and not plays_bonus(spec, pet, takes=False):
+            return f"Only {spec.get('who', 'some Digimon')} play {spec['name']}"
+        if spec and not spec.get("takes", bool)(pet):
+            return f"Only {spec.get('takes_who', 'some Digimon')} play {spec['name']}"
         if pet.can_train():
             if scene_strategy("training") != 0 and not needs_training(pet):
                 return f"{name} does not need training"
@@ -495,6 +514,9 @@ class SceneTraining(BaseScene):
             self.mode.update()
             if self.training_exit_button:
                 self.training_exit_button.update()
+            # The global press moves on (drawn by draw below)
+            from ui import press
+            press.update(self.ui_manager)
             if self._check_finished():
                 return
             if self.mode and getattr(self.mode, "phase", None) == "exit":
@@ -511,6 +533,11 @@ class SceneTraining(BaseScene):
             self.mode.draw(surface)
             if self.training_exit_button and self.mode.phase not in ("alert", "exit"):
                 self.training_exit_button.draw(surface)
+            # The global press over the minigame's frame (ui.press: EXIT,
+            # Poop Dodge's arrow plates); the UI manager's own draw, which
+            # paints it in a menu, does not run while a minigame plays
+            from ui import press
+            press.draw(self.ui_manager, surface)
             return
         super().draw(surface)
 
@@ -521,6 +548,15 @@ class SceneTraining(BaseScene):
                 return True             # READY is not skippable
             pointer = runtime_globals.INPUT_MODE in (runtime_globals.MOUSE_MODE, runtime_globals.TOUCH_MODE)
             event_type, data = event
+            if event_type == "DRAG_END" and data and "pos" in data:
+                # A tap whose finger slid past the input manager's few pixels
+                # before it lifted arrives as a drag's end. A minigame drags
+                # nothing: it is the tap the player made, where it lifted
+                # (2026-12-21: the mashing games lost every such tap, about
+                # half a quick finger's; tests/game/training/
+                # test_minigame_input_modes.py)
+                event = ("LCLICK", {"pos": data["pos"]})
+                event_type, data = event
             if (self.training_exit_button and pointer and event_type == "LCLICK" and data
                     and "pos" in data and self.training_exit_button.rect.collidepoint(data["pos"])):
                 self._press_exit()

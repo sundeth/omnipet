@@ -96,6 +96,10 @@ BUTTON_FAMILIES = ("keyboard", "gpio", "gamepad")
 #: resolution and length) is a failure ("shrunk"): it said nothing wrong
 #: when its settle stopped before the presses acted (2026-11-24).
 SHRINK_FAIL = 0.6
+#: Files the game opens to learn whether they exist; a missing one is a
+#: choice, not a failure: a minigame icon's variants (ui.minigame_icons:
+#: no variants.json, no variants; the minigame rework, 2026-11-08).
+OPTIONAL_ASSET = re.compile(r"^assets/ui/minigame_icons/[^/]+/variants\.json$")
 #: Log lines the refused network or device explains: expected here, not bugs.
 OFFLINE_LINE = re.compile(
     r"network disabled|refused|getaddrinfo|Max retries|ConnectionError|NewConnectionError|"
@@ -161,6 +165,8 @@ class Recorder:
         low = os.path.normcase(os.path.abspath(text))
         if low.startswith(self._assets) or low.startswith(self._modules):
             spelled = os.path.relpath(os.path.abspath(text), ROOT).replace(os.sep, "/")
+            if isinstance(exc, FileNotFoundError) and OPTIONAL_ASSET.search(spelled):
+                return
             self.failed.setdefault(spelled, (self.where, f"{type(exc).__name__}: {exc}"[:160]))
 
     # .................................................. writing
@@ -409,6 +415,12 @@ class Crawl:
         self._armed_at = -1e9
         self._last_write = 0.0
         self.env = Env(res, press_wait=True, network="local" if online else False)
+        # What the reworked scenes remember for the session (the Library's
+        # tab, the battle's tab and tiles, the inventory's filter...) goes
+        # back with the save on every reset: a state, and each replay of an
+        # explore walk, meets the scene as a first visit does.
+        from harness import session_memory
+        self.env.after_reset.insert(0, session_memory())
         rec.save_root = self.env.save_root
         if online:
             import menu_crawl
@@ -837,18 +849,33 @@ def real_event(c, kind):
         for data in module.load_events_json():
             if int(data.type or 0) != wanted:
                 continue
-            pets = [make_pet(c, name, 3)]
-            for pet in pets:
-                for field, value in (("friend", None),):
-                    pass
-            try:
-                event = event_utils.resolve(name, module, data, pets, rng=random.Random(1), friends={})
-            except Exception:
-                event = None
-            if event is not None:
-                set_party(c, pets)
-                return event
+            # A Child of each version the event is for (the iC's Special
+            # Coliseums are the 20X's only: a 10X Child never fits, and the
+            # crawl lost them on 2026-12-22)
+            for version in (getattr(data, "versions", None) or [None]):
+                pets = [version_pet(c, name, 3, version)]
+                try:
+                    event = event_utils.resolve(name, module, data, pets, rng=random.Random(1), friends={})
+                except Exception:
+                    event = None
+                if event is not None:
+                    set_party(c, pets)
+                    return event
     return None
+
+
+def version_pet(c, module, stage, version=None):
+    """make_pet, of *version* when given and the module has one of it."""
+    if version is None:
+        return make_pet(c, module, stage)
+    from models.game_pet import GamePet
+    rows = [m for m in roster(c, module) if m.get("version") == version]
+    if not rows:
+        return make_pet(c, module, stage)
+    near = min(sorted({m.get("stage", 0) for m in rows}), key=lambda s: (abs(s - stage), s))
+    pet = GamePet(dict(next(m for m in rows if m.get("stage") == near), module=module))
+    pet.hunger = pet.strength = 4
+    return pet
 
 
 def maker(c, scene_name, prep=None):
@@ -1757,9 +1784,12 @@ def s_training(c):
     from utils.module_utils import get_module
 
     def module_for(key):
-        """A module whose Digimon may play *key*: its own, else DMC; the iC for its games."""
+        """A module whose Digimon may play *key*: its own, else DMC; a bonus
+        game's own (the iC's, Study's DinoKun: training_modes.bonus_home)."""
         if key in BONUS_MODES:
-            return "IC"
+            from training.training_modes import bonus_home
+            installed = {name: c.rg.game_modules[name] for name in module_names(c)}
+            return bonus_home(BONUS_MODES[key], installed) or "IC"
         spec = TRAINING_MODES[key]
         for name in module_names(c):
             if module_trains(spec, name, get_module(name)) and make_pet(c, name, 3).can_train():
@@ -2802,7 +2832,12 @@ def link_events(c):
                         with quiet():
                             view._run()
                     c.visit(state, game, 60)
-                    for _ in range(20):
+                    # up to 40 s of play at the game's frame rate: the egg's
+                    # show alone (Azulongmon, the eggs' arrival and cheer)
+                    # is about 17 s, longer than the 20 steps of 30 frames
+                    # this waited at 60 frames a second
+                    from core import constants
+                    for _ in range(max(20, int(40 * constants.FRAME_RATE) // 30)):
                         if view.phase in ("result", "done") or game.scene.current_view is not view:
                             break
                         if not c.visit(state, game, 30):

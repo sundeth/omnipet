@@ -35,7 +35,7 @@ class Pane:
         self.t = 0.0
         self.cursor = kit.Cursor()
         self.line = None
-        self.nope_t = self.press_t = -9.0
+        self.nope_t = -9.0
         self.busy_until = 0.6
         self.hits = []
         self.overlays = []

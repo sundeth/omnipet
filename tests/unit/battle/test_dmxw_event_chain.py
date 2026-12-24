@@ -5,8 +5,8 @@ dmxw_event_chain_20261123.py), from humulos's manual:
     Greymon (2010)        Clear World 8                                 30
     Mail Birdramon        Defeat Greymon (2010), win one more battle    22
     Metal Greymon (2010)  Defeat Mail Birdramon, win one more battle    65
-    Deadly Axemon         Blue Flare: Clear World 16                    70
-    Skull Knightmon       Blue Flare: Defeat Deadly Axemon, one more    90
+    DeadlyAxemon         Blue Flare: Clear World 16                    70
+    SkullKnightmon       Blue Flare: Defeat DeadlyAxemon, one more    90
 
 Events do not recur once cleared, except Armamon's. Progress is module-wide
 (game_globals.event_progress) and an old save has none.
@@ -119,8 +119,8 @@ class TheData(ChainCase):
         for journey, name, power in (("greymon_2010", "Greymon (2010 Anime Version)", 30),
                                      ("mailbirdramon", "MailBirdramon", 22),
                                      ("metalgreymon", "MetalGreymon (2010 Anime Version)", 65),
-                                     ("deadly_axemon", "Deadly Axemon", 70),
-                                     ("skull_knightmon", "Skull Knightmon", 90)):
+                                     ("deadly_axemon", "DeadlyAxemon", 70),
+                                     ("skull_knightmon", "SkullKnightmon", 90)):
             with self.subTest(journey=journey):
                 enemy, = self.dmxw.get_enemies(1, 1, [1], special_encounter=True, journey=journey)
                 self.assertEqual((enemy.name, enemy.power), (name, power))

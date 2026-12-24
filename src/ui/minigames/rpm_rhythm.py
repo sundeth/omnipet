@@ -64,8 +64,6 @@ class RPMRhythm:
 
     def __init__(self, target=55):
         self.target = max(1, min(MAX_RPM, int(target or 55)))
-        #: The spacing that reads the target (what the player is after)
-        self.target_interval = ZERO_RPM_INTERVAL_MS - self.target * MS_PER_RPM
         self.press_times = []
         self.elapsed_ms = 0
         self.bars = 0

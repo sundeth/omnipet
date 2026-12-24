@@ -88,8 +88,13 @@ class TableTests(unittest.TestCase):
         self.assertEqual(dmm_column(4, "Fr")["name"], "Stage 4 Va")
         self.assertEqual(dmm_column(5, "Vi")["name"], "Stage 5 Vi")
         self.assertEqual(dmm_column(6, "Vi")["name"], "Stage 6")
-        self.assertEqual(dmm_column(7, "Vi")["name"], "Stage 7")
-        self.assertEqual(dmm_column(8, "Va")["name"], "Stage 7")
+        # Stage 7 splits by attribute (Omnimon's reading, 2026-12-18); a Data
+        # or Free LEVEL 7 takes the Vaccine column, as at Stages 4 and 5.
+        self.assertEqual(dmm_column(7, "Vi")["name"], "Stage 7 Vi")
+        self.assertEqual(dmm_column(7, "Va")["name"], "Stage 7 Va")
+        self.assertEqual(dmm_column(7, "Da")["name"], "Stage 7 Va")
+        self.assertEqual(dmm_column(8, "Va")["name"], "Stage 7 Va")
+        self.assertEqual(dmm_column(8, "Virus")["name"], "Stage 7 Vi")
         self.assertEqual(dmm_column(None, None)["name"], "Stage 1-3")
 
     def test_every_device_reading_is_in_the_table(self):
@@ -110,6 +115,9 @@ class TableTests(unittest.TestCase):
                         16: 17, 17: 18, 18: 19, 19: 20, 20: 21, 21: 22, 22: 23,
                         23: 24, 24: 25, 25: 26, 26: 27, 27: 29, 28: 29, 29: 30,
                         30: 30, 31: 31},
+            # An Omnimon in training, every count (2026-12-18): pattern N at
+            # count N, as WarGreymon's Stage 6.
+            (7, "Va"): {count: count for count in range(32)},
             # A WaruMonzaemon in training, every count (2026-11-07).
             (5, "Vi"): {0: 0, 1: 0, 2: 2, 3: 3, 4: 4, 5: 5, 6: 7, 7: 8, 8: 9,
                         9: 10, 10: 11, 11: 12, 12: 13, 13: 14, 14: 15, 15: 16,
@@ -149,9 +157,9 @@ class TableTests(unittest.TestCase):
         # Stage 4 Vaccine joined them on a Garurumon and Stage 7 on a
         # TyrantKabuterimon, read at every count (2026-10-19); Stage 5 Data on
         # a Triceramon (2026-10-31); Stage 5 Virus on a WaruMonzaemon
-        # (2026-11-07).
+        # (2026-11-07); Stage 7 Vaccine on an Omnimon (2026-12-18).
         for known in ("Stage 1-3", "Stage 4 Vi", "Stage 4 Da", "Stage 4 Va",
-                      "Stage 5 Da", "Stage 5 Vi", "Stage 7"):
+                      "Stage 5 Da", "Stage 5 Vi", "Stage 7 Va", "Stage 7 Vi"):
             self.assertNotIn(known, assumed)
         # A Hyper start the guide gives or a device shows is never an
         # assumption.

@@ -14,12 +14,14 @@ class PetFrame(Enum):
     EAT1 = 8
     EAT2 = 9
     NOPE = 10
-    #EXTRA = 11
     NAP1 = 11
     NAP2 = 12
     SICK = 13
     LOSE = 14
     SPECIAL = 15
+    #: Dodging a shot that misses (GamePet and GameEnemy sprites; no `_dmc`
+    #: set has it, a Vital Bracelet card's does: utils.vb_format)
+    DODGE = 16
 
 #: The frame drawn instead when a set lacks one: a Mode Change or DigiXros
 #: form has only the frames its device's battle shows (DMXW's Superior Modes
@@ -49,9 +51,6 @@ def frame_or_fallback(get, index):
             return frame
     return get(PetFrame.IDLE1.value) if index != PetFrame.IDLE1.value else None
 
-
-class EggFrame(Enum):
-    IDLE1, IDLE2, HATCH, DEAD = range(4)
 
 class Animation:
     HATCH = [PetFrame.HAPPY]

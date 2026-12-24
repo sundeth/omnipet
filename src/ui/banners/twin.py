@@ -18,7 +18,7 @@ and ! drawn by us in the same hand.
 """
 from ui.components.minigame_banners import Banner
 
-DOTS_W, DOTS_H = 24, 16
+DOTS_W = 24
 
 #: The device's screens ('#' a black dot), the owner's drawings
 TWIN_READY = (

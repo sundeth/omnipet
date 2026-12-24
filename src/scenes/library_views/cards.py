@@ -293,7 +293,6 @@ class CardPane(Pane):
 
     def press_button(self, key):
         card = self.card()
-        self.press_t = self.t
         self.busy()
         enabled = {k: e for k, _l, e in self.buttons(card)}
         if key == "x":
@@ -415,7 +414,6 @@ class CardPane(Pane):
             self.vb, self.line = index, None
 
     def press(self):
-        self.press_t = self.t
         self.busy()
         if not self.mods:
             return

@@ -493,24 +493,12 @@ class CountMatchZ:
         # The screens' clock, pictures and effects
         self.view = CountScreen(seed=26, owner="z")
         self._reset_effects()
-        # Where the arrows' row stands (screen pixels), as before
-        self._arrow_y = int(self._rail_top(self.view.size()[1]) * self.view.scale())
 
         self.set_phase("ready")
 
     def get_target_arrow_count(self):
         """How many arrows the player has to fill."""
         return arrows_asked(self.pet)
-
-    def _calculate_arrow_positions(self, count):
-        """The first *count* slots' top-left corners on the screen, left to
-        right across however many slots this pet plays (three, four or
-        five, which is what charge_subtype decides)."""
-        if count <= 0:
-            return []
-        s = self.view.scale()
-        w, h = self.view.size()
-        return [(x * s, y * s) for x, y in self._slots(w, h)[:count]]
 
     def set_phase(self, phase):
         """Set the current phase (ready or count). Entering READY again

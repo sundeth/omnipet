@@ -3,8 +3,11 @@ DComView - battling a real Digimon toy through a DCom adapter.
 
 The view drives the flow and owns nothing about the protocols:
 
-    scan -> connect -> pick the device line -> charge minigame -> exchange
-    -> hand the result to the PvP battle scene
+    scan -> connect -> the device line the D-COM screen chose -> charge
+    minigame -> exchange -> hand the result to the PvP battle scene
+
+It draws nothing: the Battle scene's D-COM screens show its state
+(battle_views.link_core).
 
 ``DComBattleSimulator`` owns every wire decision (which packets, how many to
 expect, how to parse them) and ``MinigameSession`` owns the charge.  Both are
@@ -32,15 +35,9 @@ import time
 import re
 
 from ui.ui_manager import UIManager
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.background import Background
-from ui.components.label import Label
-from ui.components.menu import Menu
-from ui.components.protocol_selector import ProtocolSelector
 from ui.minigames.minigame_session import MinigameSession
-from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
+from scenes.connect_views import Line
 from battle.dcom.dcom_controller import DComController
 from battle.dcom.dcom_capture import DComCapture
 from battle.dcom.dcom_protocol import EMPTY_PACKET, describe_status
@@ -112,6 +109,8 @@ class DComView:
 
         # Communication state
         self.communicating = False
+        #: What a Twin pet's D-VICE link gave it (the item's name), once made.
+        self.dvice_gift = None
         self.comm_start_time = 0
         self.response_packets = []
         self.player_packets = []
@@ -124,7 +123,6 @@ class DComView:
         self.empty_reads = 0
         self.turn = None
         self._turn_swapped = False
-        self._opened_at = 0.0
         #: Who attacks first in the battle we hand to the scene. The toy
         #: normally opens the exchange, so it normally strikes first; if we
         #: open it, we do.
@@ -141,27 +139,26 @@ class DComView:
         #: Set when the adapter said outright that it refused the command --
         #: see _looks_like_refusal.
         self._refused = False
+        #: What to tell the player when the device that answered speaks
+        #: another line on the same signal -- see _other_device.
+        self._wrong_device = None
         self._port_lost_at = 0
         self._next_reconnect_at = 0
         self._last_reconnect_log = 0
         self._reconnect_attempts = 0
 
-        # UI Components
-        self.background = None
-        self.title_scene = None
-        self.status_label = None
+        # What the screens read (battle_views.link_device_views.DComLinkView,
+        # link_event_view.EventLinkView): the status line, the START the
+        # exchange offers (LOADING once used), and the adapters to choose
+        # from while there are several (their descriptions; None otherwise)
+        self.status_label = Line("Scanning for DCom...")
+        self.start_button = Line("START", visible=False)
         self.device_menu = None
-        self.protocol_menu = None
-        self.items_menu = None
-        self.cancel_button = None
-        self.start_button = None
 
         # Set when the view cannot run at all. The hand-off waits for the
         # first update(): changing views from inside a constructor leaves the
         # scene overwriting the new view with this one.
         self.abort = False
-
-        self._setup_ui()
 
         # Pets should be selected before reaching this view
         if not self.selected_pets:
@@ -176,51 +173,6 @@ class DComView:
     def pet(self):
         """The pet fighting this battle (a temporary evolution, if one was chosen)."""
         return self.selected_pets[0] if self.selected_pets else None
-
-    def _setup_ui(self):
-        """Setup the UI components."""
-        ui_width = ui_height = BASE_RESOLUTION
-
-        # Background
-        self.background = Background(ui_width, ui_height)
-        self.background.set_regions([(0, ui_height, "black")])
-        self.ui_manager.add_component(self.background)
-
-        # Title
-        self.title_scene = TitleScene(0, 9, "EVENT" if self.event_module else "CONNECT")
-        self.ui_manager.add_component(self.title_scene)
-
-        # Status label with word wrapping
-        self.status_label = Label(10, 60, "Scanning for DCom...", is_title=False,
-                                  word_wrap=True, max_width=220)
-        self.ui_manager.add_component(self.status_label)
-
-        # Cancel button
-        cancel_width = 100
-        cancel_height = 35
-        cancel_x = (BASE_RESOLUTION - cancel_width) // 2
-        cancel_y = 195
-
-        # **A button rather than a keypress.** Waiting for START or A means
-        # the player has to know the keypress exists, and gets no sign that
-        # it landed -- which is what made a working first press look inert
-        # and invited a second. A button says it is there, takes the focus so
-        # it can be pressed without hunting, and changes to LOADING the
-        # moment it is used.
-        self.start_button = Button(
-            cancel_x, cancel_y - cancel_height - 10, cancel_width,
-            cancel_height, "START", self._on_start
-        )
-        self.start_button.visible = False
-        self.ui_manager.add_component(self.start_button)
-
-        self.cancel_button = Button(
-            cancel_x, cancel_y, cancel_width, cancel_height,
-            "CANCEL", self._on_cancel
-        )
-        self.ui_manager.add_component(self.cancel_button)
-
-        runtime_globals.game_console.log("[DComView] UI setup complete")
 
     # ------------------------------------------------------------------
     # Device discovery and connection
@@ -267,20 +219,15 @@ class DComView:
                 self._on_device_select(0)
                 return
 
-            # Show device selection menu
-            device_options = [desc for port, desc in self.discovered_devices]
-            self.device_menu = Menu(width=180, height=140)
-            self.device_menu.open(device_options, self._on_device_select,
-                                  on_cancel=self._on_cancel)
-            self.ui_manager.add_component(self.device_menu)
-            self.ui_manager.set_active_menu(self.device_menu)
+            # Several adapters: the screen offers them (_on_device_select)
+            self.device_menu = [desc for port, desc in self.discovered_devices]
 
         except Exception as e:
             runtime_globals.game_console.log(f"[DComView] Scan error: {e}")
             self.status_label.set_text(f"Scan error: {str(e)}")
 
     def _on_device_select(self, index):
-        """Device selected from menu."""
+        """Adapter *index* chosen: the only one, the preset port, or the screen's pick."""
         if index >= len(self.discovered_devices):
             return
 
@@ -288,7 +235,7 @@ class DComView:
         runtime_globals.game_console.log(f"[DComView] Selected: {desc} on {port}")
         self.dcom_selected_device = (port, desc)
 
-        self._close_menu('device_menu')
+        self.device_menu = None
 
         # Connect to device
         try:
@@ -304,7 +251,7 @@ class DComView:
             elif self._preset_format:
                 self._on_protocol_select(self._preset_format)
             else:
-                self._show_protocol_selection()
+                self._no_line("No device line chosen")
 
         except Exception as e:
             runtime_globals.game_console.log(f"[DComView] Connection error: {e}")
@@ -312,76 +259,25 @@ class DComView:
             if self.dcom_controller:
                 self.dcom_controller.disconnect()
 
-    def _close_menu(self, attribute):
-        """Close and forget one of the view's menus."""
-        menu = getattr(self, attribute, None)
-        if not menu:
-            return
-        menu.close()
-        if self.ui_manager.active_menu is menu:
-            self.ui_manager.active_menu = None
-        self.ui_manager.remove_component(menu)
-        setattr(self, attribute, None)
-
     # ------------------------------------------------------------------
-    # Device line selection
+    # Device line
     # ------------------------------------------------------------------
 
-    def _show_protocol_selection(self, focus=None, note=None):
-        """Show the device-line grid.
-
-        It starts on *focus*, or else on the line the selected pet's own
-        module belongs to; *note* replaces the caption until the cursor moves.
-        """
-        runtime_globals.game_console.log("[DComView] Showing protocol selection...")
+    def _no_line(self, note):
+        """No line this battle can be fought on: the D-COM screen chooses a
+        ready one before it builds this view (the old device-line grid is
+        gone), so this only says why, and CANCEL leaves."""
+        runtime_globals.game_console.log(f"[DComView] {note}")
         self.phase = "protocol_select"
-        # The grid fills the screen under the title and captions itself; a
-        # prompt behind it would only show at the panel's edges. Likewise
-        # it has its own CANCEL in the middle, and a second one under it
-        # would only look pressable while the grid takes every input.
-        self.status_label.set_text("")
-        self.cancel_button.visible = False
-
-        # Shared with the versus protocol grid, so the two always offer the
-        # same device lines.
-        self.protocol_menu = ProtocolSelector()
-        self.protocol_menu.open(protocol_constants.menu_entries(_debug_mode()),
-                                self._on_protocol_select,
-                                on_cancel=self._on_cancel,
-                                focus=focus or self._pet_battle_format(), note=note)
-        self.ui_manager.add_component(self.protocol_menu)
-        self.ui_manager.set_active_menu(self.protocol_menu)
-
-    def _pet_battle_format(self):
-        """The device line the selected pet's module belongs to, or None.
-
-        A line can name its module outright (`IC.NATIVE_MODULES`), so that
-        is checked before the module's declared ``battle_protocol``, which is
-        read through its legacy spellings. A module declaring no line the
-        menu shows falls back to its own name. TWIN declares its own line,
-        which the menu offers ahead of a battle format, so DCom opens it on
-        the Twin's capture.
-        """
-        module_name = getattr(self.pet, 'module', '')
-        for battle_format in protocol_constants.BATTLE_FORMATS:
-            if module_name in protocol_constants.native_modules(battle_format):
-                return battle_format
-        lines = [line for line, _, _ in protocol_constants.menu_entries()]
-        try:
-            from utils.module_utils import get_module
-            module = get_module(module_name)
-            declared = protocol_constants.canonical_format(
-                getattr(module, 'battle_protocol', '') if module else '')
-        except Exception:
-            declared = None
-        if declared in lines:
-            return declared
-        return module_name if module_name in lines else None
+        self.status_label.set_text(note)
 
     def _on_protocol_select(self, battle_format):
-        """Device line chosen from the grid."""
-        self._close_menu('protocol_menu')
-
+        """Device line chosen (by the D-COM screen)."""
+        if battle_format == "IC" and self._twin_pet():
+            # A Twin links with an iC from its D-VICE menu, as its device
+            # does: no battle, no charge, the Bomb (battle/dcom/twin_dvice.py).
+            self._start_dvice_link()
+            return
         if protocol_constants.turn_based(battle_format):
             # The Twin's battle is a header, then a ROM a turn, each turn
             # charged on the battle screen (battle/twin_live.py): no charge
@@ -398,8 +294,7 @@ class DComView:
         else:
             # Offered ahead of its battle format (see OFFERED_UPCOMING). Say
             # so: the simulator would otherwise fight it as DM20.
-            self._show_protocol_selection(
-                focus=battle_format, note=f"{battle_format} is not ready yet")
+            self._no_line(f"{battle_format} is not ready yet")
             return
 
         self.battle_format = battle_format
@@ -435,7 +330,11 @@ class DComView:
         link = self.simulator
         transport = twin_live.TwinDComTransport(self.dcom_controller, link,
                                                 log=runtime_globals.game_console.log)
-        transport.send()
+        if link.role_changed:
+            runtime_globals.game_console.log(
+                f"[DComView] The Twin {'answered' if link.opening else 'opened'}: the adapter "
+                f"ran the ROM before START's; the one START queued runs once more")
+        transport.between_turns()
         live = twin_live.TwinLiveBattle(link.side, getattr(self.pet, 'name', ''),
                                         (link.opponent or {}).get('name') or 'Twin',
                                         transport=transport)
@@ -468,6 +367,29 @@ class DComView:
         """True while linking a pet with a real Twin for an Event."""
         return getattr(self.simulator, 'event_link', False)
 
+    def _twin_pet(self):
+        """Whether the pet is a Twin's (a module native to the TWIN line)."""
+        return getattr(self.pet, 'module', None) in protocol_constants.native_modules("TWIN")
+
+    def _start_dvice_link(self):
+        """A Twin pet's D-VICE link with a real iC: the iC opens, the pet's
+        side answers as the Twin does, and the pet receives the Bomb."""
+        from battle.dcom.twin_dvice import TwinDviceLink
+        module = runtime_globals.game_modules.get(getattr(self.pet, 'module', ''))
+        self.simulator = TwinDviceLink(module, self.pet)
+        self.battle_format = "IC"
+        self.dvice_gift = None
+        self._transport_warning = self._transport_mismatch()
+        runtime_globals.game_console.log(
+            f"[DComView] D-VICE link with an iC, as {self.pet.name}")
+        self.minigame_result = 0
+        self._start_communication()
+
+    @property
+    def _dvice_link(self):
+        """True while a Twin pet links with a real iC (D-VICE)."""
+        return getattr(self.simulator, 'dvice_link', False)
+
     # ------------------------------------------------------------------
     # Battle items
     # ------------------------------------------------------------------
@@ -489,17 +411,12 @@ class DComView:
         if not rows:
             self._start_minigame()
             return
-        from utils import battle_items
+        # The screen offers them, FIGHT under them (_on_battle_item)
         self.phase = "battle_items"
         self.status_label.set_text("Battle items")
-        # A new Menu each time: a Menu closes itself after its on_select.
-        self.items_menu = Menu(width=170, height=60)
-        self.items_menu.open(battle_items.menu_options(rows), on_select=self._on_battle_item,
-                             on_cancel=self._end_battle_items, max_visible=5)
-        self.ui_manager.add_component(self.items_menu)
-        self.ui_manager.set_active_menu(self.items_menu)
 
     def _on_battle_item(self, index):
+        """Item *index* (from 1; 0 is FIGHT) used, then the offer again."""
         if index == 0:
             self._end_battle_items()
             return
@@ -513,12 +430,10 @@ class DComView:
                 runtime_globals.game_message.add_slide(
                     note, (255, 255, 0), 56 * runtime_globals.UI_SCALE,
                     runtime_globals.FONT_SIZE_SMALL)
-        self._close_menu('items_menu')
         self._offer_battle_items()
 
     def _end_battle_items(self):
         """Fight: on to the charge."""
-        self._close_menu('items_menu')
         self.status_label.set_text("")
         self._start_minigame()
 
@@ -569,7 +484,6 @@ class DComView:
 
         self.phase = "minigame"
         self.minigame = MinigameSession(name, self.ui_manager, self.pet)
-        self.cancel_button.visible = False
         if self.start_button:
             self.start_button.visible = False
 
@@ -603,10 +517,13 @@ class DComView:
         self.turn = 2 if (self._event_link or self._turn_link) else (
             1 if PacketExchange.cable_opens(self.battle_format) else 2)
         self.simulator.opening = self.turn == 1
+        if hasattr(self.simulator, "opener_packets"):
+            self.simulator.opener_packets = None        # IcOpener sets it again
         self.enemy_first = self.turn != 1
         self._turn_swapped = False
         self._version_retried = False
         self._device_answered = False
+        self._wrong_device = None
         self._last_status_log = time.time()
         self._last_comm_log = time.time()
 
@@ -614,9 +531,10 @@ class DComView:
         #: turn-swap advice or what START did. The countdown line used to
         #: overwrite it on the next frame.
         self._wait_notice = getattr(self, '_transport_warning', None) or (
-            "Pick EVENT on the Twin, or press START." if self._event_link else None)
+            "Pick EVENT on the Twin, or press START." if self._event_link else
+            "Start a battle on the iC." if self._dvice_link else
+            self.PREROLLED_WAIT if self._opens_prerolled else None)
         self.status_label.set_text(self._wait_notice or "Waiting for device...")
-        self.cancel_button.visible = True
         self._arm_start_button()
 
         if not self.pet:
@@ -630,7 +548,8 @@ class DComView:
 
         runtime_globals.game_console.log(
             f"[DComView] {COMM_TIMEOUT_SECONDS:.0f}s window open - "
-            + ("hold your device to the adapter now!" if self.simulator.goes_first
+            + ("hold your device to the adapter now!"
+               if self.simulator.goes_first or self.turn == protocol_constants.DCOM_TURN_GO_FIRST
                else "press START to begin, or start it on your device"))
 
     def _build_and_send(self) -> bool:
@@ -639,13 +558,22 @@ class DComView:
         The packets depend on the turn: whoever opens the exchange carries
         Order 1, so swapping turns means regenerating, not just resending.
         """
-        if self._capturing or self._event_link or self._turn_link:
+        if self._capturing or self._event_link or self._turn_link or self._dvice_link:
             # A fixed code with nothing of the pet's in it (a capture), or
-            # the Twin's Event or battle code (TwinEventLink,
-            # TwinBattleLink): its own exchange.
+            # the Twin's Event, battle or D-VICE code (TwinEventLink,
+            # TwinBattleLink, TwinDviceLink): its own exchange.
             self.exchange = self.simulator
             self._send_packets()
             return True
+
+        if (self.battle_format == "IC" and self.turn == protocol_constants.DCOM_TURN_GO_FIRST
+                and not PacketExchange.cable_opens(self.battle_format)):
+            # START opened as an iC: its own fixed ROM (_open_as_ic).
+            return self._send_ic_opener()
+
+        if self.turn == protocol_constants.DCOM_TURN_GO_FIRST and self._opens_prerolled:
+            # START opened the Xros Mini's line: its fixed ROM (_open_prerolled).
+            return self._send_xwm_opener()
 
         digimon = pet_to_digimon(self.pet, self.battle_format, self.minigame_result)
         self.exchange = PacketExchange(self.battle_format, digimon,
@@ -667,7 +595,8 @@ class DComView:
         # Stock firmware cannot calculate our final outcome mid-exchange.
         # Keep the role whose reply can be encoded, rather than send a
         # placeholder merely because the peer has not answered yet.
-        self._say_while_waiting('Start battle on the device, then connect it.')
+        self._say_while_waiting(self.PREROLLED_WAIT if self._opens_prerolled else
+                                'Start battle on the device, then connect it.')
 
     def _say_while_waiting(self, text):
         """Put *text* on the status line for the rest of the wait: the
@@ -676,18 +605,15 @@ class DComView:
         self.status_label.set_text(text)
 
     def _arm_start_button(self):
-        """Offer the button, ready to be pressed, and take the focus.
-
-        Focused because it is the one thing to do on this screen -- the
-        alternative is a player hunting for it while the sixty-second window
-        runs down.
+        """Offer START, ready to be pressed (the screen shows it as its
+        first tile, under the cursor: it is the one thing to do there, and
+        the sixty-second window runs down while a player hunts for it).
         """
         if not self.start_button:
             return
         self.start_button.set_text("START")
         self.start_button.set_enabled(True)
         self.start_button.visible = True
-        self.ui_manager.set_focused_component(self.start_button)
 
     def _on_start(self):
         """START pressed: open the exchange, and say that we did.
@@ -713,21 +639,29 @@ class DComView:
             # We open the battle (flags 11); the Twin answers.
             self.simulator.opening = True
             self._turn_swapped = True
-            self._opened_at = time.time()
             self._say_while_waiting("Opening the battle - hold the Twin to the adapter")
             self._build_and_send()
+            return
+        if self._dvice_link:
+            # The iC opens a D-VICE link; the Twin only answers.
+            self._say_while_waiting("The iC starts the link: start a battle on the iC.")
             return
         if self._event_link:
             # We start the Event: the outcome is rolled now and sent.
             self.simulator.opening = True
             self._turn_swapped = True
-            self._opened_at = time.time()
             self._say_while_waiting("Starting the Event - hold the Twin to the adapter")
             self._build_and_send()
             runtime_globals.game_console.log(
                 f"[DComView] Starting the Event: {self.simulator.planned.outcome}")
             return
+        if self._opens_prerolled:
+            self._open_prerolled()
+            return
         if not PacketExchange.cable_opens(self.battle_format):
+            if self.battle_format == "IC" and not self._capturing:
+                self._open_as_ic()
+                return
             self._say_while_waiting('Start battle on the device. This adapter must answer.')
             return
         if self.turn == protocol_constants.DCOM_TURN_GO_FIRST and \
@@ -739,7 +673,6 @@ class DComView:
         self.turn = protocol_constants.DCOM_TURN_GO_FIRST
         self.simulator.opening = True
         self._turn_swapped = True      # do not let the timer swap us back
-        self._opened_at = time.time()
         # **We opened, so we strike first.** A DCom battle is presented with
         # the toy attacking first because the toy is normally the one that
         # opens; when it is us, the order follows.
@@ -750,6 +683,100 @@ class DComView:
         self._say_while_waiting("Opening the battle - hold your device "
                                 "to the adapter")
         self._build_and_send()
+
+    def _open_as_ic(self):
+        """START on the IC line: open as an iC does, for a device that waits
+        to be spoken to -- a Twin in its D-VICE link, which never opens
+        (owner, 2026-12-05). The ROM is fixed, its hits rolled now
+        (battle.dcom.twin_dvice.IcOpener); the answer is read as any other."""
+        if self.turn == protocol_constants.DCOM_TURN_GO_FIRST and self.simulator.opening:
+            self._say_while_waiting("Opening as an iC - hold the device to the adapter")
+            return
+        self.turn = protocol_constants.DCOM_TURN_GO_FIRST
+        self.simulator.opening = True
+        self._turn_swapped = True
+        # We opened, so we strike first.
+        self.enemy_first = False
+        if self._send_ic_opener():
+            self._say_while_waiting("Opening as an iC - a Twin: pick D-VICE and hold it to the adapter")
+
+    def _send_ic_opener(self) -> bool:
+        """Build and send the iC opener's ROM (START, or a rebuild once the
+        device's version is learnt). False when it cannot be built."""
+        from battle.dcom.twin_dvice import IcOpener
+        digimon = pet_to_digimon(self.pet, self.battle_format, self.minigame_result)
+        try:
+            opener = IcOpener(self.simulator, digimon)
+        except ValueError as error:
+            runtime_globals.game_console.log(f"[DComView] Cannot open as an iC: {error}")
+            self._say_while_waiting("Start battle on the device. This adapter must answer.")
+            return False
+        self.exchange = opener
+        self.player_packets = opener.packets
+        runtime_globals.game_console.log(
+            f"[DComView] Opening as an iC (flags 11); our hits {opener.hits:05b} rolled "
+            f"at {opener.rate}% against our own stats (a Twin echoes them; a real iC's power "
+            f"takes no part)")
+        self._send_packets()
+        return True
+
+    #: The wait on a line START opens with a fixed ROM (_opens_prerolled).
+    PREROLLED_WAIT = "Start a battle on the device, then connect it. START: the game goes first."
+
+    @property
+    def _opens_prerolled(self):
+        """True on a line START opens with one fixed ROM, its hits rolled in
+        advance: the Xros Mini (XWM.DCOM_OPENS_PREROLLED). The wait itself
+        answers, so the adapter listens all the time (XWM.DCOM_TURN)."""
+        return (not self._capturing and not (self._event_link or self._turn_link or self._dvice_link)
+                and bool(getattr(protocol_constants.get_constants(self.battle_format),
+                                 'DCOM_OPENS_PREROLLED', False)))
+
+    def _send_xwm_opener(self) -> bool:
+        """Open the Xros Mini's C Battle: one fixed Y1 ROM, our HitMe rolled
+        now (battle.sim.exchange.XwmOpener), as the adapter opened in every
+        capture. False when it cannot be built."""
+        from battle.sim.exchange import XwmOpener
+        digimon = pet_to_digimon(self.pet, self.battle_format, self.minigame_result)
+        try:
+            opener = XwmOpener(self.simulator, digimon)
+        except ValueError as error:
+            runtime_globals.game_console.log(f"[DComView] Cannot send the XWM DigiROM: {error}")
+            return False
+        self.exchange = opener
+        self.player_packets = opener.packets
+        runtime_globals.game_console.log(
+            f"[DComView] Sending the XWM DigiROM (Y1); our hits {opener.hits:05b} (HitMe "
+            f"{(~opener.hits) & 0x1F:05b}) rolled at {opener.rate}%, our Power against itself "
+            f"(the device answers with the inverse; its Power takes no part)")
+        self._send_packets()
+        return True
+
+    def _open_prerolled(self):
+        """START on the Xros Mini's line: open it (Y1, XwmOpener), for a
+        device left waiting on its CONNECT screen. The adapter tries about
+        every six seconds and is deaf in between, so the player is told to
+        leave the device connected. One that opens against it is read too
+        (_adopt_device_opening)."""
+        waiting = "The game goes first - leave the device connected and waiting"
+        if self.turn != protocol_constants.DCOM_TURN_GO_FIRST:
+            if not self._send_xwm_opener():
+                self._say_while_waiting(self.PREROLLED_WAIT)
+                return
+            self._turn_swapped = True
+            self._take_roles(opened=True)
+            runtime_globals.game_console.log(
+                "[DComView] START pressed: the game opens (turn 1); the adapter takes "
+                "the DigiROM within 3 s and first sends it 5 s after that")
+        self._say_while_waiting(waiting)
+
+    def _take_roles(self, opened):
+        """Who opened the exchange, *opened* when we did: the opener strikes
+        first."""
+        self.turn = (protocol_constants.DCOM_TURN_GO_FIRST if opened
+                     else protocol_constants.DCOM_TURN_LISTEN)
+        self.simulator.opening = opened
+        self.enemy_first = not opened
 
     def _send_packets(self):
         """Send the exchange command with our packets."""
@@ -1024,17 +1051,19 @@ class DComView:
             self._record_capture(line)
             return False
 
-        if self._turn_link:
+        if self._turn_link or self._dvice_link:
             read = self.simulator.take(line)
             if isinstance(read, dict):
                 self._device_answered = True
                 return True
+            self._check_other_device(line)
             return False
 
         if self._event_link:
             if self.simulator.take(line):
                 self._device_answered = True
                 return True
+            self._check_other_device(line)
             if self.simulator.exchanges:
                 runtime_globals.game_console.log(
                     "[DComView] Not a Twin Event: " + " ".join(self.simulator.exchanges[-1][:4]))
@@ -1079,10 +1108,17 @@ class DComView:
                 return False
             self.player_packets = [bytes.fromhex(p) for p in sent]
             self.response_packets = received
+            if self._opens_prerolled:
+                # The line says who opened: the adapter runs the ROM it has
+                # until it takes START's, so a device can still open then.
+                self._take_roles(opened=line.find('s:') < line.find('r:'))
             runtime_globals.game_console.log(
                 f"[DComView] ===== ALL {expected} PACKETS RECEIVED =====")
             runtime_globals.game_console.log(
                 f"[DComView] {' '.join(self.response_packets)}")
+            return True
+
+        if not aborted and len(received) == expected - 1 and self._adopt_device_opening(line):
             return True
 
         runtime_globals.game_console.log(
@@ -1090,8 +1126,73 @@ class DComView:
             f"{len(received)}/{expected} packet(s): {' '.join(received)}")
         if aborted:
             self.status_label.set_text("Device refused the battle. Retrying...")
+        if self._check_other_device(line):
+            return False
         self._learn_from_partial(received)
         return False
+
+    def _adopt_device_opening(self, line) -> bool:
+        """Our Xros Mini ROM met a device that opened first (one packet
+        late, XwmOpener.device_opened): the battle it played is the one
+        read, the device opening and striking first. False for any other
+        line, which stays a failed attempt."""
+        read = getattr(self.exchange, 'device_opened', None)
+        heard = read(line) if read else None
+        if not heard:
+            return False
+        theirs, ours = heard
+        self._take_roles(opened=False)
+        self.player_packets = ours
+        self.response_packets = theirs
+        runtime_globals.game_console.log(
+            "[DComView] ===== THE DEVICE OPENED: its packet 1 came before ours =====")
+        runtime_globals.game_console.log(
+            f"[DComView] Device {' '.join(theirs)} (packet 1 {theirs[0]} rebuilt from its "
+            f"Power and check); our answer {' '.join(p.hex().upper() for p in ours)} (its "
+            f"HitMe inverted: the device ignores the bits we sent, "
+            f"{self.exchange.packets[3].hex().upper()})")
+        return True
+
+    #: The Twin's battle header is 4 packets, its Event 20; the iC's battle 5
+    TWIN_PACKETS = (4, 20)
+
+    def _other_device(self, line):
+        """The IC line and the Twin's share the iC's signal, so a device of
+        the other line answers and is heard. The two never battle each other
+        (a Twin links with an iC only from its D-VICE menu, as an iC): the
+        player is told which device answered rather than left waiting
+        (owner, 2026-12-05: "better to get an error than a broken
+        animation"). Returns the player's message, or None."""
+        from battle.dcom.twin_battle import packets_in
+        from battle.sim import twin_wire
+        theirs, _ours = packets_in(line)
+        if not theirs:
+            return None
+        is_twin = (len(theirs) in self.TWIN_PACKETS
+                   and twin_wire.parse_header(theirs[:twin_wire.HEADER_PACKETS]) is not None)
+        if self._turn_link or self._event_link:
+            if len(theirs) == protocol_constants.IC.PACKET_COUNT and not is_twin:
+                if self._twin_pet():
+                    # Owner, 2026-12-06: a Twin pet on the TWIN line against a
+                    # Burst failed on both; its link with an iC is the IC line's.
+                    return ("That is an iC-series Digivice. A Twin links with it on the IC line "
+                            "(D-VICE): pick IC, then start the battle on the iC.")
+                return "That is an iC-series Digivice, not a Twin: pick IC to battle it."
+        elif self.battle_format == "IC" and is_twin:
+            return "That is a Digimon Twin: pick TWIN to battle it."
+        return None
+
+    def _check_other_device(self, line):
+        """Note a device of the other line (see _other_device); the wait
+        ends on the next frame. True when one answered."""
+        if self._wrong_device:
+            return True
+        message = self._other_device(line)
+        if message:
+            self._wrong_device = message
+            self._device_answered = True
+            runtime_globals.game_console.log(f"[DComView] Another line's device answered: {message}")
+        return bool(message)
 
     def _record_capture(self, line):
         """Keep one exchange of a line DCom can only record, and listen on.
@@ -1206,6 +1307,14 @@ class DComView:
                 self.dcom_controller.disconnect()
             return
 
+        # A device of the other line answered: waiting on cannot help.
+        if self._wrong_device:
+            runtime_globals.game_console.log(
+                "[DComView] ===== ENDING: A DEVICE OF ANOTHER LINE ANSWERED =====")
+            self.status_label.set_text(self._wrong_device)
+            self._stop_adapter()
+            return
+
         if elapsed >= COMM_TIMEOUT_SECONDS:
             runtime_globals.game_console.log("[DComView] ===== EXCHANGE TIMED OUT =====")
             runtime_globals.game_console.log(
@@ -1266,6 +1375,10 @@ class DComView:
         module = get_module(self.event_module)
         events.apply(link.result, [self.pet], module, log=runtime_globals.game_console.log)
         twin = link.twin or {}
+        if link.role_changed:
+            runtime_globals.game_console.log(
+                f"[DComView] The Twin {'answered' if link.opening else 'started'}: the adapter "
+                f"ran the ROM before START's; the one START queued runs once more")
         runtime_globals.game_console.log(
             f"[DComView] Event with a Twin {'L' if twin.get('device_l') else 'R'} "
             f"(species {twin.get('species')}, {'we' if link.opening else 'it'} started): "
@@ -1274,10 +1387,34 @@ class DComView:
         self.change_view("event_communication", module_name=self.event_module,
                          link=(self.pet, link.result, bool(twin.get("device_l"))))
 
+    def _finish_dvice(self):
+        """The iC's exchange is in: the pet receives the D-VICE link's gift,
+        and the Twin's screen plays what it plays, the Event's Bomb and
+        nothing else (owner, 2026-12-05: "exactly the bomb animation from the
+        event communication"): the EVENT view, from its show."""
+        link = self.simulator
+        gift = link.give(log=runtime_globals.game_console.log)
+        runtime_globals.game_console.log(
+            f"[DComView] D-VICE link with {link.describe_ic()}: "
+            f"{self.pet.name} received {gift or 'nothing'}")
+        self._cleanup_dcom()
+        self.dvice_gift = gift
+        if not gift:
+            # The screen stays and says why; BACK leaves.
+            self.phase = "dvice_done"
+            self.status_label.set_text("D-VICE: linked, but this Digimon's module has no Bomb.")
+            return
+        from utils.event_communication import EventResult
+        self.change_view("event_communication", module_name=getattr(self.pet, "module", None),
+                         link=(self.pet, EventResult(outcome="item", items=(gift,)), False), dvice=True)
+
     def _process_battle_result(self):
         """Turn the exchange into battle data and open the battle scene."""
         if self._event_link:
             self._finish_event()
+            return
+        if self._dvice_link:
+            self._finish_dvice()
             return
         if self._turn_link:
             self._start_twin_battle()
@@ -1379,10 +1516,34 @@ class DComView:
         else:
             self.change_view("main_menu", initial_submenu="local_battle")
 
+    def _stop_adapter(self):
+        """End the wait on this screen: the adapter paused (it goes on
+        running its last ROM once the port shuts) and let go."""
+        self.communicating = False
+        if self.dcom_controller:
+            try:
+                from battle.dcom.twin_battle import PAUSE
+                self.dcom_controller._send_raw(PAUSE + '\r')
+            except Exception:
+                pass
+            try:
+                self.dcom_controller.disconnect()
+            except Exception:
+                pass
+
     def _cleanup_dcom(self):
         """Cleanup DCom resources."""
         self.communicating = False
         if self.dcom_controller:
+            if self._event_link or self._turn_link or self._dvice_link:
+                # The adapter goes on running its last ROM, or one still
+                # queued, after the port shuts: pause it, or a Twin Event
+                # starter keeps offering the Twin an Event the pet never gets.
+                try:
+                    from battle.dcom.twin_battle import PAUSE
+                    self.dcom_controller._send_raw(PAUSE + '\r')
+                except Exception:
+                    pass
             try:
                 self.dcom_controller.disconnect()
             except Exception:
@@ -1454,16 +1615,4 @@ class DComView:
     def cleanup(self):
         """Cleanup when view is destroyed."""
         self._cleanup_dcom()
-
-        for comp in (self.background, self.title_scene, self.status_label,
-                     self.device_menu, self.protocol_menu, getattr(self, "items_menu", None),
-                     self.cancel_button, self.start_button):
-            if comp and comp in self.ui_manager.components:
-                self.ui_manager.remove_component(comp)
-
         runtime_globals.game_console.log("[DComView] Cleanup complete")
-
-def _debug_mode():
-    """Upcoming lines (TWIN) are offered in the protocol grid only in debug mode."""
-    from core import game_globals
-    return bool(getattr(game_globals.configuration, "debug_mode", False))

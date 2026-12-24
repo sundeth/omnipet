@@ -72,6 +72,8 @@ GLYPHS = {
     ".": (".", ".", ".", ".", ".", ".", "#", "."),
     "/": ("...", "..#", "..#", ".#.", ".#.", "#..", "#..", "..."),
     ":": (".", ".", "#", ".", ".", "#", ".", "."),
+    # ours: the degree sign (the Sleep scene's room temperature, 2026-12-18)
+    "°": (".#.", "#.#", ".#.", "...", "...", "...", "...", "..."),
 }
 
 #: The device's 4x5 capitals (PENC's font sprites), on rows 2-6: the fallback

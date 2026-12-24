@@ -193,14 +193,14 @@ class XwmModule(unittest.TestCase):
         self.assertNotIn("Weight", m["visible_stats"].split(","))
 
     def test_the_loader_reads_them(self):
-        with patch.object(GameModule, 'load_sprites'):  # no display
-            loaded = GameModule(str(MODULES / 'XWM'))
+        loaded = GameModule(str(MODULES / 'XWM'))
         self.assertFalse(loaded.battle_pvp_defeat_tags)
         self.assertTrue(loaded.death_route_keeps_ailments)
         self.assertEqual(loaded.death_losses_in_row, 0)
 
     def test_every_raisable_form_releases_to_its_starter_and_asks_first(self):
-        starters = {r["version"]: r["name"] for r in self.monsters if r["index"] == 0}
+        # The index is the device's slot (2026-12-10): the starter is slot 1.
+        starters = {r["version"]: r["name"] for r in self.monsters if r["index"] == 1}
         for r in self.monsters:
             if r["stage"] == 0 or r.get("availability") == "Unobtainable":
                 continue

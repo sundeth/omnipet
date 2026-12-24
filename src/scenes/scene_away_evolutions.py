@@ -21,6 +21,7 @@ from ui import library_kit as kit
 from ui import pixel_art
 from ui.components.component import UIComponent
 from ui.components.frame_button import FrameButton
+from utils import pet_formats
 from utils.module_utils import get_module
 from utils.scene_utils import change_scene
 
@@ -127,7 +128,7 @@ class SceneAwayEvolutions(BaseScene):
         self.skip_button = FrameButton(154, 200, 80, "SKIP", callback=self.on_skip)
         self.skip_button.centered = True
         self.skip_button.label_role = "icon"
-        self.skip_button.description = "Go to your Digimon"
+        self.skip_button.description = f"Go to your {pet_formats.noun()}"
         self.ui_manager.add_component(self.skip_button)
 
     def on_watch(self):

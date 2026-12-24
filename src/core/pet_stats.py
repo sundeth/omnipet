@@ -75,6 +75,13 @@ STRENGTH_BANDS_15 = ((12, 15), (8, 8), (4, 4))
 #: utilities/TWIN/TWIN_RESEARCH.md). The same rule as battle.sim.twin_wire's.
 STRENGTH_BANDS_12 = ((12, 12), (8, 8), (4, 4))
 
+#: The Digimon Mini Xros Wars': no bands, +1 a point of the 0-15 meter. A
+#: Black (Twilight) SkullKnightmon sent 5 with no protein, 9 after four, 10
+#: after five, and 20 after training (the Database's XWM captures 281-284,
+#: 2026-12-10); the Mini's bands would have sent 9 at five. 20 is the top of
+#: the 5-20 dmcomm read off a Shoutmon, so the bonus stops at 15.
+STRENGTH_POINTS_MAX = 15
+
 #: Power added at full Strength Hearts, per stage, per power_bonus_rule.
 #: Taken from the Power Bonus tables in each device's manual. The Traited
 #: Egg column is the same figure again, granted independently.
@@ -146,7 +153,7 @@ def strength_hearts(strength, strength_max, hearts=4) -> int:
     return min(hearts, -(-strength * hearts // int(strength_max)))
 
 
-def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_max=0):
+def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_max=0, meter_max=0):
     """The hearts the status screen draws for *stat* ("hunger", "strength" or
     "effort"): ``(value, hearts, factor)``, *factor* points filling a heart and
     half of it a half heart, or None when the device shows no such meter.
@@ -155,12 +162,20 @@ def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_m
     ``care_fixed_4_hearts``, otherwise one heart per 2 of stomach (1-4) of 2
     points each, and none for a Digimon without a stomach; a capped Strength
     (``strength_max``) lights its share of the cap in four hearts. Effort:
-    four hearts of 4 points. (The Status board draws the same.)
+    four hearts of 4 points. Thirst and Happiness (utils.need_meters): up to
+    four hearts sharing the meter's top, *meter_max* (default 4: a point a
+    heart). (The Status board draws the same.)
     """
     shown = {str(s).strip().lower() for s in visible_stats or []}
     value = value or 0
     if stat == "effort":
         return (value, 4, 4) if "effort" in shown else None
+    if stat in ("thirst", "happiness"):
+        if stat not in shown:
+            return None
+        top = int(meter_max or 4)
+        hearts = max(1, min(4, top))
+        return (value, hearts, top / hearts)
     if stat not in ("hunger", "strength") or stat not in shown:
         return None
     if stat == "strength" and strength_max:
@@ -263,6 +278,23 @@ def tracks_strength(visible_stats) -> bool:
     mistake, no drain, no death, and it must not hold back evolution.
     """
     return any(str(s).strip().lower() == "strength" for s in visible_stats or [])
+
+
+#: The units a module may write weight in (module.json ``weight_unit``):
+#: the early devices' g, the later ones' G (giga: a weight is data, not
+#: mass), the DinoKun's kg (2026-12-18) and the English Tamagotchi's oz.
+WEIGHT_UNITS = ("g", "G", "kg", "oz")
+
+
+def weight_unit(raw) -> str:
+    """A module's ``weight_unit``, "g" for none or one not in WEIGHT_UNITS."""
+    raw = str(raw or "").strip()
+    return raw if raw in WEIGHT_UNITS else "g"
+
+
+def weight_text(weight, module) -> str:
+    """*weight* in its module's unit: "12g", "12G", "26kg"."""
+    return f"{int(weight or 0)}{weight_unit(getattr(module, 'weight_unit', None))}"
 
 
 def weight_floor(min_weight, allow_below_min) -> int:
@@ -381,7 +413,9 @@ def power_with_bonus_rule(rule, power, *, stage, strength, stomach, hunger,
                              at Strength 0-3 / 4-7 / 8-11 / 12+
       Strength Hearts +12    the Digimon Twin's arrows: +0 / +4 / +8 / +12
                              at Strength 0-3 / 4-7 / 8-11 / 12+
-      Effort                 the hidden effort stat
+      Strength Points +15    the Digimon Mini Xros Wars': +1 a point of
+                             Strength, to +15
+      Effort                the hidden effort stat
       Effort Tiers           the module's *effort_tiers* table
                              (``effort_power_tiers``, `effort_tier_bonus`):
                              Digimon World's training, past 16
@@ -437,6 +471,11 @@ def power_with_bonus_rule(rule, power, *, stage, strength, stomach, hunger,
             if strength >= lowest:
                 return power + bonus
         return power
+
+    if rule == "Strength Points +15":
+        # The Xros Mini's: every point of the raw meter pays one
+        # (care_strength_max 15). Nothing is withheld: no source says so.
+        return power + max(0, min(STRENGTH_POINTS_MAX, int(strength or 0)))
 
     if rule == "Strength and Level":
         # The X manual ties this to a full strength meter, and gives +16

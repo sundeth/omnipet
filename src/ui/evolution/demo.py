@@ -40,10 +40,11 @@ PLAYLIST = (
     ("evolution", "DMX", "Craniamon (X Antibody)", "Alphamon", "", "holy"),
     ("evolution", "DMX", "DarkKnightmon (X Antibody)", "Lucemon (X Antibody)", "", "demon"),
     # XWM: a win over Ballistamon, taken; three materials at once (a look at
-    # more friends: XWM takes one per win); and the revert to the starter.
+    # more friends: XWM takes one per win); and the revert to the starter,
+    # Sparrowmon given back (its DigiXros's material).
     ("digixros", "XWM", "Shoutmon", "Shoutmon X2", "Ballistamon", ""),
     ("digixros", "XWM", "Shoutmon", "Shoutmon X4", ("Ballistamon", "Dorulumon", "Starmon"), ""),
-    ("release", "XWM", "Shoutmon X5", "Shoutmon", "", ""),
+    ("release", "XWM", "Shoutmon X5", "Shoutmon", "Sparrowmon", ""),
     ("evolution", "PENPROG", "Gigimon", "Guilmon", "", "night"),
     # Its 07:00-12:00 route.
     ("evolution", "PENPROG", "Gigimon", "Agumon", "", "day"),
@@ -80,7 +81,8 @@ def demo_show(index=0):
     materials = list(extra) if isinstance(extra, tuple) and kind == "digixros" else []
     if materials:
         extra = materials.pop(0)
-    names = [first, second] + ([extra] if kind in ("jogress", "digixros") else []) + materials
+    paired = kind in ("jogress", "digixros", "release")
+    names = [first, second] + ([extra] if paired and extra else []) + materials
     module = _module_with(preferred, names)
     if module is not None:
         def record(name):
@@ -93,7 +95,11 @@ def demo_show(index=0):
                              to_stage=record(second).get("stage", 4), kind=kind,
                              music=audio.module_song(module, kind) if song is None else song,
                              module=module.name, style=style)
-        if kind in ("jogress", "digixros"):
+        if kind == "release":
+            # The material given back
+            show.partner_name, show.partner_frames = extra, pet_frames(module, extra) if extra else []
+            show.title = f"{first} > {second}" + (f" ({extra} given back)" if extra else "")
+        elif kind in ("jogress", "digixros"):
             show.partner_name, show.partner_frames = extra, pet_frames(module, extra)
             show.materials = [(name, pet_frames(module, name)) for name in materials]
             show.title = " + ".join([first, extra] + materials) + f" > {second}"

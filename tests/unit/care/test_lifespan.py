@@ -8,6 +8,8 @@ traited eggs"). A module names how a pet's life ends (`lifespan_rule`):
     Old Age        DW1: dies `death_old_age` days into its life, unsaveable
     Age 5          DMXW: from 5 days old Hunger and poop twice as fast, and
                    16 care mistakes in one form kill
+    Final Form Time  DINOKUN (2026-12-18): a form that cannot evolve while
+                   alive dies, unsaved, `time` minutes into the form
 
 `life_minutes` is the pet's own clock (asleep and awake, not while dead,
 frozen or closed); old saves start it at their age in days. Checked on the
@@ -35,6 +37,8 @@ REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 SRC = os.path.join(REPO_ROOT, "src")
 MODULES = os.path.join(REPO_ROOT, "modules")
+sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "support"))
+from paths import POC_MODULES  # noqa: E402
 for path in (SRC, REPO_ROOT, os.path.join(REPO_ROOT, "tests", "unit", "android")):
     if path not in sys.path:
         sys.path.insert(0, path)
@@ -101,6 +105,21 @@ class Rules(unittest.TestCase):
         self.assertEqual(lifespan_rules.needs_factor(form(life_minutes=old), mod), 2)
         self.assertEqual(lifespan_rules.needs_factor(form(life_minutes=old),
                                                      SimpleNamespace(lifespan_rule="Old Age")), 1)
+
+
+    def test_final_form_time(self):
+        mod = SimpleNamespace(lifespan_rule="Final Form Time")
+
+        def cause(**fields):
+            data = dict(time=1440, form_minutes=1440, evolve=[])
+            data.update(fields)
+            return lifespan_rules.death_cause(form(**data), mod, None)
+        self.assertEqual(cause(form_minutes=1439), "")
+        self.assertEqual(cause(), "old_age")
+        self.assertEqual(cause(evolve=[{"to": "Angekun"}]), "")          # it can still evolve
+        self.assertEqual(cause(evolve=[{"to": "Ghost", "at_death": 50}]), "old_age")
+        self.assertEqual(cause(time=0, form_minutes=99999), "")
+        self.assertEqual(cause(stage=0), "")
 
 
 class Loader(unittest.TestCase):
@@ -316,15 +335,35 @@ class EvolutionWindow(Quiet):
 
 
 def _module_files():
-    files = sorted(glob.glob(os.path.join(MODULES, "*", "module.json")))
+    files = sorted(f for f in glob.glob(os.path.join(MODULES, "*", "module.json"))
+                   if os.path.basename(os.path.dirname(f)) not in POC_MODULES)
     return files + [os.path.join(REPO_ROOT, "assets", "tutorial", "module.json")]
 
 
 @unittest.skipUnless(os.path.isdir(MODULES), "modules/ is gitignored")
+class FinalFormTime(Quiet):
+    def test_the_last_form_dies_unsaved_a_day_in(self):
+        mod = module(lifespan_rule="Final Form Time", **IC_SAVE)
+        p = pet(mod, stage=7, time=1440, evolve=[], form_minutes=1439)
+        self.assertFalse(self.check(mod, p))
+        p.form_minutes += 1
+        self.assertTrue(self.check(mod, p))
+        self.assertFalse(p.dying)              # no save
+
+    def test_the_android_copy_agrees(self):
+        mod = module(lifespan_rule="Final Form Time")
+        state = snapshot([pet(mod, stage=7, time=1440, evolve=[], form_minutes=1439)])
+        world = OfflineWorld(state, {"Test": mod})
+        world.advance(state["at"] + 60)
+        self.assertEqual(world.pet_list[0].state, "dead")
+
+
 class ModuleData(unittest.TestCase):
     #: The owner's rules (lifespan_rule_20261021.py); every other module None.
     RULES = {"IC": "Activity Time", "DW1": "Old Age", "DMXW": "Age 5",
-             "DMX": "Evolution Window (Stage V+)", "PENZ": "Evolution Window (Stage IV+)"}
+             "DMX": "Evolution Window (Stage V+)", "PENZ": "Evolution Window (Stage IV+)",
+             # The DinoKun's last form dies at its time (owner's D14, 2026-12-18)
+             "DINOKUN": "Final Form Time"}
 
     def test_every_module_names_its_rule(self):
         for path in _module_files():

@@ -15,10 +15,10 @@ from utils.scene_utils import change_scene
 def _local_pet(entry):
     """A disposable GamePet for one of the viewer's own team entries."""
     from models.game_pet import GamePet
-    from utils.module_utils import get_module
+    from utils.module_utils import get_module, installed_digimon_name
     module_name = current_module_name(entry["module"])
     module = get_module(module_name)
-    data = module.get_monster(entry["name"], entry["version"])
+    data = module.get_monster(installed_digimon_name(module_name, entry["name"]), entry["version"])
     if data is None:
         raise LookupError(entry["name"])
     data = dict(data, module=module_name)

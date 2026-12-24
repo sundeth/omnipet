@@ -25,17 +25,25 @@ a Random Feed claiming R), and the punchbag answers one
 So the link claims the pet's own device: an L pet with an L Twin is a
 same-device Event (the Banana), as two Twins of one device are. Started
 here (START), it sends the outcome rolled for the pet; answering, it reads
-the one the Twin chose. Either way the Twin's P2 says its device, which
+the one the Twin chose. Who started is read off the exchange (the P1 flags
+on both sides), not taken from START: the adapter takes a new ROM only at
+the end of its five-second cycle, so a Twin started in the same few seconds
+is answered by the waiting ROM (the owner's Events with a real Twin,
+2026-12-04: both were the Twin's, and the L+R one was a Random Feed that the
+pet took as START's roll; battle.dcom.twin_battle has the cycle). Either way the Twin's P2 says its device, which
 decides the pet's side of the table: on the same device the pet gets the
 same-device outcome whatever was chosen. A Random Feed draws the pet's own
-item (each Twin draws its own). Nothing else the Twin sends is read: its
-species numbers are not mapped to the module's Digimon (TWIN_TODO question
-12), and a sickness or a Burpmon on the Twin does not cross (unread).
+item (each Twin draws its own). A Burpmon pet gets the Banana whatever the
+devices (owner, 2026-12-06: "if one side is burpmon, both get the
+banana"). Nothing else the Twin sends is read: its species numbers are not
+mapped to the module's Digimon (TWIN_TODO question 12), and a sickness or a
+Burpmon on the Twin does not cross (what a Burpmon Twin sends is unread).
 """
 
 import random
 import re
 
+from battle.dcom.twin_battle import claims_to_open, packets_in
 from battle.sim import protocol_constants
 from battle.sim.twin_wire import EVENT_BIT, L_BIT, digits as _digits, header_check
 from utils import event_communication as events
@@ -138,6 +146,8 @@ class TwinEventLink:
         self.result = None
         self.twin = None
         self.exchanges = []
+        #: Who started differs from what was asked last (see the docstring).
+        self.role_changed = False
 
     @property
     def expected_packet_count(self):
@@ -165,15 +175,24 @@ class TwinEventLink:
         """One adapter line; the result once the Twin's Event is in, else
         None. A line without a valid Twin header is ignored (the adapter
         retries)."""
-        theirs = [p.upper() for p in _RECEIVED.findall(line)]
+        theirs, ours = packets_in(line)
         if not theirs:
             return None
         self.exchanges.append(theirs)
         twin = parse(theirs)
         if twin is None or not twin["event"]:
             return None
-        if not self.opening and not twin["starter"]:
+        if ours:
+            if claims_to_open(ours[0]) == twin["starter"]:
+                # Both started, or neither did: no Event on either side.
+                return None
+            started = not twin["starter"]
+        elif twin["starter"]:
+            started = False
+        else:
             return None
+        self.role_changed = started != self.opening
+        self.opening = started
         self.twin = twin
         self.result = self.settle(twin)
         return self.result
@@ -182,7 +201,7 @@ class TwinEventLink:
         """The pet's result: the Twin's device against ours picks the table;
         the outcome is the starter's."""
         cross = twin["device_l"] != self.claims_l
-        if not cross:
+        if not cross or events.is_burpmon(self.pet, self.module):
             return events.roll(self.module, False, self.rng, count=1)
         if self.opening and self.planned is not None:
             return self.planned

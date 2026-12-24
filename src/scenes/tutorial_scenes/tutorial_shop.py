@@ -138,8 +138,9 @@ class TutorialShop(SceneShop):
         return (base.x + x, base.y + y, w, h)
 
     def get_omninet_door_rect(self, room=None):
-        """Omninet's door on the front; *room*: the base x it stops short of
-        (the touch SKIP pill's place)."""
+        """Omninet's door on the front; *room*: a base x it stops short of
+        (1.0's SKIP pill sat over the door's end; since 2026-11-29 SKIP keeps
+        to the dialog or a free corner and the door is pointed at whole)."""
         x, y, w, h = self.board.DOOR
         if room is not None:
             base = self.board.base_rect or pygame.Rect(ShopBoard.RECT)
@@ -148,8 +149,8 @@ class TutorialShop(SceneShop):
 
     def get_goods_rect(self, below=None):
         """The shelf inside: the chosen good's card (its GET button) and the
-        list of goods under it; *below*: the base y it starts at the
-        earliest (under the touch SKIP pill; never below the card's GET)."""
+        list of goods under it; *below*: a base y it starts at the earliest
+        (never below the card's GET)."""
         board = self.board
         top = board.card_y
         if below is not None:

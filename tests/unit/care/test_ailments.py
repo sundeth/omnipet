@@ -31,6 +31,8 @@ REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 SRC = os.path.join(REPO_ROOT, "src")
 MODULES = os.path.join(REPO_ROOT, "modules")
+sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "support"))
+from paths import POC_MODULES  # noqa: E402
 for path in (SRC, REPO_ROOT, os.path.join(REPO_ROOT, "tests", "unit", "android")):
     if path not in sys.path:
         sys.path.insert(0, path)
@@ -276,7 +278,8 @@ class HealAndItems(unittest.TestCase):
 
 
 def _module_files():
-    files = sorted(glob.glob(os.path.join(MODULES, "*", "module.json")))
+    files = sorted(f for f in glob.glob(os.path.join(MODULES, "*", "module.json"))
+                   if os.path.basename(os.path.dirname(f)) not in POC_MODULES)
     return files + [os.path.join(REPO_ROOT, "assets", "tutorial", "module.json")]
 
 
@@ -287,7 +290,13 @@ class ModuleData(unittest.TestCase):
               "PENC": (12, 12), "PENGZ": (12, 12), "IC": (30, 30), "DMM": (30, 30), "TWIN": (20, 20),
               "PENX": (30, 30), "PENPROG": (0, 0),
               # DMM's, the Mini it reshells (utilities/XWM/build_xwm.py).
-              "XWM": (30, 30)}
+              "XWM": (30, 30),
+              # The devices' own (1.1 modules since 2026-12-22): the GEN1's third
+              # sickness in a form kills, and it has no injury (build_tama.py);
+              # the DinoKun's are injuries alone (utilities/DINOKUN, its Skull)
+              "TAMA": (3, 0), "DINOKUN": (0, 15)}
+    #: Modules whose device has sickness but no injury: no injury timer either
+    NO_INJURY = {"TAMA"}
     #: "tutorial": assets/tutorial/ (lower case since the 2026-11-21 asset folders)
     SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMVR", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
                   "tutorial"}
@@ -300,7 +309,10 @@ class ModuleData(unittest.TestCase):
                     data = json.load(f)
                 self.assertIn("death_max_sicknesses", data)
                 self.assertIn("death_injury_timer", data)
-                self.assertEqual(data["death_injury_timer"], data["death_sick_timer"])
+                if name in self.NO_INJURY:
+                    self.assertEqual((data["death_max_injuries"], data["death_injury_timer"]), (0, 0))
+                else:
+                    self.assertEqual(data["death_injury_timer"], data["death_sick_timer"])
                 if name in self.COUNTS:
                     self.assertEqual((data["death_max_sicknesses"], data["death_max_injuries"]), self.COUNTS[name])
                 else:

@@ -67,9 +67,6 @@ class JogressView:
     ``serial_available``, ``serial_partner``, ``serial_session``,
     ``dcom_controller``."""
 
-    #: The pair's colours (GREEN on the left, BLUE on the right)
-    selection_themes = ["GREEN", "BLUE"]
-
     def _detect_adapter(self):
         """Note whether a DCom adapter is plugged in, without opening it.
 
@@ -162,20 +159,6 @@ class JogressView:
     def _pets_meet_jogress_cost(self, pet1, pet2):
         """True when both pets have the cost stat at its maximum."""
         return all(self._pet_meets_jogress_cost(p) for p in (pet1, pet2))
-
-    def _pet_can_jogress(self, pet):
-        """Whether this pet can be picked for a jogress at all.
-
-        Two ways a pet is simply not a candidate, and both are worth showing
-        before the player selects it: it has no jogress route on its own
-        evolution list, or it has not paid the module's jogress cost. Note
-        this deliberately does not judge compatibility — that depends on the
-        partner and is what the display reports once two are chosen.
-        """
-        from utils.jogress_utils import is_jogress
-        if not any(is_jogress(evo) for evo in getattr(pet, "evolve", []) or []):
-            return False
-        return self._pet_meets_jogress_cost(pet)
 
     def _apply_jogress_cost(self, pets):
         """Consume the cost: zero the stat on the evolved (surviving) pets."""

@@ -93,14 +93,15 @@ def pay_entry_or_refuse(module, area, round_num, journey=None) -> bool:
 
 
 def start_journey(module, journey, change_view):
-    """Go into *journey*: a "Random" one fights a random round at once (its
-    entry fee paid), any other opens its screen ("adventure")."""
+    """Go into *journey*: a "Random" one fights a random round at once, drawn
+    by its areas' weights (its entry fee paid), any other opens its screen
+    ("adventure")."""
     if journey.style == "Random":
-        spots = [(a.area, r.round) for a in journey.areas for r in a.rounds if not r.feeding]
-        if not spots:
+        spot = journey.random_spot()
+        if spot is None:
             runtime_globals.game_sound.play("cancel")
             return
-        area, round_num = random.choice(spots)
+        area, round_num = spot
         if not pay_entry_or_refuse(module, area, round_num, journey):
             return
         game_globals.last_adventure_module = module.name
@@ -138,7 +139,7 @@ WALK_MS, FLIP_MS, CHARGE_MS = 450, 220, 900
 #: How long a note stays in the description bar (ms)
 NOTE_MS = 2000
 
-MODE_NOTES = {"all": "ALL: every Digimon that can battle", "sel": "SEL: the Digimon you chose"}
+MODE_NOTES = {"all": "ALL: every {one} that can battle", "sel": "SEL: the {many} you chose"}
 
 
 # ---------------------------------------------------------------- helpers
@@ -196,6 +197,11 @@ def block_note(pet, entering=True):
         return f"{name} is too young to fight"
     if reason.startswith("asleep"):
         return f"{name} is asleep"
+    if reason == "misbehaving":
+        return f"{name} is misbehaving"
+    if reason == "non-combat":
+        # A non-combat module's pet (D15) while All Pets Fight is off
+        return f"{name} does not fight"
     return f"{name} cannot fight now"
 
 
@@ -395,6 +401,11 @@ class AdventureTrailView:
     def _meter(pet):
         if getattr(pet, "stage", 0) <= 0 or pet.state == "dead":
             return None
+        from ui import no_fight_mark
+        if no_fight_mark.shows(pet):
+            # It sits battles out (a DinoKun with All Pets Fight off): the
+            # crossed-out sword under it, in the battle's party only
+            return ("badge", no_fight_mark.picture(1))
         cost = cost_short(pet)
         if cost:
             icon = cost_icon(cost)

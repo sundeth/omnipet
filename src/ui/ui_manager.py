@@ -7,7 +7,6 @@ import pygame
 from ui.ui_constants import *
 from core import runtime_globals
 import core.constants as constants
-from ui.components.background import Background
 from utils.asset_utils import image_load
 from utils.pygame_utils import blit_with_cache, rle_accelerate
 from ui import press
@@ -29,9 +28,7 @@ class UIManager:
         self.focusable_components = []
         self.focused_index = -1
         self.theme = theme
-        self.animation_components = []
-        self.cached_background = None
-        
+
         # Master UI cache - single surface for entire UI to reduce blits
         self.master_ui_surface = None
         # RLE pacing of the overlay (see _pace_rle)
@@ -39,28 +36,14 @@ class UIManager:
         self._rebuild_streak = 0
         self._still_frames = 0
         self.master_ui_dirty = True  # Track if master surface needs rebuild
-        
-        # Shadow system configuration
-        # Global shadow mode: None (disabled), "component", "background", "full"
-        # None: Use component-specific shadow settings
-        # "component": Force shadows only on component backgrounds/borders
-        # "background": Force shadows only on component backgrounds/borders
-        # "full": Force shadows everywhere including text and decorators
-        self.global_shadow_mode = None  # Default: disabled, use component settings
-        
+
         # Calculate actual UI dimensions and offset
         self.ui_width, self.ui_height = self.get_scaled_resolution()
         self.ui_offset_x, self.ui_offset_y = self.get_ui_offset()
         
         # Global highlight system removed - components handle their own highlighting
-        
-        # Mouse tracking
-        self.last_mouse_pos = (0, 0)
-        self.mouse_over_component = None
-        self.mouse_over_sub_rect = None
-        
-        # Modal component system (menu, stats panel, etc.)
-        self.active_menu = None
+
+        # Modal component system (the Library's stats panel)
         self.active_stats_panel = None
         
         # External border visibility (can be disabled for scenes like tutorial)
@@ -159,14 +142,7 @@ class UIManager:
         if DEBUG_SCALE:
             runtime_globals.game_console.log(f"[UIManager] get_text_font_size: {font_size} (scale: {self.ui_scale})")
         return font_size
-        
-    def get_sprite_scale(self):
-        """Get the sprite scale index for current UI scale"""
-        sprite_scale = SPRITE_SCALE_MAP.get(self.ui_scale, 1)
-        if DEBUG_SCALE:
-            runtime_globals.game_console.log(f"[UIManager] get_sprite_scale: {sprite_scale} (ui_scale: {self.ui_scale})")
-        return sprite_scale
-    
+
     def set_theme(self, theme):
         self.theme = theme
         # Mark all components for redraw
@@ -205,16 +181,13 @@ class UIManager:
             colors = {"bg": TEAL_DARK, "fg": TEAL, "highlight": TEAL_LIGHT, "black": BLACK, "grey": GREY}
         elif self.theme == "NAVY":
             colors = {"bg": NAVY_DARK, "fg": NAVY, "highlight": NAVY_LIGHT, "black": BLACK, "grey": GREY}
+        elif self.theme == "LILAC":
+            colors = {"bg": LILAC_DARK, "fg": LILAC, "highlight": LILAC_LIGHT, "black": BLACK, "grey": GREY}
         elif self.theme == "ORANGE":
             colors = {"bg": ORANGE_DARK, "fg": ORANGE, "highlight": ORANGE_LIGHT, "black": BLACK, "grey": GREY}
         else:
             colors = {"bg": BLACK, "fg": GREY, "highlight": GREY, "black": BLACK, "grey": GREY}
-        
-        # Validate that all required keys exist
-        if "highlight" not in colors:
-            print(f"ERROR: Missing highlight key for theme {self.theme}")
-            colors["highlight"] = colors.get("fg", GREY)
-            
+
         return colors
     
     def start_color_animation(self, target_theme, callback=None):
@@ -342,9 +315,6 @@ class UIManager:
             "component": Shadows on component background/border only  
             "full": Shadows on everything (text, decorators, etc.)
         """
-        if self.global_shadow_mode is not None:
-            return self.global_shadow_mode
-        
         # Use component-specific setting if available
         if hasattr(component, 'shadow_mode'):
             return component.shadow_mode
@@ -484,82 +454,7 @@ class UIManager:
             if not hasattr(component, 'visible') or component.visible:
                 return next_index
         return -1
-    
-    def get_prev_visible_focusable(self, start_index):
-        """Get the previous visible focusable component index"""
-        if not self.focusable_components:
-            return -1
-            
-        total_components = len(self.focusable_components)
-        for i in range(1, total_components + 1):
-            prev_index = (start_index - i) % total_components
-            component = self.focusable_components[prev_index]
-            if not hasattr(component, 'visible') or component.visible:
-                return prev_index
-        return -1
-        
-    def focus_next(self):
-        if not self.focusable_components:
-            return
-            
-        # Find next visible focusable component
-        current_index = self.focused_index if self.focused_index >= 0 else -1
-        next_index = self.get_next_visible_focusable(current_index)
-        
-        if next_index == -1:
-            return  # No visible components found
-            
-        # Unfocus old component
-        if self.focused_index >= 0:
-            old_component = self.focusable_components[self.focused_index]
-            old_component.focused = False
-            old_component.needs_redraw = True
-            if hasattr(old_component, 'on_focus_lost'):
-                old_component.on_focus_lost()
-            
-        # Focus new component
-        self.focused_index = next_index
-        new_component = self.focusable_components[self.focused_index]
-        new_component.focused = True
-        new_component.needs_redraw = True
-        if hasattr(new_component, 'on_focus_gained'):
-            new_component.on_focus_gained()
-            
-        # Play navigation sound
-        if hasattr(runtime_globals, 'game_sound') and runtime_globals.game_sound:
-            runtime_globals.game_sound.play("menu")
-        
-    def focus_prev(self):
-        if not self.focusable_components:
-            return
-            
-        # Find previous visible focusable component
-        current_index = self.focused_index if self.focused_index >= 0 else 0
-        prev_index = self.get_prev_visible_focusable(current_index)
-        
-        if prev_index == -1:
-            return  # No visible components found
-            
-        # Unfocus old component
-        if self.focused_index >= 0:
-            old_component = self.focusable_components[self.focused_index]
-            old_component.focused = False
-            old_component.needs_redraw = True
-            if hasattr(old_component, 'on_focus_lost'):
-                old_component.on_focus_lost()
-            
-        # Focus new component
-        self.focused_index = prev_index
-        new_component = self.focusable_components[self.focused_index]
-        new_component.focused = True
-        new_component.needs_redraw = True
-        if hasattr(new_component, 'on_focus_gained'):
-            new_component.on_focus_gained()
-            
-        # Play navigation sound
-        if hasattr(runtime_globals, 'game_sound') and runtime_globals.game_sound:
-            runtime_globals.game_sound.play("menu")
-        
+
     def handle_event(self, event):
         """Handle input events (keyboard, joystick, mouse). Whatever takes an
         A, a click or a tap is shown pressed (ui.press: the one press of
@@ -586,13 +481,6 @@ class UIManager:
             self.active_stats_panel = None
             runtime_globals.game_sound.play("cancel")
             return True  # Always block events when stats panel is visible
-        
-        # Menu blocks all events while visible
-        if self.active_menu and self.active_menu.visible:
-            runtime_globals.game_console.log(f"[UIManager] Menu is visible, handling event")
-            self.active_menu.handle_event(event)
-            return True  # Always block events when menu is visible
-
 
         # Handle mouse motion for focus updates
         if event_type == "MOUSE_MOTION" and event_data and "pos" in event_data:
@@ -619,14 +507,11 @@ class UIManager:
         """Update focus based on mouse position with sub-component support"""
         if runtime_globals.INPUT_MODE not in [runtime_globals.MOUSE_MODE, runtime_globals.TOUCH_MODE]:
             return
-        
-        self.last_mouse_pos = mouse_pos
-        
+
         # Find which focusable component the mouse is over
         best_component = None
         best_component_index = -1
-        best_sub_rect = None
-        
+
         for i, component in enumerate(self.focusable_components):
             # Skip invisible components
             if hasattr(component, 'visible') and not component.visible:
@@ -651,18 +536,12 @@ class UIManager:
                         ui_mouse_y = (mouse_pos[1] - self.ui_offset_y) / self.ui_scale
                         ui_mouse_pos = (ui_mouse_x, ui_mouse_y)
                         sub_rect = component.get_mouse_sub_rect(ui_mouse_pos)
-                    
-                    if sub_rect:
-                        best_sub_rect = sub_rect
-                        # Mouse is over a valid sub-component
-                    else:
+
+                    if not sub_rect:
                         # Mouse is over component but not over any sub-component - skip this component
                         best_component = None
                         best_component_index = -1
                         continue
-                else:
-                    # Use the main component rect
-                    best_sub_rect = component.rect
                 break
         
         # If the currently focused component opted into sticky focus, hover
@@ -671,8 +550,6 @@ class UIManager:
         if self.focused_index >= 0:
             current = self.focusable_components[self.focused_index]
             if getattr(current, 'sticky_focus', False):
-                self.mouse_over_component = best_component
-                self.mouse_over_sub_rect = best_sub_rect
                 return
 
         # If mouse is not over any valid component, clear focus
@@ -702,91 +579,7 @@ class UIManager:
             best_component.needs_redraw = True
             if hasattr(best_component, 'on_focus_gained'):
                 best_component.on_focus_gained()
-            
-        # Store current state
-        self.mouse_over_component = best_component
-        self.mouse_over_sub_rect = best_sub_rect
-    
-    def _rect_to_points(self, rect):
-        """Convert a pygame.Rect to a list of corner points (clockwise from top-left)"""
-        return [
-            (rect.x, rect.y),  # top-left
-            (rect.x + rect.width, rect.y),  # top-right
-            (rect.x + rect.width, rect.y + rect.height),  # bottom-right
-            (rect.x, rect.y + rect.height)  # bottom-left
-        ]
-    
-    def _subdivide_polygon(self, polygon, target_points):
-        """Subdivide a polygon to have the target number of points"""
-        current_points = len(polygon)
-        if current_points >= target_points:
-            return polygon
-            
-        # Calculate how many points to add
-        points_to_add = target_points - current_points
-        
-        # Add points by subdividing the longest edges
-        result = list(polygon)
-        
-        for _ in range(points_to_add):
-            # Find the longest edge
-            longest_edge_idx = 0
-            longest_edge_length = 0
-            
-            for i in range(len(result)):
-                p1 = result[i]
-                p2 = result[(i + 1) % len(result)]
-                edge_length = ((p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2) ** 0.5
-                
-                if edge_length > longest_edge_length:
-                    longest_edge_length = edge_length
-                    longest_edge_idx = i
-            
-            # Add a midpoint to the longest edge
-            p1 = result[longest_edge_idx]
-            p2 = result[(longest_edge_idx + 1) % len(result)]
-            midpoint = ((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)
-            
-            # Insert the midpoint
-            result.insert(longest_edge_idx + 1, midpoint)
-        
-        return result
-    
-    def rects_equal(self, rect1, rect2):
-        """Check if two rects are equal (within a small tolerance)"""
-        if not rect1 or not rect2:
-            return False
-        return (abs(rect1.x - rect2.x) < 2 and abs(rect1.y - rect2.y) < 2 and
-                abs(rect1.width - rect2.width) < 2 and abs(rect1.height - rect2.height) < 2)
-    
-    def shapes_equal(self, shape1, shape2):
-        """Check if two shapes are equal (can be rects or polygons)"""
-        if not shape1 or not shape2:
-            return False
-            
-        # Both are rects
-        if isinstance(shape1, pygame.Rect) and isinstance(shape2, pygame.Rect):
-            return self.rects_equal(shape1, shape2)
-        
-        # Both are polygons (lists of points)
-        if isinstance(shape1, list) and isinstance(shape2, list):
-            if len(shape1) != len(shape2):
-                return False
-            
-            for i in range(len(shape1)):
-                p1, p2 = shape1[i], shape2[i]
-                if abs(p1[0] - p2[0]) > 2 or abs(p1[1] - p2[1]) > 2:
-                    return False
-            return True
-        
-        # Mixed types - convert rect to polygon and compare
-        if isinstance(shape1, pygame.Rect):
-            shape1 = self._rect_to_points(shape1)
-        if isinstance(shape2, pygame.Rect):
-            shape2 = self._rect_to_points(shape2)
-            
-        return self.shapes_equal(shape1, shape2)
-    
+
     def find_nearest_component_in_direction(self, direction):
         """Find the nearest focusable component in the given direction.
         
@@ -969,13 +762,6 @@ class UIManager:
             return True
         
         return False
-    
-    def rects_equal(self, rect1, rect2):
-        """Check if two rects are equal (within a small tolerance)"""
-        if not rect1 or not rect2:
-            return False
-        return (abs(rect1.x - rect2.x) < 2 and abs(rect1.y - rect2.y) < 2 and
-                abs(rect1.width - rect2.width) < 2 and abs(rect1.height - rect2.height) < 2)
     
     def handle_input_action(self, event):
         """Handle input actions and route to appropriate components"""
@@ -1168,38 +954,13 @@ class UIManager:
             return self.focus_direction("UP")
         elif event_type == "DOWN":
             return self.focus_direction("DOWN")
-        elif event_type in ["TAB"]:  # TAB for next component
-            self.focus_next()
-            return True
-        elif event_type in ["SHIFT_TAB"]:
-            self.focus_prev()
-            return True
-        
+
         # These are only fallbacks if no focused component handled them
         elif event_type == "A":
             return self.activate_focused_component()
-            
+
         return False
-    
-    def handle_mouse_click(self, action):
-        """Handle mouse click on components"""
-        if not hasattr(self, '_input_manager'):
-            return False
-            
-        mouse_pos = self._input_manager.get_mouse_position()
-        
-        # Check components in reverse order (top to bottom) using screen coordinates
-        for component in reversed(self.components):
-            # Skip invisible components
-            if hasattr(component, 'visible') and not component.visible:
-                continue
-                
-            if hasattr(component, 'handle_mouse_click') and hasattr(component, 'rect'):
-                if component.rect.collidepoint(mouse_pos):
-                    return component.handle_mouse_click(mouse_pos, action)
-        
-        return False
-    
+
     def handle_scroll(self, event):
         """Handle scroll events on focused or hovered components"""
         # First try the focused component
@@ -1260,16 +1021,6 @@ class UIManager:
         """Set the input manager reference for mouse handling"""
         self._input_manager = input_manager
         
-    def set_active_menu(self, menu):
-        """Set the active menu (modal component)"""
-        self.active_menu = menu
-        if menu:
-            menu.manager = self
-            # Set up menu rect scaling if not already done
-            if not menu.base_rect:
-                menu.base_rect = menu.rect.copy()
-            menu.rect = self.scale_rect(menu.base_rect)
-    
     def set_active_stats_panel(self, stats_panel):
         """Set the active stats panel (modal component)"""
         self.active_stats_panel = stats_panel
@@ -1350,11 +1101,6 @@ class UIManager:
             ui_rect = pygame.Rect(self.ui_offset_x - border_size, self.ui_offset_y - border_size,
                                 self.ui_width + 2 * border_size, self.ui_height + 2 * border_size)
             pygame.draw.rect(surface, border_color, ui_rect, width=border_size)
-            
-        # Draw the modal menu on top
-        if self.active_menu and self.active_menu.visible:
-            menu_surface = self.active_menu.render()
-            blit_with_cache(surface, menu_surface, (self.active_menu.rect.x, self.active_menu.rect.y))
     
     #: Rebuilds on this many frames in a row turn the overlay's RLE off: SDL
     #: would encode it again every frame, which cost the Pi Zero 2W more than
@@ -1413,23 +1159,13 @@ class UIManager:
                     component.needs_redraw = False
         
         # Draw border on master surface ONLY if screen is bigger than UI
-        # This is the internal border (on the UI surface itself)
+        # This is the internal border (on the UI surface itself); only the
+        # PURPLE theme (default) draws one, in its colour
         screen_width, screen_height = self.screen_size
-        if self.ui_width < screen_width or self.ui_height < screen_height:
-            colors = self.get_theme_colors()
-            if self.theme != "PURPLE":
-                if "border" in colors:
-                    border_color = colors["border"]
-                    border_size = 2
-                    border_rect = pygame.Rect(0, 0, self.ui_width, self.ui_height)
-                    pygame.draw.rect(self.master_ui_surface, border_color, border_rect, width=border_size)
-            else:
-                # For PURPLE theme (default), draw purple border
-                if "fg" in colors:
-                    border_color = colors["fg"]
-                    border_size = 2
-                    border_rect = pygame.Rect(0, 0, self.ui_width, self.ui_height)
-                    pygame.draw.rect(self.master_ui_surface, border_color, border_rect, width=border_size)
+        if self.theme == "PURPLE" and (self.ui_width < screen_width or self.ui_height < screen_height):
+            border_color = self.get_theme_colors()["fg"]
+            border_rect = pygame.Rect(0, 0, self.ui_width, self.ui_height)
+            pygame.draw.rect(self.master_ui_surface, border_color, border_rect, width=2)
 
         if self._overlay_rle:
             rle_accelerate(self.master_ui_surface)
@@ -1440,7 +1176,7 @@ class UIManager:
     def set_focused_component(self, component):
         """Set focus to a specific component"""
         if component not in self.focusable_components:
-            runtime_globals.game_console.log(f"[UIManager] Cannot focus component not in focusable list")
+            runtime_globals.game_console.log("[UIManager] Cannot focus component not in focusable list")
             return False
             
         component_index = self.focusable_components.index(component)
@@ -1461,15 +1197,6 @@ class UIManager:
         component.cached_surface = None  # Force regeneration
         if hasattr(component, 'on_focus_gained'):
             component.on_focus_gained()
-            
-        # Update highlight
-        target_rect = component.rect
-        if hasattr(component, 'get_focused_sub_rect'):
-            sub_rect = component.get_focused_sub_rect()
-            target_rect = sub_rect
-            
-        # Individual component highlighting - no global highlight system
-        component.needs_redraw = True
         return True
         
     def load_sprite_integer_scaling(self, prefix, name, suffix=None):

@@ -33,7 +33,6 @@ FACE_W, FACE_H = 28, 24
 STEP_MS = 33
 INK = (8, 10, 30)
 SHUTTER, SHUTTER_EDGE, SHUTTER_DARK = (39, 77, 241), (150, 248, 244), (18, 34, 132)
-WHITE = (255, 255, 255)
 SPARK_COLORS = ((150, 248, 244), (255, 214, 96), (255, 255, 255))
 #: The landed face lights this many steps (30 a second): a one-off 0.1 s
 LANDED_LIT_STEPS = 3
@@ -71,7 +70,6 @@ class XaiRoll:
 
         # Animation state for stop effect
         self.stopping = False
-        self.auto_stopped = False   # True when the roll timed out on its own
         self._roll_started_ms = 0
         self.stop_target_frame = None
         self.rect_anim_progress = 0
@@ -105,7 +103,6 @@ class XaiRoll:
         self.rolling = True
         self.stopping = False
         self.roll_timer = 0
-        self.auto_stopped = False
         self._roll_started_ms = pygame.time.get_ticks()
         self._landed_tick = None
 
@@ -126,7 +123,6 @@ class XaiRoll:
         # lands on the face the player was looking at.
         if (self.rolling and not self.stopping and self._roll_started_ms
                 and pygame.time.get_ticks() - self._roll_started_ms >= self.AUTO_STOP_MS):
-            self.auto_stopped = True
             self.stop()
 
         if self.rolling:

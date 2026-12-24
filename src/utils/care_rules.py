@@ -18,11 +18,24 @@ Requested by the Digimon Twin (nhoko's guide; the owner's logs, TWIN_RESEARCH
     about 5 minutes later). 0 is no such event. A module with one evolves its
     Baby I on time whatever its care: nhoko, 幼年期Ⅰは完全放置してても問題ない.
 
+Requested by the original Tamagotchi (2026-12-20, measured on its program):
+
+``care_call_repeats``
+    A meter that stays empty calls again every time it would have lost one
+    more point, and each call ignored is one more care mistake. Off, an
+    empty meter costs one mistake until it is filled.
+
+``life_mistakes`` (the pet; a route's criterion of the same name)
+    The care mistakes of its whole life, which no evolution clears, beside
+    ``mistakes``, the form's.
+
 Burpmon (``care_99g_effect`` "Burpmon"): see ``burpmon`` and the weights in
 ``core.constants``.
 """
 
 from datetime import timedelta
+
+from utils import ailments, lifespan_rules
 
 #: The special key of an egg an Event Communication leaves: offered once,
 #: for the next hatch, and it does not stock (nhoko: チンロンモンイベントを起こした
@@ -38,6 +51,31 @@ def burpmon(pet) -> bool:
     return bool(getattr(pet, "burpmon_active", False))
 
 
+def sits_out(module, fights_allowed) -> bool:
+    """Whether a pet of *module* stays out of battles: its module is not a
+    fighting one (module.json ``non_combat``: the DinoKun) and the player
+    has not let such pets fight (Settings, All Pets Fight:
+    ``configuration.non_combat_battles``; D15, owner 2026-12-17). A Baby I
+    never fights either way (``battle_block_reason``)."""
+    return bool(getattr(module, "non_combat", False)) and not fights_allowed
+
+
+def medicine_empties(pet, module) -> bool:
+    """A cure by the Medicine on a module whose medicine empties the needs
+    (module.json ``care_medicine_empties_needs``: the DinoKun's injection
+    "reset hunger, thirst, happiness and education to the minimum", seen):
+    Hunger and the need meters (utils.need_meters) drop to 0, the grade to
+    its first step (utils.education), and the pet must be fed again at once. Whether anything was emptied."""
+    if not getattr(module, "medicine_empties_needs", False):
+        return False
+    from utils import education, need_meters
+    pet.hunger = 0
+    for meter in need_meters.meters_of(module):
+        setattr(pet, meter, 0)
+    education.reset(pet, module)
+    return True
+
+
 def hunger_cap(pet) -> int:
     """The most Hunger *pet* can hold: a Burpmon never becomes full."""
     stomach = int(getattr(pet, "stomach", 0) or 0)
@@ -49,16 +87,50 @@ def hunger_cap(pet) -> int:
 # --------------------------------------------------------------------------
 
 def note_mistake(pet, kind):
-    """Count a care mistake under its kind; a sleep disturbance is also a
-    bedtime penalty."""
+    """Count a care mistake under its kind, and on the pet's life; a sleep
+    disturbance is also a bedtime penalty."""
+    pet.life_mistakes = life_mistakes(pet) + 1
+    if lifespan_rules.past_its_time(pet):
+        pet.aged_mistakes = int(getattr(pet, "aged_mistakes", 0) or 0) + 1
     key = "sleep" if kind == "disturbance" else kind
     kinds = dict(getattr(pet, "mistake_kinds", None) or {})
     kinds[key] = kinds.get(key, 0) + 1
     pet.mistake_kinds = kinds
 
 
+def evolution_counts(pet, module) -> bool:
+    """Whether the awake minute goes on *pet*'s evolution timer: not while it
+    is ill, where the module stops it (``count_evolution_while_ill``)."""
+    return getattr(module, "count_evolution_while_ill", True) or not ailments.ailing(pet)
+
+
+def life_mistakes(pet) -> int:
+    """The care mistakes of *pet*'s whole life."""
+    return int(getattr(pet, "life_mistakes", 0) or 0)
+
+
+def migrate_life(state):
+    """A save from before the life's count (a pet's ``__dict__``): its form's
+    mistakes are all that is known of it."""
+    state.setdefault("life_mistakes", int(state.get("mistakes", 0) or 0))
+
+
+def call_again(pet, module, timer) -> bool:
+    """A meter that is already empty has come to its next point lost: where
+    the module's calls repeat (``care_call_repeats``), its call (*timer*, the
+    pet's field) starts over."""
+    if not getattr(module, "care_call_repeats", False):
+        return False
+    setattr(pet, timer, 0)
+    return True
+
+
 def mistakes_kill(pet, module) -> bool:
-    """Whether *pet*'s care mistakes have reached ``death_care_mistake``."""
+    """Whether *pet*'s care mistakes have reached ``death_care_mistake``, or
+    an aged pet's ``death_aged_mistakes`` (lifespan_rules.past_its_time)."""
+    aged = int(getattr(module, "death_aged_mistakes", 0) or 0)
+    if aged > 0 and int(getattr(pet, "aged_mistakes", 0) or 0) >= aged:
+        return True
     limit = int(getattr(module, "death_care_mistake", 0) or 0)
     if limit <= 0:
         return False
@@ -73,6 +145,7 @@ def undo_mistake(pet, module):
     """A death save took back what was killing the pet: a mistake off the
     total and, by kind, one off each count at the limit."""
     pet.mistakes = max(0, int(getattr(pet, "mistakes", 0) or 0) - 1)
+    pet.aged_mistakes = max(0, int(getattr(pet, "aged_mistakes", 0) or 0) - 1)
     if not getattr(module, "death_mistakes_per_kind", False):
         return
     limit = int(getattr(module, "death_care_mistake", 0) or 0)

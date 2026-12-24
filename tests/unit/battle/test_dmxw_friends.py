@@ -38,8 +38,8 @@ JOIN = [("friends", name, 80 if name == "Sparrowmon" else 100, [name]) for name 
     ("greymon_2010", GREYMON, None, None),
     ("mailbirdramon", "MailBirdramon", 0, []),
     ("metalgreymon", METALGREYMON, 80, [GREYMON, "MailBirdramon"]),
-    ("deadly_axemon", "Deadly Axemon", 80, ["Deadly Axemon"]),
-    ("skull_knightmon", "Skull Knightmon", 60, ["Skull Knightmon"]),
+    ("deadly_axemon", "DeadlyAxemon", 80, ["DeadlyAxemon"]),
+    ("skull_knightmon", "SkullKnightmon", 60, ["SkullKnightmon"]),
     ("special", "Armamon", None, None),
 ]
 
@@ -259,13 +259,13 @@ class DigiXros(Case):
         self.assertTrue(self.check(x2, ["Ballistamon"], []))
         sd = self.form("Shoutmon", "Shoutmon X3SD")
         self.assertFalse(self.check(sd, ["Ballistamon", "Dorulumon"],
-                                    [("Skull Knightmon", "DMXW"), ("Deadly Axemon", "DMXW")]))
+                                    [("SkullKnightmon", "DMXW"), ("DeadlyAxemon", "DMXW")]))
 
 
 class EveryFriend(Case):
     """The Metal Album Cover, "Obtain every friend" (unlock `every_friend`)."""
 
-    EVERY = set(FRIENDS) | {GREYMON, "MailBirdramon", "Deadly Axemon", "Skull Knightmon"}
+    EVERY = set(FRIENDS) | {GREYMON, "MailBirdramon", "DeadlyAxemon", "SkullKnightmon"}
 
     def test_the_friends_the_module_can_grant(self):
         from utils.xros_utils import grantable_friends
@@ -332,7 +332,7 @@ class TheRealBattle(unittest.TestCase):
 
     def test_deadly_axemon_joins(self):
         self.win("deadly_axemon", 0.0)
-        self.assertIn("Deadly Axemon", self.gg.friends["DMXW"])
+        self.assertIn("DeadlyAxemon", self.gg.friends["DMXW"])
 
     def test_the_chains_mailbirdramon_never_joins(self):
         self.win("mailbirdramon", 0.0)

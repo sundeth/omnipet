@@ -494,6 +494,34 @@ class LibraryScene(unittest.TestCase):
         self.env.frames(game, 12)
         self.assertEqual(self.env.error_logs(), [])
 
+    def test_a_boxed_digimon_without_its_module_only_moves(self):
+        """TAKE and STATUS read the module: without it they raised."""
+        from unittest import mock
+        game, scene = self.open("freezer")
+        pane = scene.view.pane
+        pet = self.make_pet("PENC")
+        pane.pets()[:] = [pet]
+        size = len(self.gg.pet_list)
+        less = {k: v for k, v in self.rg.game_modules.items() if k != "PENC"}
+        with mock.patch.object(self.rg, "game_modules", less):
+            for blocked, words in (({}, "not installed"), ({"PENC": "9.0.0"}, "Needs Omnipet 9.0.0")):
+                with mock.patch.object(self.rg, "blocked_modules", blocked):
+                    pane.line = None
+                    pane.go_cell(0, 0)
+                    self.assertIn(words, pane.describe())
+                    self.env.press(game, "SELECT")
+                    self.assertIsNone(self.env.gg and scene.ui_manager.active_stats_panel)
+                    self.assertIn(words, pane.describe())
+            self.env.press(game, "A")
+            self.assertEqual(pane.menu["keys"], ["move"])
+            self.env.press(game, "A")
+            pane.go_cell(2, 1)
+            self.env.press(game, "A")
+            self.env.frames(game, 8)
+        self.assertIs(pane.pets()[7], pet)
+        self.assertEqual(len(self.gg.pet_list), size)
+        self.assertEqual(self.env.error_logs(), [])
+
     def test_a_dead_digimon_is_cleared_by_a_twice(self):
         game, scene = self.open("freezer")
         pane = scene.view.pane

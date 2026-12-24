@@ -356,6 +356,193 @@ class DComLinkView(_CoreItems, CoreScreen):
         return True
 
     def decor(self, canvas, x, ms):
+        if self.state == "ready":
+            lines = [("READY", GREEN), (f"D-Com on {self.port[0]}", self.palette["text"])]
+            color, live = GREEN, True
+        elif self.state == "searching":
+            lines = [("LOOKING" + "." * ((ms // 400) % 4), GOLD), ("for the adapter", self.palette["text"])]
+            color, live = GOLD, False
+        else:
+            problem = getattr(self, "problem", None)
+            lines = [("NO ADAPTER", RED), (problem[:28] if problem else "Plug in the D-Com", self.palette["text"])]
+            color, live = RED, False
+        self.head(canvas, x, link_art("dcom"), lines, color, live, ms)
+
+    def moving(self, ms):
+        return self.state == "searching"
+
+
+def _swords():
+    from scenes.battle_views.link_common import swords
+    return swords()
+
+
+# ---------------------------------------------------------------- the cores' items
+class _CoreItems:
+    """The battle items (the iC's weapons) a core offers before the charge,
+    as tiles: one a row, FIGHT under them."""
+
+    def item_layout(self):
+        rows = self.core._wire_items()
+        out = [(f"item:{i}", pygame.Rect(0, i * 34, 232, 32)) for i in range(min(4, len(rows)))]
+        return out + [("fight", pygame.Rect(0, 154, 232, 40))]
+
+    def item_card(self, key, size):
+        rows = self.core._wire_items()
+        if key == "fight":
+            card = Card("fight", "FIGHT", _fight_art(self.palette, size, False), _fight_art(self.palette, size, True),
+                        "On to the charge", plate=gold_plate(self.palette), art_box=True)
+            card.refusal = None
+            return card
+        item, quantity = rows[int(key.split(":")[1])]
+        art = None
+        try:
+            from utils.asset_utils import image_load
+            module = runtime_globals.game_modules.get(getattr(item, "module", None))
+            if module is not None and getattr(item, "sprite_name", None):
+                import os
+                art = pixel_art.fit_icon(image_load(os.path.join(module.folder_path, "items", item.sprite_name))
+                                         .convert_alpha(), 24)
+        except Exception:  # pylint: disable=broad-except
+            art = None
+
+        def paint(lit):
+            def draw(s):
+                if art is not None:
+                    s.blit(art, (6, size[1] // 2 - art.get_height() // 2))
+                s.blit(_text(item.name, self.palette["highlight"] if lit else self.palette["text"]), (36, 4))
+                s.blit(_text(f"x{quantity}", self.palette["line"]), (size[0] - 28, size[1] // 2 - 6))
+            return _picture(size, draw)
+        card = Card(key, item.name, paint(False), paint(True), f"{item.name}: A uses it for this battle",
+                    art_box=True)
+        card.refusal = None
+        return card
+
+    def item_act(self, key):
+        if key == "fight":
+            self.core._end_battle_items()
+        elif key.startswith("item:"):
+            self.core._on_battle_item(int(key.split(":")[1]) + 1)
+
+
+def _fight_art(palette, size, lit):
+    w, h = size
+
+    def draw(s):
+        art = _swords()
+        if art is not None:
+            s.blit(art, (22 - art.get_width() // 2, h // 2 - art.get_height() // 2))
+        _title(s, "FIGHT", (42, h // 2 - 9), GOLD if lit else palette["text"])
+        arrows(s, w - 26, h // 2, lit, palette)
+    return _picture(size, draw)
+
+
+# ---------------------------------------------------------------- L3 D-COM LINK
+class DComLinkView(_CoreItems, CoreScreen):
+    TITLE = "D-COM"
+    STAGE = pygame.Rect(0, 0, 232, 150)
+
+    def setup(self, **kwargs):
+        self.GRID_RECT = GRID_TALL
+        super().setup(**kwargs)
+
+    def make_core(self, proxy, change_view, selected_pets=None, battle_format=None, port=None, **_ignored):
+        from scenes.connect_views import dcom_view
+        return dcom_view.DComView(proxy, change_view, selected_pets=selected_pets, battle_format=battle_format,
+                                  port=port)
+
+    def shape(self):
+        core = self.core
+        items = len(core._wire_items()) if core.phase == "battle_items" else 0
+        return (core.phase, bool(core.communicating), enabled(core.start_button), shown(core.start_button),
+                text_of(core.start_button), items)
+
+    def screen_text(self):
+        return text_of(self.core.status_label) or "D-Com"
+
+    def layout(self):
+        core = self.core
+        if core.phase == "battle_items":
+            return self.item_layout()
+        if shown(core.start_button) and core.communicating:
+            return [("start", pygame.Rect(0, 154, 114, 40)), ("cancel", pygame.Rect(118, 154, 114, 40))]
+        return [("cancel", pygame.Rect(0, 154, 232, 40))]
+
+    def start_focus(self):
+        keys = [k for k, _r in self.layout()]
+        return "start" if "start" in keys else keys[0]
+
+    def card(self, key, size):
+        if key in ("fight",) or key.startswith("item:"):
+            return self.item_card(key, size)
+        palette = self.palette
+        if key == "start":
+            word = text_of(self.core.start_button) or "START"
+            off = None if enabled(self.core.start_button) else "The device is answering..."
+
+            def paint(lit):
+                def draw(s):
+                    _title(s, word, (size[0] // 2 - _fonts()[0].size(word)[0] // 2, size[1] // 2 - 9),
+                           (130, 120, 125) if off else (GOLD if lit else palette["text"]))
+                return _picture(size, draw)
+            card = Card("start", word, paint(False), paint(True), off or "We open the exchange: then the device answers",
+                        plate=gold_plate(palette, disabled=bool(off)), art_box=True)
+            card.refusal = off
+            return card
+        word = "CANCEL" if self.core.communicating or self.core.phase == "minigame" else "BACK"
+
+        def paint(lit):
+            def draw(s):
+                text = _text(word, palette["highlight"] if lit else palette["text"])
+                s.blit(text, (size[0] // 2 - text.get_width() // 2, size[1] // 2 - text.get_height() // 2))
+            return _picture(size, draw)
+        card = Card("cancel", word, paint(False), paint(True),
+                    "Stops the battle (the device keeps nothing)" if word == "CANCEL" else "Back to D-COM",
+                    art_box=True)
+        card.refusal = None
+        return card
+
+    def act(self, key):
+        core = self.core
+        if key == "start":
+            core._on_start()
+        elif key == "cancel":
+            core._on_cancel()
+        else:
+            self.item_act(key)
+
+    def on_back(self):
+        core = self.core
+        if core.phase == "minigame" and core.minigame:
+            core._on_minigame_cancel()
+        else:
+            core._on_cancel()
+        return True
+
+    def _gift_art(self, core):
+        """The item a Twin's D-VICE link gave (its module's art, 48 px), or
+        None."""
+        name = getattr(core, "dvice_gift", None)
+        if not name:
+            return None
+        module = getattr(core.pet, "module", "")
+        key = ("gift", module, name)
+        if key not in self._cache:
+            art = None
+            try:
+                from utils.inventory_utils import get_item_by_name
+                item = get_item_by_name(module, name)
+                sprite = (getattr(item, "sprite_name", "") or name) if item else name
+                if not sprite.lower().endswith(".png"):
+                    sprite += ".png"
+                art = pixel_art.fit_icon(pygame.image.load(f"modules/{module}/items/{sprite}").convert_alpha(),
+                                         48)
+            except Exception:
+                art = None
+            self._cache[key] = art
+        return self._cache[key]
+
+    def decor(self, canvas, x, ms):
         core = self.core
         if core.phase in ("battle_items", "minigame"):
             if core.phase == "battle_items":

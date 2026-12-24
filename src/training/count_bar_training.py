@@ -6,7 +6,7 @@ from core import runtime_globals
 from training.training import Training
 from ui.ui_manager import UIManager
 from ui.minigames.count_bar import CountBar
-from battle.sim.battle_utils import get_dmm_grade, get_dmm_pattern, get_dmm_score, is_dmm_megahit
+from battle.sim.battle_utils import count_bar_pattern, get_dmm_grade, get_dmm_score, is_dmm_megahit
 from battle import combat_constants
 import core.constants as constants
 
@@ -88,10 +88,9 @@ class CountBarTraining(Training):
         plays it in is dealt fresh every time.
         """
         self.count = self.count_bar.get_count()
-        # Each pet's own column: the table is keyed on stage and attribute.
-        self.patterns = {pet: get_dmm_pattern(self.count, stage=getattr(pet, "stage", None),
-                                              attribute=getattr(pet, "attribute", None))
-                         for pet in self.pets}
+        # Each pet's own column: the Mini's table is keyed on stage and
+        # attribute, the Xros Mini's on the rung its Power says.
+        self.patterns = {pet: count_bar_pattern(self.count, pet) for pet in self.pets}
         if self.pets:
             self.megahit = is_dmm_megahit(self.patterns[self.pets[0]])
 

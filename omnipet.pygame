@@ -20,7 +20,13 @@ def main():
     
     # Add the script directory to Python path for imports
     sys.path.insert(0, script_dir)
-    
+    sys.path.insert(0, os.path.join(script_dir, "src"))
+
+    # A downloaded update is installed before the game is imported: main.py's
+    # own call runs only when it is the program itself
+    from core import update_apply
+    update_apply.at_start()
+
     try:
         # Import and run the main game
         from main import main as game_main

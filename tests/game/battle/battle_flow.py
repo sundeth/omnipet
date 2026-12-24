@@ -46,14 +46,14 @@ PRESS_EVERY = 6
 
 
 def release_modules():
-    """tests/release/module_audit.py's RELEASE_MODULES, read without importing
+    """tests/release/module_audit.py's NEXT_RELEASE_MODULES (the release in the making), read without importing
     it (the audit reconfigures stdout when imported)."""
     path = os.path.join(REPO_ROOT, "tests", "release", "module_audit.py")
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
-                getattr(t, "id", None) == "RELEASE_MODULES" for t in node.targets):
+                getattr(t, "id", None) == "NEXT_RELEASE_MODULES" for t in node.targets):
             return list(ast.literal_eval(node.value))
     raise AssertionError("RELEASE_MODULES not found in module_audit.py")
 
@@ -201,8 +201,8 @@ def force_outcome(encounter, win):
         bp.team1_hp[i] = bp.team1_max_hp[i] = strong if win else weak
     for i in range(len(bp.team2)):
         bp.team2_hp[i] = bp.team2_max_hp[i] = weak if win else strong
-    bp.team1_total_hp = bp.team1_max_total_hp = sum(bp.team1_hp[:len(bp.team1)])
-    bp.team2_total_hp = bp.team2_max_total_hp = sum(bp.team2_hp[:len(bp.team2)])
+    bp.team1_total_hp = sum(bp.team1_hp[:len(bp.team1)])
+    bp.team2_total_hp = sum(bp.team2_hp[:len(bp.team2)])
     encounter.hp_bar.set_totals(bp.team2_total_hp, bp.team1_total_hp)
     encounter.hp_bar.set_values(bp.team2_total_hp, bp.team1_total_hp)
 
@@ -312,19 +312,6 @@ class ProxyRandom(types.SimpleNamespace):
 
 
 # ---------------------------------------------------------------- taps
-def selector_cell_center(selector, line):
-    """Screen centre of *line*'s box in a ProtocolSelector (as _index_at reads it)."""
-    import pygame
-    keys = [key for key, _, _ in selector.entries]
-    index = keys.index(line)
-    col, row = selector.cells[index]
-    x, y = selector._cell_origin(col, row)
-    scale = selector._scale()
-    box = pygame.Rect(selector.rect.x + x * scale, selector.rect.y + y * scale,
-                      selector.CELL * scale, selector.CELL * scale)
-    return box.center
-
-
 def pet_cell_center(selector, index):
     """Screen centre of party slot *index* in a PetSelector."""
     if selector.needs_layout_update:

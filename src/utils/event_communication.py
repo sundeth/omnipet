@@ -35,7 +35,17 @@ battle costs it (owner, 2026-11-02: an Event costs a Hunger as a battle
 does) and counts it (``event_communications``, read by the routes'
 ``event_communication`` criterion); then the outcome; then what crosses the
 link (nhoko; owner 2026-11-06): a sick pet makes the others sick, and a
-Burpmon makes the others Burpmon too, at 80 G.
+Burpmon makes the others Burpmon too. **A Burpmon in the link (owner, on
+two real Twins, 2026-12-06):** the Event is always the same-device one, the
+Banana, for every pet ("if one side is burpmon, both get the banana",
+whatever the devices), and every pet in it ends at 80 g, the one that was
+much lower too ("they both went to 80g").
+
+A Random Feed's item is applied at once (owner, on the devices,
+2026-12-06: "it does apply the food effect for the main stat, but ... the
+meat event does not change weight"): its Hunger and Strength changes, never
+its weight (nor the injury rate, which the screen does not show), and it is
+also put in the inventory as before (the device keeps it in its feed menu).
 
 Who can link (``block_reason``): Baby II or later (the manual:
 幼年期2から通信可能; a Baby I refused, owner 2026-11-01), alive, not asleep,
@@ -63,6 +73,8 @@ OUTCOMES = ("fill_hunger", "fill_strength", "item", "egg", "nothing")
 MIN_STAGE = 2
 #: The weight a Burpmon passes on (constants.BURPMON_WEIGHT).
 BURPMON_WEIGHT = 80
+#: The stats a Random Feed's item changes at once, in the Event itself
+APPLIED_AT_ONCE = ("hunger", "strength")
 
 
 @dataclass
@@ -114,11 +126,6 @@ def group_reason(pets, module) -> Optional[str]:
     return None
 
 
-def pair_reason(pet_a, pet_b, module) -> Optional[str]:
-    """Why the two cannot link, or None."""
-    return group_reason([pet_a, pet_b], module)
-
-
 def link_reason(pet, module) -> Optional[str]:
     """Why *pet* cannot link with a real device, or None."""
     if pet is None:
@@ -158,12 +165,6 @@ def mode(pets, module, serial=None) -> str:
     if serial:
         return SERIAL
     return LOCAL if count >= 2 else OFFLINE
-
-
-def offered(pets, module) -> bool:
-    """Whether the Specials hub shows the Event: the module has it and one
-    of its pets is in the party (``mode`` says whether it can run)."""
-    return enabled(module) and bool(candidates(pets, module))
 
 
 #: The adapter scan is a USB enumeration: cached briefly, since the hub
@@ -208,10 +209,6 @@ def device_for_version(module, version):
             if device.get("device_version") is not None:
                 return int(device["device_version"])
     return version
-
-
-def is_cross(pet_a, pet_b, module) -> bool:
-    return device_version(pet_a, module) != device_version(pet_b, module)
 
 
 def group_cross(pets, module) -> bool:
@@ -353,6 +350,38 @@ def _count_received(pet, module, name):
         pet.item_uses = uses
 
 
+def apply_at_once(pet, module, name):
+    """The Event's own part of a Random Feed item *name*: its Hunger and
+    Strength changes (APPLIED_AT_ONCE), the item's main one and its extra
+    ones, never its weight. Returns whether anything changed."""
+    from utils.inventory_utils import get_item_by_name
+    item = get_item_by_name(getattr(module, "name", ""), name)
+    if item is None or getattr(item, "effect", "") != "status_change":
+        return False
+    from utils import item_effects
+    changes = [(getattr(item, "status", ""), getattr(item, "amount", 0))]
+    changes += [(row.get("status", ""), row.get("amount", 0)) for row in getattr(item, "extra_effects", None) or []
+                if row.get("effect") == "status_change"]
+    changed = False
+    for status, amount in changes:
+        if status in APPLIED_AT_ONCE and amount:
+            changed = item_effects.apply_status(pet, status, amount) or changed
+    return changed
+
+
+def receive_item(pet, module, name, log=None) -> bool:
+    """One of *module*'s item *name* received by *pet* over a link: into
+    the inventory, and counted now if it counts when received (an Event's
+    item; the Bomb of the Twin's D-VICE link). False when the module has no
+    such item."""
+    if _give_item(module, name):
+        _count_received(pet, module, name)
+        return True
+    if log:
+        log(f"[Event] {getattr(module, 'name', '?')} has no item {name}")
+    return False
+
+
 def _leave_one_time_eggs(module, key, pets):
     """Each pet's device leaves its egg of *key* for the next hatch, once:
     a second Event before then stocks nothing."""
@@ -394,7 +423,8 @@ def _make_sick(pet):
     return ailments.onset(pet, "sick")
 
 
-def _is_burpmon(pet, module):
+def is_burpmon(pet, module):
+    """Whether *pet* is a Burpmon (the module's 99 g effect, over 80 g)."""
     if getattr(module, "care_99g_effect", "") != "Burpmon":
         return False
     return bool(getattr(pet, "burpmon_active", False)) or \
@@ -402,7 +432,7 @@ def _is_burpmon(pet, module):
 
 
 def _make_burpmon(pet):
-    pet.weight = max(int(getattr(pet, "weight", 0) or 0), BURPMON_WEIGHT)
+    pet.weight = BURPMON_WEIGHT
     become = getattr(pet, "become_burpmon", None)
     if callable(become):
         become()
@@ -417,7 +447,7 @@ def apply(result, pets, module, log=None) -> EventResult:
     Twin) catches nothing: what the other device carries is not read."""
     pets = list(pets)
     sick_before = [ailments.doses(pet, "sick") > 0 for pet in pets]
-    burpmon_before = [_is_burpmon(pet, module) for pet in pets]
+    burpmon_before = [is_burpmon(pet, module) for pet in pets]
 
     for pet in pets:
         _pay(pet, module)
@@ -432,12 +462,9 @@ def apply(result, pets, module, log=None) -> EventResult:
                 pet.strength = max(int(getattr(pet, "strength", 0) or 0), _strength_cap(pet))
     elif result.outcome == "item":
         for pet, name in zip(pets, result.items):
-            if not name:
-                continue
-            if _give_item(module, name):
-                _count_received(pet, module, name)
-            elif log:
-                log(f"[Event] {getattr(module, 'name', '?')} has no item {name}")
+            if name:
+                receive_item(pet, module, name, log)
+                apply_at_once(pet, module, name)
     elif result.outcome == "egg":
         if not (result.unlock and _open_egg(module, result.unlock, pets)) and log:
             log(f"[Event] {getattr(module, 'name', '?')}: no unlock {result.unlock or '(none)'}")
@@ -450,7 +477,18 @@ def apply(result, pets, module, log=None) -> EventResult:
         if any(burpmon_before[k] for k in others) and not burpmon_before[index]:
             _make_burpmon(pet)
             result.burpmon.append(pet)
+    # With a Burpmon in it, every pet in the Event ends at 80 g.
+    if any(burpmon_before):
+        for pet in pets:
+            pet.weight = BURPMON_WEIGHT
     return result
+
+
+def table_cross(pets, module) -> bool:
+    """Which table the Event rolls on: the cross one for pets of different
+    devices, unless a Burpmon is among them (then the same-device one, the
+    Banana, for all)."""
+    return group_cross(pets, module) and not any(is_burpmon(pet, module) for pet in pets)
 
 
 def run(pets, module, rng=None, log=None) -> Optional[EventResult]:
@@ -461,7 +499,7 @@ def run(pets, module, rng=None, log=None) -> Optional[EventResult]:
         if log:
             log(f"[Event] Refused: {reason}")
         return None
-    result = roll(module, group_cross(pets, module), rng, count=len(pets))
+    result = roll(module, table_cross(pets, module), rng, count=len(pets))
     apply(result, pets, module, log)
     if log:
         items = f" {result.items}" if result.outcome == "item" else ""

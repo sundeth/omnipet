@@ -152,7 +152,7 @@ class ItemList(BaseList):
 
     def __init__(self, x, y, width, height, on_item_activated=None):
         """Initialize the item list with vertical orientation"""
-        super().__init__(x, y, width, height, orientation="vertical")
+        super().__init__(x, y, width, height)
         self.on_item_activated_callback = on_item_activated
         self.on_selection_changed_callback = None
         #: The amount block's width in 8 px steps (a shop's prices need more)
@@ -365,9 +365,6 @@ class ItemList(BaseList):
         if instant:
             self.scroll = self.scroll_target
 
-    def ensure_visible(self, index):
-        self._ensure_row_visible(index)
-
     def get_visible_item_count(self):
         return max(1, (self._size()[1] + self.ROW_GAP) // self._pitch())
 
@@ -474,17 +471,10 @@ class ItemList(BaseList):
         self.selected_index = self.active_index = index
         if self.manager:
             self.manager.keyboard_navigation_mode = True
-            self.manager.last_keyboard_action_time = pygame.time.get_ticks()
         self._ensure_row_visible(index)
         runtime_globals.game_sound.play("menu")
         self._chosen()
         return True
-
-    def select_previous(self):
-        self._move(-1)
-
-    def select_next(self):
-        self._move(1)
 
     def _use(self, index=None):
         """Use the selected item (A, the USE chip)."""
@@ -506,9 +496,6 @@ class ItemList(BaseList):
             elif not press.play(self.manager, chip, callback=use, sound="menu"):
                 pass                   # that chip's press is still showing: one use a press
         return True
-
-    def activate_current_item(self):
-        self._use()
 
     def scroll_by_items(self, count):
         """The wheel and the scrollbar: move the view *count* rows."""
@@ -1168,10 +1155,3 @@ class ItemList(BaseList):
         self._draw_art(scaled, placed, pygame.Rect(rows.x * unit, 0, rows.width * unit, height * unit))
         self.needs_redraw = False
         return scaled
-
-    # BaseList's own drawing is not used.
-    def _render_to_cache(self):
-        return self.render()
-
-    def _draw_items(self, surface):
-        pass

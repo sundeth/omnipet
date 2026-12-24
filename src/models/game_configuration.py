@@ -129,6 +129,9 @@ class GameConfiguration:
         # read through ui.fx_settings
         self.animated_backgrounds = True
         self.flashy_animations = True
+        # Pets of non-combat modules (module.json `non_combat`: the DinoKun)
+        # battle too (Settings, All Pets Fight; D15, owner 2026-12-17).
+        self.non_combat_battles = False
         
         # Input mappings (copy defaults, can be overridden by user)
         self.keyboard_map = dict(self.DEFAULT_KEYBOARD_MAP)
@@ -346,6 +349,7 @@ class GameConfiguration:
             "enable_old_sprites": self.enable_old_sprites,
             "animated_backgrounds": self.animated_backgrounds,
             "flashy_animations": self.flashy_animations,
+            "non_combat_battles": self.non_combat_battles,
             "keyboard_map": self.keyboard_map,
             "gpio_map": self.gpio_map,
             "joystick_map": self.joystick_map,
@@ -411,69 +415,6 @@ class GameConfiguration:
             if key is not None:
                 key_map[key] = action
         return key_map
-    
-    def get_reverse_keyboard_map(self) -> dict:
-        """Get reverse keyboard map for looking up keys by action.
-        Returns: {action_name: pygame_key_constant}
-        """
-        import pygame
-        reverse_map = {}
-        for action, key_str in self.keyboard_map.items():
-            key = getattr(pygame, key_str, None) if str(key_str).startswith("K_") else None
-            if key is not None:
-                reverse_map[action] = key
-        return reverse_map
-    
-    def reset_input_mappings(self, input_type: str = None):
-        """Reset input mappings to defaults.
-        
-        Args:
-            input_type: "keyboard", "gpio", "joystick", or None for all
-        """
-        if input_type is None or input_type == "keyboard":
-            self.keyboard_map = dict(self.DEFAULT_KEYBOARD_MAP)
-        if input_type is None or input_type == "gpio":
-            self.gpio_map = dict(self.DEFAULT_GPIO_MAP)
-        if input_type is None or input_type == "joystick":
-            self.joystick_map = dict(self.DEFAULT_JOYSTICK_MAP)
-        if input_type is None:
-            self.configured_input_type = None
-    
-    # Legacy property aliases for backward compatibility
-    @property
-    def FRAME_RATE(self) -> int:
-        """Legacy alias for frame_rate."""
-        return self.frame_rate
-    
-    @property
-    def MAX_PETS(self) -> int:
-        """Legacy alias for max_pets."""
-        return self.max_pets
-    
-    @property
-    def DEBUG_MODE(self) -> bool:
-        """Legacy alias for debug_mode."""
-        return self.debug_mode
-    
-    @property
-    def SHOW_FPS(self) -> bool:
-        """Legacy alias for show_fps."""
-        return self.show_fps
-    
-    @property
-    def DEBUG_FILE_LOGGING(self) -> bool:
-        """Legacy alias for debug_file_logging."""
-        return self.debug_file_logging
-    
-    @property
-    def DEBUG_BLIT_LOGGING(self) -> bool:
-        """Legacy alias for debug_blit_logging."""
-        return self.debug_blit_logging
-    
-    @property
-    def DEBUG_BATTLE_INFO(self) -> bool:
-        """Legacy alias for debug_battle_logging."""
-        return self.debug_battle_logging
     
     # Sound property for compatibility with game_globals.sound
     @property

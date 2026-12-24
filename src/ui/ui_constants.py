@@ -2,7 +2,6 @@ BLACK = (31,32,38)
 GREY = (162, 173, 193)
 
 PURPLE_DARK = (76, 46, 77)
-PURPLE_DARK_LINE = (30, 17, 30)
 PURPLE = (204, 82, 133)
 PURPLE_LIGHT = (255, 238, 217)
 
@@ -69,19 +68,11 @@ NAVY_DARK = (12, 22, 46)
 NAVY = (50, 90, 168)
 NAVY_LIGHT = (210, 222, 255)
 
-
-BATTLE_COLORS = {
-    "orange_dark": (226, 129, 69),
-    "orange_light": (247, 172, 37),
-    "blue_dark": (30, 82, 101),
-    "blue": (65, 79, 231),
-    "yellow": (245, 231, 109),
-    "green": (178, 249, 154),
-    "lime": (210, 224, 183),
-    "cyan": (38, 230, 233),
-    "pink": (230, 76, 233),
-    "red": (169, 81, 72)
-}
+# LILAC — the Care scene's (the DinoKun's spa, 2026-12-18): soap and bath
+# water, the one hue left between the eggs' VIOLET and Status's PURPLE
+LILAC_DARK = (66, 46, 90)
+LILAC = (176, 118, 222)
+LILAC_LIGHT = (244, 232, 255)
 
 # ===============================
 # Scene Color Theme Mapping
@@ -114,40 +105,3 @@ TEXT_FONT_SIZES = {1: 16, 2: 32, 3: 48, 4: 64}
 
 # Border sizes per scale level
 BORDER_SIZES = {1: 2, 2: 4, 3: 6, 4: 8}
-
-# Spacing values per scale level
-SPACING_VALUES = {1: 1, 2: 2, 3: 3, 4: 4}
-
-# Sprite scale mapping: UI scale -> sprite suffix to load
-# NEW SYSTEM: Always load _1 sprites and scale them with integer scaling
-# This simplifies asset management - only need one resolution per sprite
-SPRITE_SCALE_MAP = {1: 1, 2: 1, 3: 1, 4: 1}
-
-# List sizing constants for different component types
-# Fixed list components (like inventory) maintain fixed slot counts at different scales
-FIXED_LIST_SLOTS = {1: 4, 2: 6, 3: 8, 4: 10}
-
-# Adaptive list components (like pet selector) scale content to fit available space
-ADAPTIVE_LIST_MIN_SLOTS = {1: 1, 2: 1, 3: 1, 4: 1}
-ADAPTIVE_LIST_MAX_SLOTS = {1: 4, 2: 6, 3: 8, 4: 10}
-
-# Standardized size constraints for different component types
-HEXAGON_SIZE_LIMITS = {
-    "min_base": 24,  # Minimum size at 1x scale 
-    "max_base": 64,  # Maximum size at 1x scale
-    "scaling_type": "adaptive"  # adaptive = scales to fit content, fixed = uses scale multiplier
-}
-
-BUTTON_SIZE_CONSTRAINTS = {
-    "min_base": 32,
-    "max_base": 128,
-    "scaling_type": "fixed"
-}
-
-# ===============================
-# Unified Scaling Utility Functions
-# ===============================
-
-def get_border_size(ui_scale):
-    """Get border size for UI scale"""
-    return BORDER_SIZES.get(ui_scale, 2)

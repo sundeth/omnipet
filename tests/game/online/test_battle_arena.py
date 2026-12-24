@@ -114,6 +114,29 @@ class BattleArenaTests(unittest.TestCase):
         self.env.tap(game, rect.center)
         self.env.frames(game, frames)
 
+    def test_the_tab_looks_again_by_itself(self):
+        """A refresh that is due (the next attack day, a closing season)
+        happens while the tab stays open, and not before."""
+        game, tabs = self.tab()
+        data = tabs._arena_data
+        before = data.version
+        data._refresh_at = time.time() + 60
+        self.env.frames(game, 5)
+        self.assertEqual(data.version, before, "refreshed before its time")
+        data._refresh_at = time.time() - 1
+        self.assertTrue(self.until(game, lambda: data.version > before and not data._loading),
+                        "the tab never looked again")
+
+    def test_a_clock_ahead_does_not_ask_without_a_pause(self):
+        """No attacks left and a next day already past on this clock: the
+        next look waits."""
+        from scenes.battle_views.arena_data import ArenaData
+        data = ArenaData.__new__(ArenaData)
+        data._closing_team = None
+        data._team = {"daily_battles_remaining": 0, "next_attacks_at": "2020-01-01T00:00:00+00:00"}
+        data._schedule_refresh()
+        self.assertGreater(data._refresh_at, time.time() + 5)
+
     def my_team(self):
         return next(t for t in self.fake.teams.values() if t["owner"] == self.acc["id"])
 

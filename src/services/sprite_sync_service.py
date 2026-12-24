@@ -25,6 +25,7 @@ import requests
 from core import runtime_globals
 from utils.asset_utils import resolve_path
 from utils.sprite_utils import get_sprite_name
+from utils.vb_format import FORMAT as VB_FORMAT
 
 
 class SpriteSyncService:
@@ -32,6 +33,10 @@ class SpriteSyncService:
 
     # api format -> assets sub-folder (matches the sprite loading flow)
     FMT_FOLDER = {"color": "monsters", "dot": "monsters_dot", "hd": "monsters_hidef"}
+    # The Database's second HD sheet: a Vital Bracelet card's own frames
+    # (utils.vb_format), drawn before the `_dmc` one. A server that does not
+    # know it answers without it, and nothing is downloaded.
+    VB_FMT = "vb"
     # module sprite-format name -> api format
     FMT_FROM_FORMAT = {"Color": "color", "Dot": "dot", "HD": "hd"}
 
@@ -167,7 +172,11 @@ class SpriteSyncService:
             runtime_globals.game_console.log(f"[SpriteSync] cache write failed: {e}")
 
     def _module_formats(self, module):
-        """[(api_fmt, folder)] for the module's primary then secondary format."""
+        """[(api_fmt, folder)] for the module's primary then secondary format.
+        None for a module whose sets are not `_dmc` (the DinoKun's `_kun`):
+        the Database holds `_dmc` sheets only."""
+        if not str(getattr(module, "name_format", "$_dmc") or "$_dmc").endswith("_dmc"):
+            return []
         formats = []
         primary = getattr(module, "primary_sprite_format", "Color") or "Color"
         secondary = getattr(module, "secondary_sprite_format", "HD") or "HD"
@@ -175,7 +184,23 @@ class SpriteSyncService:
             api = self.FMT_FROM_FORMAT.get(fmt_name)
             if api and not any(api == f[0] for f in formats):
                 formats.append((api, self.FMT_FOLDER[api]))
+                # The Vital Bracelet modules carry their cards' own sets
+                if api == "hd" and not self._has_card_sets(module):
+                    formats.append((self.VB_FMT, self.FMT_FOLDER[api]))
         return formats
+
+    @staticmethod
+    def _has_card_sets(module):
+        folder = getattr(module, "folder_path", None)
+        try:
+            sets = os.listdir(resolve_path(os.path.join(folder, "monsters_hidef"))) if folder else []
+        except OSError:
+            return False
+        return any(name.endswith(VB_FORMAT.suffix + ".zip") for name in sets)
+
+    def _set_name(self, name, api_fmt, name_format):
+        """The name of *name*'s set of an api format, without ".zip"."""
+        return get_sprite_name(name, "$" + VB_FORMAT.suffix if api_fmt == self.VB_FMT else name_format)
 
     def _module_names(self, module):
         """Distinct pet + enemy names declared by the module."""
@@ -307,10 +332,10 @@ class SpriteSyncService:
         fp = {f[0]: [] for f in formats}
         for chunk in chunks:
             for api_fmt, folder in formats:
-                fp[api_fmt].append(self._local_chunk_hash(chunk, folder, name_format))
+                fp[api_fmt].append(self._local_chunk_hash(chunk, folder, api_fmt, name_format))
         return fp
 
-    def _local_chunk_hash(self, chunk, folder, name_format):
+    def _local_chunk_hash(self, chunk, folder, api_fmt, name_format):
         """md5 of sorted "<stem>:<size>" entries for the local asset files of a
         chunk, keyed by canonical stem and ordered by the server's filename —
         identical to the server's aggregate. None when no local files exist."""
@@ -322,13 +347,14 @@ class SpriteSyncService:
             stem = (rec.get("name_english") or "").replace(":", "_")
             if not stem or stem in by_stem:
                 continue
-            rel = os.path.join("assets", folder, get_sprite_name(name, name_format) + ".zip")
+            rel = os.path.join("assets", folder, self._set_name(name, api_fmt, name_format) + ".zip")
             abs_path = resolve_path(rel)
             if os.path.exists(abs_path):
                 by_stem[stem] = os.path.getsize(abs_path)
         if not by_stem:
             return None
-        stems = sorted(by_stem, key=lambda s: s + "_dmc.zip")
+        tail = f"{VB_FORMAT.suffix}.zip" if api_fmt == self.VB_FMT else "_dmc.zip"
+        stems = sorted(by_stem, key=lambda s: s + tail)
         joined = "\n".join(f"{s}:{by_stem[s]}" for s in stems)
         return hashlib.md5(joined.encode()).hexdigest()[:8]
 
@@ -364,7 +390,7 @@ class SpriteSyncService:
                 continue   # server has no global sheet for this digimon + format
 
             rel = os.path.join("assets", folder,
-                               get_sprite_name(name, name_format) + ".zip")
+                               self._set_name(name, api_fmt, name_format) + ".zip")
             abs_path = resolve_path(rel)
 
             local_hash = None

@@ -30,9 +30,12 @@ sys.path.insert(0, HERE)
 from paths import ROOT, SRC, temp_dir  # noqa: E402
 
 #: Named starting states (Env._apply_fixture).
-FIXTURES = ("default", "room", "sick", "empty", "boot", "replay", "online")
+FIXTURES = ("default", "room", "sick", "empty", "boot", "replay", "online", "mixed")
 #: (module, version) of the fixture party: one per sprite library.
 PARTY = [("DMC", 1), ("PENC", 1), ("IC", 1), ("VB", 1)]
+#: The `mixed` fixture's party: two Digimon, a Tamagotchi and a DinoKun
+#: (the `_chi` and `_kun` formats: the Care scene, their own minigames)
+MIXED_PARTY = PARTY[:2] + [("TAMA", 1), ("DINOKUN", 1)]
 SENTINEL = (255, 0, 254)
 FRAME_MS = 33
 #: reset(input_mode=GAMEPAD): keyboard mode with the buttons from a gamepad
@@ -174,9 +177,15 @@ class Env:
                  (the PvP battle scene plays it)
         online   (crawler only: tests/release/menu_crawl.start_fake_omninet)
                  the default party logged in to a fake Omninet server
+        mixed    two Digimon, a Tamagotchi and a DinoKun (MIXED_PARTY): the
+                 Care scene and the `_chi` / `_kun` minigames, which a
+                 Digimon party never opens (2026-12-22); a module missing
+                 from the build is left out
         """
         pets = self.gg.pet_list
-        if fixture == "room":
+        if fixture == "mixed":
+            self._party(MIXED_PARTY)
+        elif fixture == "room":
             del pets[3:]
         elif fixture == "sick":
             for pet, kind in zip(pets[:2], ("sick", "injury")):
@@ -186,7 +195,7 @@ class Env:
             del pets[:]
         elif fixture == "replay":
             self._arena_replay(seed=3)
-        elif fixture not in ("default", "boot", "online"):
+        elif fixture not in ("default", "boot", "online", "mixed"):
             raise ValueError(f"unknown fixture {fixture!r}")
         self.fixture_name = fixture
         from utils.pet_utils import refresh_pet_sizes
@@ -290,6 +299,9 @@ class Env:
             self.rg.game_message.messages = []
             self.rg.game_message.slide_queue = []
             self.rg.game_message.current_slide = None
+            # (the snapshot may hold shows another test of this process queued)
+            self.rg.evolution_shows = []
+            self.rg.away_evolutions = []
             self.rg.selected_pets = list(self.gg.pet_list[:1])
             if input_mode == GAMEPAD:
                 self.rg.INPUT_MODE = self.rg.KEYBOARD_MODE
@@ -351,6 +363,23 @@ class Env:
                 game.dispatch_input(("MOUSE_MOTION", {"pos": tuple(pos)}))
             return game.dispatch_input(("LCLICK", {"pos": tuple(pos)}))
 
+    def swipe(self, game, start, end, steps=4):
+        """A finger from *start* to *end*, as the input manager hands it on
+        (input_event): DRAG_START where it went down, DRAG_MOTION along the
+        way (one frame each), DRAG_END where it lifted; no click."""
+        start, end = tuple(start), tuple(end)
+        with quiet():
+            self.rg.game_input.mouse_position = start
+            game.dispatch_input(("DRAG_START", {"pos": start}))
+            pos = start
+            for i in range(1, steps + 1):
+                pos = (start[0] + (end[0] - start[0]) * i // steps, start[1] + (end[1] - start[1]) * i // steps)
+                self.rg.game_input.mouse_position = pos
+                distance = ((pos[0] - start[0]) ** 2 + (pos[1] - start[1]) ** 2) ** 0.5
+                game.dispatch_input(("DRAG_MOTION", {"pos": pos, "start_pos": start, "distance": distance}))
+                self.frames(game, 1)
+            return game.dispatch_input(("DRAG_END", {"pos": end, "start_pos": start}))
+
     def press(self, game, action):
         """A button (UP, DOWN, LEFT, RIGHT, A, B, START, SELECT) as the input
         manager hands it on: keyboard, joystick and GPIO all arrive like this."""
@@ -363,6 +392,59 @@ class Env:
 
     def error_logs(self, since=0):
         return [l for l in self.logs[since:] if any(m in l for m in ERROR_MARKERS)]
+
+
+def session_memory(packages=("scenes", "ui")):
+    """What the scenes remember for the session, as it is now, and a callable
+    that puts it back. Opt in with ``env.after_reset.append(session_memory())``
+    so that every reset meets the scenes as on a first visit: a crawler that
+    replays a path then reaches the same screen each time.
+
+    The reworked scenes keep class attributes for the session (UI rework
+    3.0: the Library's tab and settings row, the inventory's filter and item,
+    the battle's tab and each tab's tile, the adventure's journey and board,
+    the link line, Training's LOOP) and egg_board keeps a module ``_memory``.
+    Taken here: every dict, list or set, and every underscored scalar, that a
+    class of a *packages* module holds itself (not ALL_CAPS constants), and
+    module-level ``_memory`` / ``memory``. Every module of the packages is
+    imported first, so a view imported later in a replay is covered too.
+    """
+    import importlib
+    import inspect
+    import pkgutil
+    with quiet():
+        for name in packages:
+            try:
+                package = importlib.import_module(name)
+            except Exception:
+                continue
+            for info in pkgutil.walk_packages(package.__path__, name + "."):
+                try:
+                    importlib.import_module(info.name)
+                except Exception:
+                    pass
+    kept = []
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or mod_name.split(".")[0] not in packages:
+            continue
+        for attr in ("_memory", "memory"):
+            value = vars(mod).get(attr)
+            if isinstance(value, (dict, list, set)):
+                kept.append((mod, attr, copy.copy(value)))
+        for cls in list(vars(mod).values()):
+            if not inspect.isclass(cls) or cls.__module__ != mod_name:
+                continue
+            for attr, value in list(vars(cls).items()):
+                if attr.startswith("__") or attr.isupper():
+                    continue
+                if isinstance(value, (dict, list, set)) or (
+                        attr.startswith("_") and (value is None or isinstance(value, (bool, int, float, str, tuple)))):
+                    kept.append((cls, attr, copy.copy(value)))
+
+    def restore():
+        for owner, attr, value in kept:
+            setattr(owner, attr, copy.copy(value))
+    return restore
 
 
 def managers(scene):
@@ -396,14 +478,21 @@ def managers(scene):
 
 def press_pending(scene):
     """Whether an action is still waiting for its press to end (ui.press:
-    an effect with a callback in a UI manager the scene reaches, or the main
-    menu's own icon press): the screen it leads to is not there yet. A
+    an effect with a callback in a UI manager the scene reaches, the tile
+    grid's launch, or the main menu's own icon press): the screen it leads
+    to is not there yet. A
     settle that stops before it reads the old screen (the main menu's icons
     open their scene 12 frames after the input)."""
     from ui import press
     for mgr in managers(scene):
         if press.waiting(mgr):
             return True
+        # the tile grid's own press (MinigameGrid: flash and swell, then
+        # on_start), counted in `_launch` while it runs
+        for c in mgr.components:
+            launch = vars(c).get("_launch") if hasattr(c, "__dict__") else None
+            if getattr(c, "visible", True) and isinstance(launch, (int, float)) and launch >= 0:
+                return True
     seen, stack = set(), [(scene, 0)]
     while stack:
         obj, depth = stack.pop()

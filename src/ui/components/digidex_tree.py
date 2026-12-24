@@ -6,8 +6,7 @@ from core import runtime_globals
 from utils.pygame_utils import blit_with_shadow, get_font
 from utils.sprite_utils import load_pet_sprites
 from utils.module_utils import get_module
-import core.constants as constants
-from ui.ui_constants import BASE_RESOLUTION
+from utils import kun_format
 
 class DigidexTree(UIComponent):
     """Component that renders a tree view of evolutions and manages visible-sprite loading.
@@ -244,9 +243,6 @@ class DigidexTree(UIComponent):
             self.needs_tree_rebuild = False
 
     def handle_event(self, event):
-        # Debug logging
-        #runtime_globals.game_console.log(f"[DigidexTree] handle_event: {event}, visible={self.visible}")
-
         # Handle tuple-based events
         if not isinstance(event, tuple) or len(event) != 2:
             return False
@@ -374,27 +370,11 @@ class DigidexTree(UIComponent):
         if not self.tree_root or not self.tree_data:
             return
 
-        # Build stages
-        stages = {}
-        queue = [(self.tree_root.name, 0)]
-        visited = set()
-
-        while queue:
-            current, depth = queue.pop(0)
-            if current in visited:
-                continue
-            visited.add(current)
-            stages.setdefault(depth, []).append(current)
-            for child in self.tree_data.get(current, []):
-                queue.append((child, depth + 1))
-
         zoom = self.zoom
         sprite_size = max(1, int(round(self.sprite_size * zoom)))
         horizontal_spacing, vertical_spacing = self._spacing()
         pad = max(1, int(round(4 * runtime_globals.UI_SCALE * zoom)))
         edge = max(1, int(round(2 * runtime_globals.UI_SCALE * zoom)))
-
-        max_line_length = max(len(names) for names in stages.values())
 
         # Find actual min/max grid coordinates from tree_node_grid
         if not self.tree_node_grid:
@@ -477,10 +457,19 @@ class DigidexTree(UIComponent):
             # Background box
             sprite_rect = pygame.Rect(screen_x - pad, screen_y - pad, sprite_size + 2 * pad, sprite_size + 2 * pad)
             pygame.draw.rect(self.tree_surface, color, sprite_rect)
+            sx = screen_x
             if sprite.get_size() != (sprite_size, sprite_size):
-                # nearest neighbour: 48 px of 3x3 blocks comes out as whole 2x and 1x pixels
-                sprite = pygame.transform.scale(sprite, (sprite_size, sprite_size))
-            self.tree_surface.blit(sprite, (screen_x, screen_y))
+                w, h = sprite.get_size()
+                if w > h and pet and kun_format.is_kun(getattr(get_module(pet.module), "name_format", "")):
+                    # a `_kun` form up to 19 dots wide: the box's height, its own
+                    # width, centred on the box (never squeezed into the square)
+                    tw = max(1, round(w * sprite_size / h))
+                    sprite = pygame.transform.scale(sprite, (tw, sprite_size))
+                    sx = screen_x + (sprite_size - tw) // 2
+                else:
+                    # nearest neighbour: 48 px of 3x3 blocks comes out as whole 2x and 1x pixels
+                    sprite = pygame.transform.scale(sprite, (sprite_size, sprite_size))
+            self.tree_surface.blit(sprite, (sx, screen_y))
             pygame.draw.rect(self.tree_surface, color2, sprite_rect, edge)
 
             if pet and pet.known and self.zoom_index == 0:

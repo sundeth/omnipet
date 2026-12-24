@@ -12,7 +12,7 @@ any file system (it compares exact names from directory listings).
 
 Static checks (checklist UI-08, MOD-02):
   modules   for every modules/<NAME>/ with a module.json:
-            - the fixed files the game opens (monster.json, Flag.png, logo.png,
+            - the fixed files the game opens (monster.json, logo.png,
               BattleIcon.png, ...) and its sprite/art folders;
             - every monster and enemy sprite set, looked up as the game does
               (tests/support/sprites.py order: module folder, module zip,
@@ -57,11 +57,11 @@ except Exception:
 
 #: Files a module folder may hold that the game opens by a fixed name.
 FIXED_FILES = ["module.json", "monster.json", "battle.json", "item.json", "devices.json", "codes.json",
-               "shop.json", "quests.json", "events.json", "cards.json", "Flag.png", "logo.png", "BattleIcon.png",
+               "shop.json", "quests.json", "events.json", "cards.json", "logo.png", "BattleIcon.png",
                "device_icon.png"]
 #: Module sub-folders the game opens by a fixed name.
 FOLDERS = ["monsters", "monsters_dot", "monsters_hidef", "backgrounds", "items", "atk", "atk_crit",
-           "devices", "icons", "cards", "animations"]
+           "devices", "icons", "cards", "animations", "overrides", "music"]
 #: Folders searched for a file name a module JSON value names.
 ART_FOLDERS = ["", "items", "devices", "icons", "cards", "backgrounds", "animations"]
 FILE_VALUE = re.compile(r".+\.(png|jpe?g|bmp|gif|wav|ogg|mp3|zip|ttf|otf)$", re.I)
@@ -133,7 +133,10 @@ def sprite_choice(tree, fmt, module_rel, name):
     folder = sprites.FOLDERS[fmt]
     linux = windows = None
     for base in (f"{module_rel}/{folder}", f"assets/{folder}"):
-        for cand, kind in ((name, "dir"), (name + ".zip", "file")):
+        names = [name]
+        if fmt == "HD" and name.endswith("_dmc"):       # a card's own set goes first (utils.vb_format)
+            names = [name[:-len("_dmc")] + tail for tail in sprites.VB_FRAMES] + names
+        for cand, kind in [c for n in names for c in ((n, "dir"), (n + ".zip", "file"))]:
             rel = f"{base}/{cand}"
             state, actual = tree.lookup(rel)
             if state == "missing":

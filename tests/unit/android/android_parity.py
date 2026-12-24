@@ -58,11 +58,11 @@ QUIET = SimpleNamespace(log=lambda *a, **k: None, play=lambda *a, **k: None,
 
 
 def release_modules():
-    """RELEASE_MODULES from tests/release/module_audit.py, read without
+    """NEXT_RELEASE_MODULES (the release in the making) from tests/release/module_audit.py, read without
     importing it (that tool reconfigures stdout on import)."""
     tree = ast.parse((ROOT / 'tests' / 'release' / 'module_audit.py').read_text(encoding='utf-8'))
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == 'RELEASE_MODULES'
+        if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == 'NEXT_RELEASE_MODULES'
                                                 for t in node.targets):
             return list(ast.literal_eval(node.value))
     raise LookupError('RELEASE_MODULES not found in module_audit.py')
@@ -104,16 +104,14 @@ def cache_records(module):
 
 def load_module(name, cached=True):
     """The real GameModule for modules/<name>, or None when it is missing or
-    fails to load (modules/ is not in git; DW1 may be mid-build). The flag
-    sprite is not loaded: no display exists. *cached*: see `cache_records`;
-    False gives a separate, untouched instance."""
+    fails to load (modules/ is not in git; DW1 may be mid-build). *cached*:
+    see `cache_records`; False gives a separate, untouched instance."""
     key = (name, cached)
     if key not in _MODULE_CACHE:
         folder = MODULES_DIR / name
         module = None
         if (folder / 'module.json').is_file() and (folder / 'monster.json').is_file():
-            with patch.object(GameModule, 'load_sprites'), \
-                    patch.object(runtime_globals, 'game_console', QUIET):
+            with patch.object(runtime_globals, 'game_console', QUIET):
                 try:
                     module = GameModule(str(folder))
                     # A read-only cache GameModule fills on first use; warmed
@@ -342,8 +340,10 @@ class Foreground:
         for name, kind_of in PAIRED:
             stack.enter_context(patch.object(
                 GamePet, name, _fg_paired(self.rng, self.rolls, getattr(GamePet, name), kind_of)))
+        # A fresh room each run (the DinoKun's temperature, utils.room_temperature):
+        # one run's warm room must not start the next
         for key, value in (('pet_list', []), ('poop_list', []), ('unlocks', {}), ('traited', []),
-                           ('gcell_fragments', []), ('quests', []), ('friends', {})):
+                           ('gcell_fragments', []), ('quests', []), ('friends', {}), ('room', {})):
             stack.enter_context(patch.object(game_globals, key, value))
         config = game_globals.configuration
         stack.enter_context(patch.object(config, 'sleep_time', None))
@@ -412,7 +412,8 @@ class Foreground:
             unlocks=copy.deepcopy(game_globals.unlocks), traited=list(game_globals.traited),
             gcell_fragments=list(game_globals.gcell_fragments), quests=[], friends={},
             friend_event_pending=None, xai=3, xai_date=self.clock.local_now().date(),
-            event_time=60, event=None, sleep_time=None, wake_time=None, digidex=[])
+            event_time=60, event=None, sleep_time=None, wake_time=None, digidex=[],
+            room=copy.deepcopy(game_globals.room))
         state.update(extra)
         return state
 

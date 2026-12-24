@@ -73,7 +73,6 @@ class SceneSetup(BaseScene):
         self.temp_gpio_map = {}
         self.temp_joystick_map = {}
         self.input_wait_timer = 0
-        self.last_raw_input = None  # Store last detected raw input for mapping
         
         # Graphics test variables
         self.test_surface = None
@@ -89,7 +88,6 @@ class SceneSetup(BaseScene):
         self.test_message_timer = 0
         self.real_screen_width = 0
         self.real_screen_height = 0
-        self.graphics_accepted = None  # None = waiting, True = accepted, False = rejected
         
         # Game mode selector (created on demand)
         self.game_mode_selector = None
@@ -509,8 +507,8 @@ class SceneSetup(BaseScene):
         
         runtime_globals.game_console.log(f"[SceneSetup] Real screen: {self.real_screen_width}x{self.real_screen_height}")
         
-        # Load test sprite (JumboPoop1.png - 48x48)
-        sprite_path = "assets/pet/jumbo_poop1.png"
+        # Load test sprite (the Jumbo poop, 48x48)
+        sprite_path = "assets/pet/jumbo_poop_1.png"
         if os.path.exists(sprite_path):
             self.test_sprite = image_load(sprite_path)
             self.test_sprite_scaled = self.test_sprite.copy()
@@ -648,7 +646,6 @@ class SceneSetup(BaseScene):
             on_confirm=self._on_graphics_confirm,
             on_cancel=self._on_graphics_cancel,
         )
-        self.graphics_accepted = None
         self.test_message_timer = int(10 * game_globals.configuration.frame_rate)  # 10 seconds auto-accept
 
         runtime_globals.game_console.log(f"[SceneSetup] Graphics test complete. Multiplier: {self.test_current_multiplier:.2f}")
@@ -922,7 +919,7 @@ class SceneSetup(BaseScene):
         """Handle input events."""
         if not isinstance(event, tuple) or len(event) != 2:
             return False
-        event_type, event_data = event
+        event_type, _data = event
 
         # Welcome phase - START / B skip the entire setup; SELECT starts it;
         # A, a click or a tap press the buttons.
@@ -1060,7 +1057,6 @@ class SceneSetup(BaseScene):
             if self.detected_input_type != "keyboard":
                 self.detected_input_type = "keyboard"
                 self.update_labels("Keyboard detected", "Now press UP")
-                self.last_raw_input = None
                 self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
                 runtime_globals.game_console.log("[SceneSetup] Keyboard detected, waiting for UP")
                 return True
@@ -1086,7 +1082,6 @@ class SceneSetup(BaseScene):
                 if self.detected_input_type != "gpio":
                     self.detected_input_type = "gpio"
                     self.update_labels("GPIO detected", "Now press UP")
-                    self.last_raw_input = None
                     self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
                     runtime_globals.game_console.log("[SceneSetup] GPIO detected, waiting for UP")
                     return True
@@ -1108,7 +1103,6 @@ class SceneSetup(BaseScene):
             if self.detected_input_type != "joystick":
                 self._detect_pad(pygame_event)
                 self.update_labels("Joystick detected", "Now press UP")
-                self.last_raw_input = None
                 self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
                 runtime_globals.game_console.log("[SceneSetup] Joystick detected, waiting for UP")
                 return True

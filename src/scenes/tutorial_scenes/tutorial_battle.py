@@ -223,6 +223,13 @@ class TutorialBattle(SceneBattle):
         rect = view.card_rect(key) if view is not None and hasattr(view, "card_rect") else None
         return to_base(self.ui_manager, rect)
 
+    def get_tabs_rect(self):
+        """The tabs ADVENTURE | ARENA | LINK."""
+        tabs = getattr(self.current_view, "tabs", None)
+        if tabs is None or tabs.manager is None:
+            return (4, 26, 232, 24)
+        return to_base(self.ui_manager, tabs.rect)
+
     def get_adventure_button_rect(self):
         """The Tutorial's card on the ADVENTURE tab."""
         return self._card_base_rect(TUTORIAL_CARD) or (4, 97, 115, 62)

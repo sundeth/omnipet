@@ -51,7 +51,6 @@ works -- upstream leaves the real-time battle when one arrives.
 import importlib
 import json
 import queue
-import socket
 import threading
 import time
 
@@ -80,25 +79,6 @@ LOOP_TIMEOUT = 1.0
 #: The envelope key a request may use to name the battle format, in
 #: Omnipet's own spelling (`protocol_constants.BATTLE_FORMATS`).
 ENVELOPE_FORMAT_KEY = "battle_format"
-
-#: Host and port for the "is there internet" probe, matching the check the
-#: connect menu already uses for local WiFi.
-INTERNET_PROBE = ("8.8.8.8", 53)
-INTERNET_TIMEOUT = 2
-
-
-def internet_available(timeout=INTERNET_TIMEOUT):
-    """Whether a route to the internet exists.
-
-    Same probe the connect menu uses for the local WiFi option, so the two
-    availability checks cannot disagree about whether the network is up.
-    """
-    try:
-        socket.create_connection(INTERNET_PROBE, timeout=timeout).close()
-        return True
-    except OSError:
-        return False
-
 
 def credentials_available():
     """Whether a usable `secrets.json` is present.
@@ -164,11 +144,6 @@ class WiFiComService:
 
         self.state = STATE_OFFLINE
         self.last_error = None
-        #: Set by the worker when it publishes; read for the status line.
-        self.last_sent = None
-        #: The last ROM an app sent us, and what we answered with.
-        self.last_received = None
-        self.last_result = None
         #: How many ROMs the pet has answered this session.
         self.exchanges = 0
         #: The session: the pet a ROM is played against, the exact battle
@@ -308,7 +283,6 @@ class WiFiComService:
         self._listening = None
         played = executor.play(rom, self.pet, self.battle_format, self.charge)
         self.exchanges += 1
-        self.last_result = played.result
         self.publish(played.result)
         return played
 
@@ -331,7 +305,6 @@ class WiFiComService:
         from wificom import digirom, executor
         from wificom.dmcomm_shim import CommandError
 
-        self.last_received = command
         envelope_format, self._envelope_format = self._envelope_format, None
         # Whatever was loaded is replaced, as upstream replaces it.
         self._loaded = False
@@ -535,7 +508,6 @@ class WiFiComService:
 
     def _send(self, mqtt, output):
         mqtt.send_digirom_output(output)
-        self.last_sent = output
         runtime_globals.game_console.log(f"[WiFiCom] TX: {output}")
 
     def _flush_outbox(self, mqtt):

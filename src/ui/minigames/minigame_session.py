@@ -25,8 +25,6 @@ BattleEncounter uses, and it runs the same two phases a battle does:
 used by both.
 """
 
-import random
-
 import pygame
 
 from core import runtime_globals
@@ -135,11 +133,10 @@ def minigame_result(minigame: str, strength: int = 0, super_hits: int = 0,
 
     if minigame == "Count Bar":
         # A press count, and the Digimon Mini's grading of the row it throws:
-        # the shots' score, which depends on the Digimon's stage and attribute.
-        from battle.sim.battle_utils import get_dmm_grade, get_dmm_pattern
-        return get_dmm_grade(get_dmm_pattern(
-            strength, stage=getattr(pet, 'stage', None),
-            attribute=getattr(pet, 'attribute', None)))
+        # the shots' score, which depends on the Digimon's stage and attribute
+        # (on the Xros Mini, its rung).
+        from battle.sim.battle_utils import count_bar_pattern, get_dmm_grade
+        return get_dmm_grade(count_bar_pattern(strength, pet))
 
     if minigame == "Command":
         # The Digimon Twin's charge: the presses of one window give the shot
@@ -344,7 +341,7 @@ class MinigameSession:
             runtime_globals.game_console.log("[Minigame] No charge for this device")
             return
 
-        self.animated_sprite = AnimatedSprite(self.ui_manager)
+        self.animated_sprite = self._ready_player()
 
         # A minigame that owns its ready screen has to exist before the phase
         # draws, so it is built here rather than at the charge.
@@ -354,6 +351,19 @@ class MinigameSession:
             self.instance.set_phase("ready")
 
         runtime_globals.game_console.log(f"[Minigame] READY for '{self.minigame}'")
+
+    def _ready_player(self):
+        """READY's player: with Flashy Effects on, the device's own banner set
+        (battle.battle_theme by the pet's module, as a battle's READY), else
+        the game's sprite as before."""
+        from ui.fx_settings import flashy
+        if flashy():
+            from battle.battle_theme import theme_for
+            from ui.components.minigame_banners import MinigameBanners, load_set
+            banners = theme_for(getattr(self.pet, "module", None)).banners
+            if banners and load_set(banners):
+                return MinigameBanners(self.ui_manager, banners)
+        return AnimatedSprite(self.ui_manager)
 
     def _update_ready(self):
         """Hold READY for as long as its sound plays, then start the charge."""
@@ -429,6 +439,7 @@ class MinigameSession:
             # The Twin's call, window and pause: its own clock.
             from ui.minigames import twin_charge
             self.instance = twin_charge.TwinCharge(self.ui_manager)
+            self.instance.prompt = True       # its prompt and timer (Flashy Effects)
             self.instance.start(twin_charge.hyper_presses(self.pet) if self.pet is not None else None)
         elif name == "Count Match Classic":
             # Count Match Classic has no ready screen of its own, so it is

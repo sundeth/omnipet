@@ -13,14 +13,21 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from core import constants, pet_stats
 from models.event_clock import EventClock
 from services.android_pet_rules import AndroidPetRules
-from utils import ailments, care_rules, sleep_rules
+from utils import ailments, care_rules, discipline, education, lifespan_rules, need_meters, room_temperature, sleep_rules
 
 
 class OfflinePet(AndroidPetRules):
     def __init__(self, data, world):
         self.__dict__.update(copy.deepcopy(data))
-        # A checkpoint from before the sickness/injury split (GamePet.patch).
+        # A checkpoint from before the sickness/injury split (GamePet.patch),
+        # or from before Thirst and Happiness.
         ailments.migrate(self.__dict__)
+        need_meters.migrate(self.__dict__)
+        education.migrate(self.__dict__)
+        discipline.migrate(self.__dict__)
+        care_rules.migrate_life(self.__dict__)
+        ailments.migrate_health(self.__dict__)
+        lifespan_rules.migrate(self.__dict__)
         self.world = world
         self.removed = False
 
@@ -220,6 +227,8 @@ class OfflinePet(AndroidPetRules):
         today = self.world.now.date()
         if today > self._last_age_date:
             self.age += (today - self._last_age_date).days
+            # GamePet.update: an old pet grows more needy by the day
+            lifespan_rules.new_days(self, self.world.get_module(self.module), (today - self._last_age_date).days)
             self._last_age_date = today
         self._rt_last_minute += minutes
         minute_number = self._rt_last_minute  # evolution can reset the stored counter
@@ -229,11 +238,15 @@ class OfflinePet(AndroidPetRules):
             self.form_minutes = (getattr(self, 'form_minutes', 0) or 0) + minutes
             self.life_minutes = (getattr(self, 'life_minutes', 0) or 0) + minutes
             care_rules.update_baby_hour(self, self.world.get_module(self.module), minutes, self.world.now)
+            # GamePet.update: the room's temperature, moved by the first that feels it
+            room_temperature.minute(self, self.world.pet_list, self.world.get_module, self.world.room,
+                                    minutes, self.world.rng)
         # GamePet.update: the hour's Vital Values before the evolution check.
         if minute_number // 60 > (minute_number - minutes) // 60 and self.state not in ('nap', 'dead'):
             self.update_vital_values_gain()
         if self.state not in ('nap', 'dead'):
-            self._evol_minutes += minutes
+            if care_rules.evolution_counts(self, self.world.get_module(self.module)):
+                self._evol_minutes += minutes
             self.update_evolution()
             self.update_needs(minutes)
             self.update_pooping(minutes)
@@ -287,6 +300,9 @@ class OfflineWorld:
                 key, [] if key not in ('unlocks', 'friends', 'generations', 'event_progress') else {})))
         self.sleep_time = snapshot.get('sleep_time')
         self.wake_time = snapshot.get('wake_time')
+        self.non_combat_battles = bool(snapshot.get('non_combat_battles', False))
+        # The room's temperature and AC (utils.room_temperature)
+        self.room = room_temperature.ensure(copy.deepcopy(snapshot.get('room') or {}))
         self.xai = snapshot['xai']
         self.xai_date = snapshot['xai_date']
         self.event_time = snapshot.get('event_time')

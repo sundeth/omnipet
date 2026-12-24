@@ -26,6 +26,8 @@ REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 SRC = os.path.join(REPO_ROOT, "src")
 MODULES = os.path.join(REPO_ROOT, "modules")
+sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "support"))
+from paths import POC_MODULES  # noqa: E402
 for path in (SRC, REPO_ROOT):
     if path not in sys.path:
         sys.path.insert(0, path)
@@ -205,7 +207,8 @@ class SetDataParity(unittest.TestCase):
 
 
 def _module_files():
-    files = sorted(glob.glob(os.path.join(MODULES, "*", "module.json")))
+    files = sorted(f for f in glob.glob(os.path.join(MODULES, "*", "module.json"))
+                   if os.path.basename(os.path.dirname(f)) not in POC_MODULES)
     return files + [os.path.join(REPO_ROOT, "assets", "tutorial", "module.json")]
 
 

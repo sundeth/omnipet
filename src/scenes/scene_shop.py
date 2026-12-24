@@ -22,8 +22,6 @@ after a connection): there is no front behind it, and EXIT ends the visit. The o
 removed 2026-11-21 (backed up under utilities/backups/src/scenes/); what is
 left of its connect_views/ serves the Battle scene and this one's stock.
 """
-import pygame
-
 from core import game_globals, runtime_globals
 from scenes.base_scene import BaseScene
 from scenes.shop_views.stock import Stock

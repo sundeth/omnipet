@@ -17,8 +17,6 @@ class DiscordModule:
     
     def __init__(self):
         """Initialize Discord client."""
-        import json
-        import os
         import core.constants as constants
         
         # The relay is part of Omninet (its /api/v1/discord routes exist where
@@ -185,12 +183,6 @@ class DiscordModule:
             return None
         status, data = self._request("GET", f"/room/{self.current_room_id}/status")
         return data if status == 200 and isinstance(data, dict) else None
-
-    def send_room_data(self, data):
-        if not self.current_room_id:
-            return False
-        status, _ = self._request("POST", f"/room/{self.current_room_id}/data", data)
-        return status == 200
 
     def room_link(self, room_id, is_host):
         """A battle link through room *room_id* (battle.relay_link)."""

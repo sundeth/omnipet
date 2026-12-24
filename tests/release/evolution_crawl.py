@@ -77,7 +77,8 @@ PLAIN_STAGES = (5, 6, 7, 8, 9)
 
 #: Route criterion -> state variable (the pet attribute find_evolution reads).
 COUNTERS = {
-    "mistakes": "mistakes", "condition_hearts": "condition_hearts", "training": "effort",
+    "mistakes": "mistakes", "life_mistakes": "life_mistakes", "discipline_mistakes": "discipline_mistakes",
+    "condition_hearts": "condition_hearts", "training": "effort",
     "overfeed": "overfeed", "level": "level", "quests_completed": "quests_completed",
     "weight": "weight", "trophies": "trophies", "vital_values": "vital_values",
     "reliability": "reliability", "pvp": "pvp_battles", "sleep_disturbances": "sleep_disturbances",
@@ -148,6 +149,7 @@ class Ctx:
         self.areas = set(self.mod.adventure_areas)
         self.tags = {t for m in self.mod.monsters for t in (m.get("tags") or [])}
         self.items = self.mod.item_names
+        self.diet_groups = self.mod.diet_groups
         self.has_quests = bool(self.mod.quests)
 
 
@@ -222,6 +224,8 @@ def legal(key, form, ctx, route=None):
         if 0 < ctx.death_mistakes < UNBOUNDED:
             return 0, ctx.death_mistakes - 1
         return 0, UNBOUNDED
+    if key == "discipline_mistakes" and "discipline" not in ctx.visible:
+        raise Impossible("the module has no Discipline (visible_stats)")
     if key == "condition_hearts":
         if not ctx.use_condition_hearts:
             raise Impossible("the module counts mistakes, not condition hearts")
@@ -283,7 +287,7 @@ def neutral(form, ctx):
     """A form's state on arrival: the counters a fresh pet has."""
     hearts = int(form.get("condition_hearts") or 0)
     return {
-        "mistakes": 0, "condition_hearts": hearts, "effort": 0, "overfeed": 0, "level": 1,
+        "mistakes": 0, "life_mistakes": 0, "discipline_mistakes": 0, "condition_hearts": hearts, "effort": 0, "overfeed": 0, "level": 1,
         "quests_completed": 0, "weight": max(int(form.get("min_weight") or 0), 1),
         "trophies": 0, "vital_values": 0, "reliability": 15 if "reliability" in ctx.visible else 0,
         "pvp_battles": 0, "sleep_disturbances": 0, "battles": 0, "win": 0, "totalBattles": 0,
@@ -291,6 +295,7 @@ def neutral(form, ctx):
         "kills5": 0, "kills6": 0, "kills7": 0, "kills8": 0, "kills9": 0,
         "gcell_points": 0, "special_encounter": False, "gcell_fragment": False, "dna": [],
         "item_uses": {}, "tag_defeats": {}, "unlocks": set(), "clock": None, "asleep": False,
+        "diet_counts": {}, "total_diet_counts": {},
     }
 
 
@@ -315,7 +320,7 @@ class Bench:
 
     def apply(self, pet, state):
         from core import game_globals
-        for key in ("mistakes", "condition_hearts", "effort", "overfeed", "level", "quests_completed",
+        for key in ("mistakes", "life_mistakes", "discipline_mistakes", "condition_hearts", "effort", "overfeed", "level", "quests_completed",
                     "weight", "trophies", "vital_values", "reliability", "pvp_battles",
                     "sleep_disturbances", "battles", "win", "totalBattles", "totalWin",
                     "form_minutes", "virus", "gcell_points", "special_encounter", "gcell_fragment"):
@@ -323,6 +328,8 @@ class Bench:
         pet.dna = list(state["dna"])
         pet.item_uses = dict(state["item_uses"])
         pet.tag_defeats = dict(state["tag_defeats"])
+        pet.diet_counts = dict(state.get("diet_counts") or {})
+        pet.total_diet_counts = dict(state.get("total_diet_counts") or {})
         pet.area = int(state.get("area") or 0)
         kills = [0] * 11
         for level in PLAIN_STAGES:
@@ -331,6 +338,11 @@ class Bench:
         # Fed, strong, healthy and due: nothing but the route holds it back.
         pet.hunger = max(1, int(getattr(pet, "stomach", 0) or 4))
         pet.strength = max(4, int(getattr(pet, "stomach", 0) or 4))
+        # The need meters (utils.need_meters: Thirst, Happiness) full.
+        from utils import need_meters
+        from utils.module_utils import get_module
+        for meter in need_meters.METERS:
+            setattr(pet, meter, need_meters.cap(get_module(pet.module), meter))
         pet.sick = pet.injury = 0
         pet.dying = False
         pet.evolution_failed = False
@@ -458,6 +470,16 @@ def requirements(route, form, ctx, state):
             state["tag_defeats"] = {value: amount[0]}
         elif key == "time_range":
             state["clock"] = clock_in(value)
+        elif key in ("diet", "total_diet"):
+            meals = diet_meals(value, ctx)
+            if key == "diet":
+                state["diet_counts"] = meals
+                life = dict(state.get("total_diet_counts") or {})
+                for group, count in meals.items():
+                    life[group] = max(life.get(group, 0), count)
+                state["total_diet_counts"] = life
+            else:
+                state["total_diet_counts"] = meals
         elif key in ("item",):
             continue
         else:
@@ -467,6 +489,25 @@ def requirements(route, form, ctx, state):
 
 class NotTested(Exception):
     pass
+
+
+def diet_meals(pairs, ctx):
+    """Meals by group that meet a route's diet pairs (utils.evolution_rules.
+    diet_met): each group its percent in meals, so the shares hold when they
+    add up to 100 or less. Raises Impossible for a group no meal counts in
+    or shares over 100."""
+    meals = {}
+    for group, percent in pairs or ():
+        group, percent = int(group), int(percent)
+        if group not in ctx.diet_groups:
+            raise Impossible(f"no item eaten counts in diet group {group}")
+        if percent > 0:
+            meals[group] = meals.get(group, 0) + percent
+    if sum(meals.values()) > 100:
+        raise Impossible(f"diet shares add up to {sum(meals.values())}%")
+    if not meals and pairs:
+        meals[int(pairs[0][0])] = 1
+    return meals
 
 
 def clock_in(time_range):
@@ -791,7 +832,10 @@ def _box(route, form, ctx):
     cannot vary (the route is then left out of it)."""
     out = {}
     for key, value in route.items():
-        if key in ROUTE_ONLY or key in ("time_range", "dna", "digisoul_dna", "item", "item_amount"):
+        if key in ROUTE_ONLY or key in ("time_range", "dna", "digisoul_dna", "item", "item_amount",
+                                        "diet", "total_diet"):
+            # Not varied: a fresh form has eaten nothing grouped, which
+            # meets no diet route (the game has the last word).
             continue
         if key in COUNTERS or key in RATIOS or key.startswith("stage-"):
             lo, hi = _range(value)
@@ -1010,7 +1054,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "tmp", "release-reports", "evolutions"))
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
-    names = args.modules or audit.RELEASE_MODULES
+    names = args.modules or audit.NEXT_RELEASE_MODULES
     rows = crawl(names, args.quiet)
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "evolution_crawl.json"), "w", encoding="utf-8") as fh:

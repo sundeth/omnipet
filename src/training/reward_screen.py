@@ -26,6 +26,7 @@ from ui.fx_settings import flashy
 from ui.ui_constants import TEXT_FONT
 from utils.asset_utils import base_font
 from utils.pygame_utils import blit_with_cache
+from utils.sprite_utils import slot_pos
 
 GOLD_TONES = ((255, 255, 255), (255, 232, 130), (236, 176, 44))
 GOLD_OUTLINE = (70, 34, 0)
@@ -216,7 +217,7 @@ class RewardScreen:
                 sprite = (frames.get(PetFrame.HAPPY) if cheer else None) or frames.get(PetFrame.IDLE1)
                 if sprite is not None:
                     training.fx.shadow(surface, x + size // 2, y + size + s, int(size * 0.6))
-                    blit_with_cache(surface, sprite, (x, y))
+                    blit_with_cache(surface, sprite, slot_pos(sprite, (x, y), (size, size)))
                 x += size + gap
 
         # A count that just got there bursts in gold

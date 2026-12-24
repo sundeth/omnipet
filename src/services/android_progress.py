@@ -10,7 +10,6 @@ import random
 import threading
 import time
 import uuid
-from datetime import datetime
 
 from core import game_globals as game, runtime_globals as runtime, constants
 from services.android_offline import OfflineWorld, event_from_data
@@ -74,7 +73,7 @@ def snapshot(meta, monotonic_time=None, restored=False):
     at = meta['clock']['wall']
     data = {k: copy.deepcopy(getattr(game, k)) for k in (
         'unlocks', 'traited', 'generations', 'gcell_fragments', 'quests', 'friends',
-        'event_progress', 'friend_event_pending', 'xai', 'xai_date', 'event_time', 'event')}
+        'event_progress', 'friend_event_pending', 'xai', 'xai_date', 'event_time', 'event', 'room')}
     data.update(at=at, generation=meta['generation'], rng=meta['rng'],
                 zone=meta.get('zone'), utc_offset=meta.get('utc_offset', 0),
                 event_until=at + meta.get('event_remaining', 60),
@@ -83,6 +82,7 @@ def snapshot(meta, monotonic_time=None, restored=False):
                 # The Settings override lives on the configuration.
                 sleep_time=getattr(getattr(game, 'configuration', None), 'sleep_time', None),
                 wake_time=getattr(getattr(game, 'configuration', None), 'wake_time', None),
+                non_combat_battles=bool(getattr(getattr(game, 'configuration', None), 'non_combat_battles', False)),
                 digidex=copy.deepcopy(meta.get('digidex_pending', load_digidex())))
     return data
 
@@ -351,7 +351,7 @@ def apply_world(world, monotonic_time=None):
         poop.patch()
         game.poop_list.append(poop)
     for key in ('unlocks', 'traited', 'generations', 'gcell_fragments', 'quests', 'friend_event_pending',
-                'xai', 'xai_date', 'event_time'):
+                'xai', 'xai_date', 'event_time', 'room'):
         setattr(game, key, copy.deepcopy(getattr(world, key)))
     # Offline arrivals are represented by native claims, never replayed in bulk.
     game.event = world.event if world.event is world.initial_event else None
@@ -389,7 +389,7 @@ def away_evolutions(world, before, pets):
     adds the old form to the pet's history; the world's evolution effects
     (``generation:android_id:...``) give the order across pets. A hatching
     is left out, as in the open game."""
-    from utils.evolution_shows import party_slot, record, route_between, route_show
+    from utils.evolution_shows import party_slot, record, release_partner, route_between, route_show
     steps = {}
     for pet in pets:
         name, count = before.get(pet.android_id, (None, None))
@@ -419,10 +419,14 @@ def away_evolutions(world, before, pets):
         # The route it most likely took says how it is shown (its cutscene);
         # the DigiSoul it was fed is gone with the evolution.
         route = route_between(module, old_name, new_name, pet.version)
-        kind, style, music = route_show(route, 'evolution', pet.module)
+        # The old form's routes: its death route is a DigiXros's release
+        # when it holds one (the Mini Xros Wars), with the material given back
+        old = ((module.get_monster(old_name, pet.version) or module.find_monster(old_name)) if module else None) or {}
+        kind, style, music = route_show(route, 'evolution', pet.module, routes=old.get('evolve'))
+        partner = release_partner(pet.module, new_name, old_name, pet.version) if kind == 'release' else None
         show = record(kind, pet.module, old_name, new_name, stage(module, new_name, pet.version),
-                      style=style, music=music)
-        if style == 'death':
+                      partner=partner, style=style, music=music)
+        if style == 'death' or kind == 'release':
             show['pet'] = party_slot(pet)
         out.append(show)
     return out

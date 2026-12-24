@@ -48,6 +48,9 @@ MODULE_THEMES = {
     "D-3": "PENC", "PENGZ": "PENC",
     "PEN20": "PENOG", "PENPROG": "PENOG",
     "VB": "VBE", "VH": "VBE",
+    # The Mini Xros Wars' battle screens and sounds are the Mini's
+    # (utilities/XWM/ui: the same battle, OK, WIN and LOSE screens).
+    "XWM": "DMM",
 }
 
 

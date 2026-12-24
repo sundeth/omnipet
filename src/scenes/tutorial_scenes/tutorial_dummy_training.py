@@ -9,7 +9,6 @@ import pygame
 from training.dummy_training import DummyTraining
 from core import runtime_globals
 from battle import combat_constants
-import core.constants as constants
 
 
 class TutorialDummyTraining(DummyTraining):
@@ -23,7 +22,6 @@ class TutorialDummyTraining(DummyTraining):
         super().__init__(ui_manager)
         self.tutorial_mode = tutorial_mode
         self.target_strength = target_strength
-        self._charge_started = False
         self.on_charge_complete_callback = None
         self.on_leave_callback = None
         runtime_globals.game_console.log(f"[TutorialDummyTraining] Created with tutorial_mode={tutorial_mode}, target={target_strength}")

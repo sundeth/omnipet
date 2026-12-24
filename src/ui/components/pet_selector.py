@@ -105,6 +105,9 @@ class PetSelector(UIComponent):
         self.excluded_pets = []
         #: index -> the hearts under that pet ("full"/"half"/"empty"), or None
         self.hearts = {}
+        #: index -> that pet's own pictures of the hearts' meter ({"full",
+        #: "half", "empty"}: utils.art_overrides.meter_art), drawn for hearts
+        self.heart_art = {}
         #: index -> a gauge under that pet instead of hearts: its fill 0..1
         #: (training's Reliability)
         self.gauges = {}
@@ -160,8 +163,6 @@ class PetSelector(UIComponent):
         self.base_border_width = 2  # Base border width
 
         # Scaled visual settings (set in on_manager_set)
-        self.cell_size = self.base_cell_size
-        self.cell_padding = self.base_cell_padding
         self.border_width = self.base_border_width
 
         # State
@@ -281,13 +282,17 @@ class PetSelector(UIComponent):
             self.press("mode")
         self.needs_redraw = True
 
-    def set_hearts(self, hearts):
+    def set_hearts(self, hearts, art=None):
         """Hearts to draw under the pets: {index: ["full", "half", "empty",
         ...]} (None or missing for none; "full+1"...: a round past the last
-        heart, ui.hearts). Animated, new hearts appear one by one."""
+        heart, ui.hearts). *art*: {index: the meter's own pictures} for the
+        pets whose module has them (the DinoKun's bowls and glasses).
+        Animated, new hearts appear one by one."""
         hearts = {i: list(h) for i, h in (hearts or {}).items() if h}
-        if hearts != self.hearts:
+        art = {i: a for i, a in (art or {}).items() if a}
+        if hearts != self.hearts or art != self.heart_art:
             self.hearts = hearts
+            self.heart_art = art
             if self.animate:
                 self._hearts_reveal = 0
             self.needs_redraw = True
@@ -592,10 +597,6 @@ class PetSelector(UIComponent):
             self.armor_mode = enabled
             self.needs_redraw = True
 
-    def is_armor_mode(self):
-        """Check if armor mode is enabled"""
-        return self.armor_mode
-
     def get_pet_theme_colors(self, pet_index, theme_name=None):
         """Get theme colors for a specific pet"""
         if not self.manager:
@@ -650,8 +651,6 @@ class PetSelector(UIComponent):
         """Called when component is added to UI manager"""
         # Scale visual settings based on UI scale
         if self.manager:
-            self.cell_size = self.manager.scale_value(self.base_cell_size)
-            self.cell_padding = self.manager.scale_value(self.base_cell_padding)
             self.border_width = self.manager.scale_value(self.base_border_width)
 
         self.update_colors_from_theme()
@@ -938,7 +937,16 @@ class PetSelector(UIComponent):
         base_key = (id(surface), box, 255)
         base = self._sprite_cache.get(base_key)
         if base is None or base[0] is not surface:
-            fitted = pixel_art.fit_whole(pixel_art.native_pixels(surface), box)
+            native = pixel_art.native_pixels(surface)
+            w, h = native.get_size()
+            if (self.pet_scale and box == self.ART_SIZE * self.pet_scale
+                    and h <= self.ART_SIZE < w <= self.ART_SIZE + 4):
+                # A form a few dots wider than the 16 x 16 art (the
+                # DinoKun's 19 x 16 `_kun` sets) at pet_scale like the rest,
+                # not at 1x (2026-12-18, the Care scene)
+                fitted = pixel_art.upscale(native, self.pet_scale)
+            else:
+                fitted = pixel_art.fit_whole(native, box)
             base = (surface, fitted)
             self._sprite_cache[base_key] = base
         sprite = base[1]
@@ -997,7 +1005,8 @@ class PetSelector(UIComponent):
         if not fill:
             return
         size = self.HEART_SIZE
-        sprites = _hearts(size)
+        art = self.heart_art.get(index)
+        sprites = {k: pixel_art.native_pixels(p) for k, p in art.items()} if art else _hearts(size)
         shown = len(fill) if self._hearts_reveal >= 8 else min(len(fill), self._hearts_reveal // 2)
         x = center_x - (size * len(fill)) // 2
         for j, kind in enumerate(fill[:shown]):
@@ -1212,12 +1221,6 @@ class PetSelector(UIComponent):
     def get_selected_pets(self):
         """Get list of currently selected pets"""
         return [self.pets[i] for i in self._selected_pets if i < len(self.pets)]
-
-    def clear_selection(self):
-        """Clear all selections"""
-        if self._selected_pets:
-            self._selected_pets = []
-            self.needs_redraw = True
 
     def on_focus_gained(self):
         """Called when component gains focus"""

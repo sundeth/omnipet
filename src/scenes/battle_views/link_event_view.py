@@ -263,7 +263,7 @@ class EventLinkView(CoreScreen):
 
     # ------------------------------------------------------------ the core's state
     def _adapters(self):
-        """The adapters to pick from (the core's menu is open), else []."""
+        """The adapters to pick from (the core offers several), else []."""
         if self.core.device_menu is None:
             return []
         return [desc for _port, desc in self.core.discovered_devices][:4]

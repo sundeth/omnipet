@@ -33,14 +33,12 @@ class GameBattle:
         self.team2_max_hp = [0] * len(team2)
 
         self.team1_total_hp = self.get_hp(team1, self.team1_hp, hp_buff)
-        self.team1_max_total_hp = self.team1_total_hp  # Store max HP for team1
         self.team1_max_hp = [hp for hp in self.team1_hp]  # Max HP with buff
         self.team2_total_hp = self.get_hp(team2, self.team2_hp)
         if len(team2) == 1 and len(team1) > 1:
             # Boss Fight scalling
             self.team2_total_hp *= len(team1)
             self.team2_hp[0] = self.team2_total_hp
-        self.team2_max_total_hp = self.team2_total_hp  # Store max HP for team2
         self.team2_max_hp = [hp for hp in self.team2_hp]
 
         self.turns = [1] * self.lanes  # Track turns for each lane

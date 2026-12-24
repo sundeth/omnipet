@@ -19,7 +19,6 @@ import pygame  # noqa: E402
 
 from core import constants  # noqa: E402
 from models.game_pet import GamePet  # noqa: E402
-from ui.status_fields import digisoul_below_flags_available  # noqa: E402
 from ui.components.digisoul_icon import (  # noqa: E402
     load_digisoul_sprite,
     normalize_digisoul,
@@ -76,18 +75,6 @@ class DigiSoulStatusTests(unittest.TestCase):
             "digisoul": "Dragon",
         })
         self.assertEqual(pet.digisoul, "Dragon")
-
-    def test_below_flags_slot_is_used_only_when_free(self):
-        self.assertTrue(digisoul_below_flags_available(
-            ["Age", "Weight", "DP", "Power", "Digisoul"]))
-        for stat in ("Level", "Experience", "Trophies", "Vital Values"):
-            with self.subTest(stat=stat):
-                self.assertFalse(digisoul_below_flags_available(
-                    ["Digisoul", stat]))
-        self.assertFalse(digisoul_below_flags_available(
-            ["Digisoul", "Mistakes/Condition Hearts"], True))
-        self.assertTrue(digisoul_below_flags_available(
-            ["Digisoul", "Mistakes/Condition Hearts"], False))
 
 
 if __name__ == "__main__":

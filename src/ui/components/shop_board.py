@@ -176,7 +176,6 @@ class Panel:
         self.board = board
         self.i = 0
         self.t0 = board.t
-        self.press_t = -9.0
 
     def buttons(self):
         return []
@@ -198,13 +197,11 @@ class Panel:
             self.i = (self.i + (1 if event_type == "RIGHT" else -1)) % len(buttons)
             runtime_globals.game_sound.play("menu")
         elif event_type in ("A", "ENTER"):
-            self.press_t = self.board.t
             return self.choose(buttons[self.i][0])
         return True
 
     def click(self, index):
         self.i = index
-        self.press_t = self.board.t
         if not self.choose(self.buttons()[index][0]):
             self.board.close_panel()
 
@@ -367,10 +364,10 @@ class ShopBoard(UIComponent):
         self.zone = "list"              # inside a shop: "tabs" or "list"
         self.idx = {}
         self.widths = []
-        self.sec_t, self.sec_d = -9.0, 0
+        self.sec_t = -9.0
         self.tops = {}                  # a shelf's first row showing
         self.list_y = None              # the list's scroll, 1x pixels (None: not placed yet)
-        self.press_t = self.nope_t = -9.0
+        self.nope_t = -9.0
         self.panel = None
         self.cursor = kit.Cursor()
         self.hits = []
@@ -503,8 +500,7 @@ class ShopBoard(UIComponent):
             self.secs = next(shelves for _module, shelves in self.stock.devices if door in shelves)
             self.sec = self.secs.index(door)
         self.place, self.zone = "shop", "list"
-        self.sec_t, self.sec_d = self.t, 0
-        self.press_t = self.t
+        self.sec_t = self.t
         self.widths = [float(self.narrow)] * len(self.secs)
         self.widths[self.sec] = float(self.wide())
         self.list_y = None
@@ -572,7 +568,6 @@ class ShopBoard(UIComponent):
     def open_shelf(self, index):
         if index == self.sec:
             return
-        self.sec_d = 1 if index > self.sec else -1
         self.sec = index
         self.sec_t = self.t
         self.list_y = None
@@ -615,7 +610,6 @@ class ShopBoard(UIComponent):
         good = self.good
         if good is None:
             return self.nope()
-        self.press_t = self.t
         self.busy()
         if shelf.asks(good):
             self.panel = Confirm(self, good)
@@ -658,7 +652,7 @@ class ShopBoard(UIComponent):
             return f"{shelf.name}: nothing on sale"
         if good.busy:
             return f"{good.name}: {good.busy}"
-        if good.state == "closed" and good.why:
+        if good.state in ("closed", "owned") and good.why:
             return f"{good.name}: {good.why}"
         return f"{good.name}: {good.description}" if good.description else good.name
 
@@ -1031,6 +1025,12 @@ class ShopBoard(UIComponent):
 
     def _click_tab(self, index):
         self.zone = "list"
+        if index == self.sec:
+            # The shelf already open: answered with "cancel", as the
+            # Library's open tab is (the press took the game's own sound,
+            # and open_shelf has nothing to do)
+            self.sound("cancel")
+            return
         self.open_shelf(index)
 
     def _click_row(self, index):

@@ -151,8 +151,9 @@ class _PixelFont(pygame.font.Font):
     #: What replaces a character the font draws as its missing-glyph box
     #: (DigimonBasic, the title font, has no ' ` [ ] |: a team called
     #: "Tamer's Team" showed "TAMER[box]S TEAM"). Characters the font has
-    #: are never touched.
-    SUBSTITUTES = {"'": "", "`": "", "[": "(", "]": ")", "|": "/"}
+    #: are never touched. The full-width colon is digimon.net's, in the
+    #: Digimon Database's Apollomon\uff1aWhispered (none of the fonts has it).
+    SUBSTITUTES = {"'": "", "`": "", "[": "(", "]": ")", "|": "/", "\uff1a": ":"}
 
     def __init__(self, path, size, scale=1):
         super().__init__(path, size)

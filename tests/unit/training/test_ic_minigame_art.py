@@ -29,7 +29,7 @@ SIZES = {
     os.path.join("minigames", "ic", "digits.png"): (129, 15),
 }
 #: A game's art folder by its files' prefix (assets/minigames/<game>/)
-GAMES = ("poop_dodge", "shuffle", "building", "digi_whack", "digi_mash", "gotcha")
+GAMES = ("poop_dodge", "shuffle", "building", "digi_whack", "digi_mash", "gotcha", "digi_press")
 #: The full screens: Combat_<Name> -> assets/ui/combat/<file>
 SCREENS = {"ShuffleTitle1": "shuffle_title1", "ShuffleTitle2": "shuffle_title2",
            "ShuffleSelect1": "shuffle_select1", "ShuffleSelect2": "shuffle_select2",
@@ -94,6 +94,9 @@ class ArtTests(unittest.TestCase):
                  "digi_mash_digits.png", "digi_mash_puwamon.png", "digi_mash_falcomon.png",
                  "digi_mash_peckmon.png", "digi_mash_chirinmon.png", "digi_mash_metalgarurumon.png",
                  "gotcha_chuumon.png", "gotcha_trap.png", "gotcha_arrow.png"]
+        names += [f"digi_press_{part}.png" for part in
+                  ("housing", "head", "shaft", "skull_1", "skull_1_flat", "skull_2", "skull_2_flat",
+                   "botamon", "botamon_flat")]
         paths = [art(name) for name in names] + [screen(n) for n in SCREENS]
         for path in paths:
             name = os.path.relpath(path, ASSETS)
@@ -158,7 +161,7 @@ class ArtTests(unittest.TestCase):
         """Owner, 2026-11-11: "shuffle still plays non ic ready", "building
         smash also plays non ic sounds": their keys, shot and SELECT! are the
         iC's own."""
-        for name in ("building_smash", "digi_whack", "gotcha", "shuffle"):
+        for name in ("building_smash", "digi_whack", "gotcha", "shuffle", "digi_press"):
             with open(os.path.join(REPO_ROOT, "src", "training", name + ".py"), encoding="utf-8") as fh:
                 source = fh.read()
             for game_sound in ('"menu"', '"attack"', '"attack_hit"', '"training_ready"'):

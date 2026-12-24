@@ -40,7 +40,8 @@ def stat_hearts(pet, stat, layered=False):
     meter = pet_stats.heart_meter(
         stat, getattr(pet, stat, 0), getattr(pet, "stomach", 4), _visible_stats(pet),
         getattr(module, "care_fixed_4_hearts", True) if module else True,
-        getattr(module, "strength_max", 0) if module else 0)
+        getattr(module, "strength_max", 0) if module else 0,
+        getattr(module, f"care_{stat}_max", 0) if module else 0)
     if not meter or not meter[1]:
         return None
     if layered and stat == "hunger" and pet_stats.shows_stomach(_visible_stats(pet)):
@@ -173,19 +174,6 @@ def get_battle_continue_targets():
     """
     return _fielded([pet for pet in get_selected_pets() if pet.can_continue_battle()])
 
-def can_battle_wificom(pet):
-    """Whether *pet* can be put on the wire as a WiFiCom.
-
-    The same as a DCom battle: the player chooses the line on the WiFiCom
-    screen, a pet native to it goes out with its own index and version, and
-    any other pet as the line's outsider (a compatibility battle,
-    `pet_to_digimon`). It used to require a module declaring a
-    ``battle_protocol`` and a roster index, from when the pet's own module
-    decided the line -- which kept every pet of a protocol-less module (VB)
-    off the WiFiCom and left no line to choose.
-    """
-    return pet.can_battle_pvp()
-
 def pets_need_care():
     """
     Returns True if any pet needs care (callsign is active).
@@ -194,12 +182,6 @@ def pets_need_care():
         if pet.call_sign():
             return True
     return False
-
-def all_pets_hatched():
-    """
-    Returns True if all pets are hatched (stage > 0).
-    """
-    return all(pet.stage > 0 for pet in game_globals.pet_list)
 
 def refresh_pet_evolutions(pets=None) -> int:
     """Re-read every pet's evolution routes from its module.
@@ -277,10 +259,8 @@ def refresh_pet_sizes():
         try:
             pet.load_sprite()
             if pet.state == "dead":
-                # The grave it was showing (GamePet.set_dead), at the new size
-                from utils.pygame_utils import sprite_load
-                grave = sprite_load(constants.DEAD_FRAME_PATH, size=(rg.PET_WIDTH, rg.PET_HEIGHT))
-                rg.pet_sprites[pet][0] = rg.pet_sprites[pet][1] = grave
+                # The grave it was showing, at the new size
+                pet.show_grave()
         except Exception as exc:
             rg.game_console.log(f"[Pets] sprite reload failed for {pet.name}: {exc}")
         # Where it stands follows its height (GamePet.begin_position)
@@ -296,12 +276,16 @@ def _sprites_off_size():
     the art. Its pets stood at the new size's height with the old size's art
     (2026-11-24: 32 px Digimon placed for 48 px stood 16 px high)."""
     from core import runtime_globals as rg
+    from utils.sprite_utils import CARD_FRAME, card_multiple, is_card_frame
     for pet in game_globals.pet_list:
         if getattr(pet, "state", None) == "dead":
             continue
         frames = rg.pet_sprites.get(pet)
         first = frames[0] if frames else None
-        if first is not None and first.get_height() != rg.PET_HEIGHT:
+        height = rg.PET_HEIGHT
+        if first is not None and is_card_frame(first) and card_multiple(height):
+            height = card_multiple(height) * CARD_FRAME[1]
+        if first is not None and first.get_height() != height:
             return True
     return False
 
@@ -373,10 +357,12 @@ EDGE = 2
 
 def _frame_width(pet):
     """The width *pet* is drawn at: its art's, which an HD frame makes wider
-    than the slot (PET_WIDTH)."""
+    than the slot (PET_WIDTH); a card's frame is centred on the slot and
+    counts as it."""
+    from utils.sprite_utils import is_card_frame
     frames = runtime_globals.pet_sprites.get(pet)
     first = frames[0] if frames else None
-    width = first.get_width() if first is not None else 0
+    width = first.get_width() if first is not None and not is_card_frame(first) else 0
     return max(runtime_globals.PET_WIDTH, width)
 
 
@@ -417,12 +403,13 @@ def _ground_baseline_y():
 
 def _poop_sprite_size(poop):
     """(width, height) of a poop's current sprite, scaled to the active res."""
-    key = "JumboPoop1" if getattr(poop, 'jumbo', False) else "Poop1"
-    sprites = getattr(runtime_globals, 'misc_sprites', None) or {}
-    sprite = sprites.get(key)
-    if sprite:
+    from utils import art_overrides
+    frames = art_overrides.poop_frames(poop)
+    sprite = next((f for f in frames if f is not None), None)
+    if sprite is not None:
+        sprite = art_overrides.scaled(sprite, runtime_globals.UI_SCALE)
         return sprite.get_width(), sprite.get_height()
-    est = int(24 * runtime_globals.UI_SCALE)
+    est = int((48 if getattr(poop, 'jumbo', False) else 24) * runtime_globals.UI_SCALE)
     return est, est
 
 

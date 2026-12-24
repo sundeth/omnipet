@@ -118,11 +118,6 @@ def use_battle_item(item, pets):
     return notes
 
 
-def menu_options(items):
-    """The pre-battle list: FIGHT first, then each item and how many."""
-    return ["Fight"] + [f"{item.name} x{quantity}" for item, quantity in items]
-
-
 def wire_items(module, pet):
     """The battle items that go on a connection battle's wire, for *pet*:
     those with a ``protocol_value`` (the iC's weapons, packet 3). Other

@@ -408,6 +408,111 @@ class WiFiComFake(unittest.TestCase):
         self.assertEqual(self.env.rg.pvp_battle_data["simulation_data"]["victory_status"], "Victory")
         self.play_out(game)
 
+    # ------------------------------------------------------------ D-VICE
+    #: The Database's capture (511/512): an iC opening, and the Twin's answer.
+    IC_OPENS = "IC1-C067-4257-0197-0007-@F007"
+    TWIN_ANSWER = ["1467", "4257", "0197", "0007", "0007"]
+
+    def test_a_twin_pet_links_with_an_ic_by_d_vice(self):
+        """A Twin pet on the IC line links as its device's D-VICE menu does
+        (owner, 2026-12-05: "wificom can have the bomb"): online at once (no
+        battle items, no charge), the iC's turn-1 ROM answered with the
+        Twin's code (the capture's own packets against the capture's iC), the
+        Bomb received and counted, the service stopped, and the Event's Bomb
+        played, BACK to the WIFICOM screen."""
+        from harness import quiet
+        from utils.inventory_utils import get_inventory_value, get_item_by_name
+        if bf.installed("TWIN") is None or bf.installed("IC") is None:
+            self.skipTest("TWIN or IC not installed")
+        self.fresh(seed=3)
+        pet = bf.ensure_battle_record(bf.battle_pet("TWIN"))
+        bomb = get_item_by_name("TWIN", "Bomb")
+        held = get_inventory_value(bomb.id)
+        counted = dict(getattr(pet, "item_uses", None) or {}).get("Bomb", 0)
+        battles = pet.pvp_battles
+        game, view = self.open_wificom(pet, "IC")
+        self.assertIsNotNone(view.dvice, "a Twin pet on the IC line did not link by D-VICE")
+        self.assertTrue(self.pump(game, lambda: view.phase == "online" and self.site.connected()),
+                        "never went online")
+        self.assertIsNone(view.minigame, "D-VICE has no charge")
+
+        message = self.send_and_answer(game, view, self.IC_OPENS)
+        sent, received, timed_out = parse_report(message["output"])
+        self.assertEqual(sent, ["C067", "4257", "0197", "0007", "5007"], "@F is the adapter's check")
+        self.assertEqual(received, self.TWIN_ANSWER, "the capture's Twin")
+        self.assertFalse(timed_out)
+        self.assertTrue(message["output"].startswith("s:C067 r:1467"), message["output"])
+
+        self.assertEqual(game.scene.current_view_name, "event_communication")
+        shown = game.scene.current_view
+        self.assertTrue(shown.dvice)
+        self.assertEqual(shown.back_view, "wificom")
+        self.assertEqual((shown.result.outcome, shown.result.items), ("item", ("Bomb",)))
+        self.assertEqual(view.dvice_gift, "Bomb")
+        self.assertEqual(get_inventory_value(bomb.id), held + 1)
+        self.assertEqual(pet.item_uses.get("Bomb", 0), counted + 1, "the Bomb counts when received")
+        self.assertEqual(pet.pvp_battles, battles, "no battle was fought")
+        deadline = time.monotonic() + 5
+        while self.ws.wificom_service.is_running and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(self.ws.wificom_service.is_running, "the service outlived the link")
+        with quiet():
+            game.scene.on_back()
+        self.env.frames(game, 3)
+        self.assertEqual(game.scene.current_view_name, "wificom", "BACK: the WIFICOM screen")
+        self.assertEqual(bf.battle_errors(self.env), [])
+
+    def test_a_d_vice_twin_never_opens(self):
+        """A turn-2 ROM asks the toy to open, which a Twin in D-VICE never
+        does: not answered at once (no BATTLE! to press), no Bomb."""
+        from utils.inventory_utils import get_inventory_value, get_item_by_name
+        if bf.installed("TWIN") is None or bf.installed("IC") is None:
+            self.skipTest("TWIN or IC not installed")
+        self.fresh(seed=3)
+        pet = bf.battle_pet("TWIN")
+        bomb = get_item_by_name("TWIN", "Bomb")
+        held = get_inventory_value(bomb.id)
+        game, view = self.open_wificom(pet, "IC")
+        self.assertTrue(self.pump(game, lambda: view.phase == "online" and self.site.connected()))
+        self.site.send_digirom("IC2-1467-^0^0^0^0-^0^0^0^0-^0^0^0^0-@3^0^07")
+        self.assertTrue(self.pump(game, lambda: (view._message or "").startswith("Not answered")))
+        self.assertIn("only answers", view._message)
+        self.assertIsNone(view.pending, "BATTLE! offered to a Twin that never opens")
+        self.assertTrue(all(m["output"] == "t" for m in self.site.results()), self.site.results())
+        self.assertEqual(get_inventory_value(bomb.id), held)
+        self.assertEqual(game.scene.current_view_name, "wificom_online")
+
+    def test_an_ic_pet_opens_for_a_twin(self):
+        """The other end: an iC pet, the app sending the Twin's answer (turn
+        2, so the pet opens with BATTLE!). The battle counts as a connection
+        with a Twin, and the Twin lands where the pet misses (its P5 echoes
+        the pet's hits)."""
+        from battle.sim import protocol_constants
+        from battle.sim.battle_simulator import ICDevice
+        from scenes.scene_battle_pvp import SceneBattlePvP
+        if bf.installed("IC") is None:
+            self.skipTest("IC not installed")
+        self.fresh(seed=3)
+        pet = bf.ensure_battle_record(bf.battle_pet("IC"))
+        game, view = self.open_wificom(pet, "IC")
+        self.assertIsNone(view.dvice, "an iC pet is not a Twin")
+        self.go_online(game, view, "IC")
+        message = self.send_and_answer(game, view, "IC2-1467-^0^0^0^0-^0^0^0^0-^0^0^0^0-@3^0^07")
+        sent, received, timed_out = parse_report(message["output"])
+        self.assertEqual(sent[0], "1467")
+        self.assertEqual(sent[1:4], received[1:4], "the Twin echoes P2-P4")
+        self.assertIsInstance(game.scene, SceneBattlePvP)
+        data = self.env.rg.pvp_battle_data
+        self.assertEqual(data["connection_format"], "TWIN")
+        hits = ICDevice.parse([bytes.fromhex(p) for p in received])["hits"]
+        self.assertTrue(data["original_battle_log"].battle_log, "no rounds")
+        for turn in data["original_battle_log"].battle_log[:protocol_constants.IC.TURNS]:
+            landed = {a.device: a.hit for a in turn.attacks}
+            bit = bool((hits >> (turn.turn - 1)) & 1)
+            self.assertEqual(landed["device2"], bit, f"round {turn.turn}: our hits {hits:05b}")
+            self.assertEqual(landed["device1"], not bit, f"round {turn.turn}: the Twin lands where we miss")
+        self.play_out(game)
+
     # ------------------------------------------------------------ the screen
     def test_the_link_tab_reaches_the_line_choice(self):
         """Debug mode: Battle -> LINK -> WIFICOM -> the risk notice -> YES ->
@@ -530,6 +635,14 @@ def _wificom_test(battle_format, compatibility):
         natives = bf.native_modules_of(battle_format)
         if not natives:
             self.skipTest(f"no module native to {battle_format} installed")
+        from battle.sim import protocol_constants
+        try:
+            protocol_constants.get_wire(battle_format)
+        except ValueError:
+            # No common packet layout to fake (the Twin's battle is its own
+            # header exchange; a 1.1 module since 2026-12-22): covered by
+            # the TWIN tests above (header ROM, Bomb)
+            self.skipTest(f"{battle_format} has no common wire; its own tests cover it")
         self.fight(battle_format, "VB" if compatibility else natives[0], natives[0])
     who = "a VB pet (compatibility)" if compatibility else "a native pet"
     test.__doc__ = f"{battle_format}: {who} answers a device of the line through wificom.dev."

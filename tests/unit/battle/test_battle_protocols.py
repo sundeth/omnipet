@@ -348,6 +348,10 @@ class BattleProtocolTester:
         # Pendulum X / Digimon Mini: four packets on X timing, EOL 9 and a
         # digit sum of 4. A real Mini opened the first capture, so we listen.
         'DMM':  ('DMM', 4, "Count Bar", 2),
+        # The Mini Xros Wars: the Mini's four packets on its own Y wire,
+        # EOL 7 and a digit sum of C; the Mini's Count Bar, and the device
+        # opens as the Mini does.
+        'XWM':  ('XWM', 4, "Count Bar", 2),
         # The Digivice iC's own wire: the Mini's with an empty packet
         # inserted, EOL 7 and a check over twenty digits -- and infrared
         # rather than the prongs, so it carries its own two-letter op.
@@ -893,7 +897,8 @@ class BattleProtocolTester:
         # IC reports its 0-10 BAR, not the rate and not a press count: the
         # bar is what its pattern table is keyed on, so a full meter is 10
         # and the fixture's 14 clamps to it.
-        expected = {'DMOG': 4, 'PENOG': 14, 'DMM': 14, 'IC': 10, 'DM20': 14,
+        # XWM plays the Mini's Count Bar and takes its press count whole.
+        expected = {'DMOG': 4, 'PENOG': 14, 'DMM': 14, 'XWM': 14, 'IC': 10, 'DM20': 14,
                     'PEN20': 14, 'DMX': 3, 'PENZ': 3, 'DMC': 3, 'PENC': 5,
                     'DMXW': 3}
         # (Session.strength is 14 here, so PENOG's 40-wide meter reports the
@@ -2524,6 +2529,503 @@ class BattleProtocolTester:
                    result is not None and result.winner == "device2"
                    and result.device2_final[0].hp == DMM.FIXED_HP,
                    str(result and (result.winner, result.device2_final[0].hp)))
+
+    def test_xwm_conformance(self):
+        self.section("XWM conformance (Mini Xros Wars: the Mini's 4 packets on its own Y wire)")
+
+        from types import SimpleNamespace
+        from battle.sim.battle_simulator import DMMDevice, XWMDevice
+        from battle.sim.battle_utils import (get_xwm_enemy_pattern, get_xwm_pattern,
+                                              xwm_counts_for, xwm_enemy_count, xwm_key, xwm_row,
+                                              _xwm_table)
+        from battle.sim.exchange import PacketExchange
+
+        XWM = protocol_constants.XWM
+        dcom = DComBattleSimulator(None, battle_format='XWM')
+        mini = DComBattleSimulator(None, battle_format='DMM')
+
+        def side(text):
+            return [bytes.fromhex(p) for p in text.split("-")]
+
+        # The owner's Black device (2026-12-10, the Database's XWM ledger):
+        # every answer in this framing, and dmcomm's Red test code.
+        captures = {
+            "281 SkullKnightmon, base": "3017-0057-0007-7007",
+            "282 SkullKnightmon, 4 vitamins": "3017-0097-0407-F007",
+            "284 SkullKnightmon, trained": "3017-0147-3857-7007",
+            "286 Lucemon: Satan Mode": "3117-0847-2727-4007",
+            "290 Belphemon: Rage Mode": "3107-0747-0557-7007",
+            "dmcomm's Shoutmon (Y1-...-@C1F7)": "1017-0097-2E47-11F7",
+        }
+        for label, code in captures.items():
+            self.check(f"capture {label} validates as XWM", dcom._validate_packets(side(code)))
+            self.check("...and not as the Mini's", not mini._validate_packets(side(code)))
+        self.check("a Mini's side is not an XWM side",
+                   not dcom._validate_packets(side("0019-1109-C009-1009")))
+        self.check("XWM goes out on dmcomm's Y signal, the Mini's on X",
+                   XWM.DCOM_OP == "Y" and protocol_constants.DMM.DCOM_OP == "X")
+
+        # Packet 1 is the shell and the slot, packet 2 the Power.
+        fields = XWMDevice.parse(side("3117-0847-2727-4007"))
+        self.check("286: version 3 (Black), slot 17 (rung 7), power 132",
+                   (fields["version"], fields["index"], fields["power"]) == (3, 17, 132), str(fields))
+        self.check("...rung 7 by the slot and by the power",
+                   XWM.slot_rung(17) == 7 and XWM.rung_for_power(132) == 7)
+        self.check("the starter's slot is rung 0, a material's none",
+                   XWM.slot_rung(1) == 0 and XWM.slot_rung(5) is None)
+        self.check("the power says the rung across each rung's Strength (5 + 16 x rung + 0-15)",
+                   [XWM.rung_for_power(p) for p in (5, 20, 21, 36, 101, 116, 117, 132, 133, 148)]
+                   == [0, 0, 1, 1, 6, 6, 7, 7, 8, 8])
+        self.check("284's rounds are 2 2 1 3 4, round 1 lowest",
+                   XWMDevice.parse(side("3017-0147-3857-7007"))["rounds"] == [2, 2, 1, 3, 4])
+        self.check("no attribute: every side reads as none",
+                   XWMDevice.parse(side("3017-0057-0007-7007"))["attribute"] == XWM.NO_ATTRIBUTE)
+
+        # HitMe is the reverse of the Mini's Hit: dmcomm's test code sends 1F
+        # and "loses every round".
+        code = XWMDevice.parse(side("1017-0097-2E47-11F7"))
+        self.check("dmcomm's 1F is HitMe: hit every round, landing none",
+                   code["hit_me"] == 0b11111 and code["hits"] == 0, str(code))
+
+        # Our builder writes the device's own packets, byte for byte.
+        def made(version, index, power, rounds, hits):
+            digimon = make_digimon(index=index, power=power, attribute=2)
+            digimon.version = version
+            return "-".join(p.hex().upper() for p in
+                            XWMDevice(digimon).generate_all_packets(hits=hits, pattern=rounds))
+        self.check("capture 284 rebuilt byte for byte",
+                   made(3, 1, 20, [2, 2, 1, 3, 4], 0b11111) == "3017-0147-3857-7007")
+        self.check("capture 286 rebuilt byte for byte",
+                   made(3, 17, 132, [3, 1, 4, 2, 3], 0b11111) == "3117-0847-2727-4007")
+        self.check("dmcomm's code rebuilt (its @C resolved to 1)",
+                   made(1, 1, 9, [1, 2, 3, 4, 3], 0) == "1017-0097-2E47-11F7")
+        outsider = XWMDevice(make_digimon(index=0, power=40))
+        self.check("an outsider announces the starter's slot 1",
+                   outsider.index == XWM.COMPATIBILITY_INDEX == 1)
+
+        # Over a cable we answer, and the adapter inverts the device's HitMe.
+        pet = make_digimon(index=11, power=30, mini_game=12, attribute=0)
+        pet.version = 3
+        packets = XWMDevice(pet).generate_all_packets(hits=0)
+        command = dcom.build_command(packets)
+        self.check("the cable command is Y2 with @C^1^F7 last",
+                   command.startswith("Y2-") and command.endswith("-@C^1^F7"), command)
+        device = side("3017-0147-3857-7007")        # HitMe 0: never hit
+        context = SimpleNamespace(sent=device, received=packets[:3])
+        resolved = PacketExchange._resolve_incoming(context, "@C^1^F7", 3)
+        reply = packets[:3] + [bytes.fromhex(resolved)]
+        self.check("the adapter's reply is hit every round and validates",
+                   XWMDevice.parse(reply)["hit_me"] == 0b11111
+                   and dcom._validate_packets(reply), resolved)
+
+        # The replay reads HitMe the right way round: a device never hit
+        # against our side hit every round wins.
+        sim = DComBattleSimulator(None, battle_format='XWM')
+        sim.opening = False
+        player = make_digimon(index=11, power=30, attribute=0)
+        opponent = sim.parse_opponent([p.hex() for p in device], player)
+        self.check("the device's side parses (power 20, a rung-0 Digimon)",
+                   opponent is not None and opponent.power == 20)
+        result = sim.build_result(player, opponent, reply, [p.hex() for p in device])
+        self.check("a device never hit beats our side hit every round",
+                   result is not None and result.winner == "device1"
+                   and result.device2_final[0].hp == 0,
+                   str(result and (result.winner, result.device2_final[0].hp)))
+        self.check("...and only the device landed",
+                   result is not None and all(
+                       a.hit == (a.device == "device1") for t in result.battle_log for a in t.attacks))
+        self.check("XWM fights on the Mini's 6 HP bar, seven rounds at most",
+                   sim.get_initial_hp(player) == 6 and XWM.MAX_ROUNDS == 7)
+        # Seven rounds, then the side with more HP (no draw in the game yet).
+        quiet = side("3017-0057-0007-7007")          # all Singles, never hit
+        ours = XWMDevice(player).generate_all_packets(hits=0b00000, pattern=[1] * 5)
+        long_sim = DComBattleSimulator(None, battle_format='XWM')
+        long_sim.opening = False
+        theirs = long_sim.parse_opponent([p.hex() for p in quiet], player)
+        # Both hit in alternate rounds: rebuild both fourth packets by hand.
+        quiet[3] = XWMDevice.generate_packet4(quiet[:3], 0b00101)
+        ours[3] = XWMDevice.generate_packet4(ours[:3], 0b11010)
+        long_result = long_sim.build_result(player, theirs, ours, [p.hex() for p in quiet])
+        self.check("a battle of Singles stops after seven rounds",
+                   long_result is not None and len(long_result.battle_log) == 7,
+                   str(long_result and len(long_result.battle_log)))
+
+        # The count table: a pattern for each band of indexes x Strength
+        # range x count (XWM.json, built from the owner's captures).
+        table = _xwm_table()
+        self.check("XWM.json holds 480 patterns, 3 bands x 5 Strength ranges x 32 counts",
+                   len(table["patterns"]) == 480
+                   and table["strength_ranges"] == [[0, 3], [4, 6], [7, 9], [10, 12], [13, 15]])
+        self.check("every pattern is five shots of 1-4 with a known source",
+                   all(len(e["pattern"]) == 5 and set(e["pattern"]) <= {1, 2, 3, 4}
+                       and e["source"] in ("captured", "bracketed", "inferred", "assumed", "filled")
+                       for e in table["patterns"]))
+        self.check("every index 1-18 x Strength 0-15 x count 0-31 has a row",
+                   all(len(xwm_row(c, index=i, strength=st)) == 5
+                       for i in range(1, 19) for st in range(16) for c in range(32)))
+        self.check("the bands' indexes: materials and forms of each three rungs",
+                   [e["indexes"] for e in table["patterns"][::160]]
+                   == [[[1, 4], [11, 12]], [[5, 7], [13, 15]], [[8, 10], [16, 18]]])
+        # An XWM Digimon passes its own three numbers.
+        self.check("Guilmon (11), Strength 0, count 6: 11112 (rungs 0-2's 0-3 table)",
+                   xwm_row(6, index=11, strength=0) == [1, 1, 1, 1, 2])
+        self.check("...Strength 3 is the same range, Strength 4 the next (11122)",
+                   xwm_row(6, index=11, strength=3) == [1, 1, 1, 1, 2]
+                   and xwm_row(6, index=11, strength=4) == [1, 1, 1, 2, 2])
+        self.check("a material plays its band's rows (Pickmon, 2, as Guilmon)",
+                   all(xwm_row(c, index=2, strength=st) == xwm_row(c, index=11, strength=st)
+                       for c in range(32) for st in (0, 8, 15)))
+        self.check("full Strength keeps the device's columns: 33333 at count 5 on rungs 0-2, "
+                   "23333 at 6 on rungs 3-5, 22223 at 6 on rungs 6-8",
+                   xwm_row(5, index=1, strength=15) == [3, 3, 3, 3, 3]
+                   and xwm_row(6, index=15, strength=15) == [2, 3, 3, 3, 3]
+                   and xwm_row(6, index=17, strength=15) == [2, 2, 2, 2, 3])
+        # The Strength comes out of the Power when only the Power is known.
+        self.check("the Power gives the Strength: 20 is the starter at 15, 132 rung 7 at 15",
+                   xwm_key(index=1, power=20) == (1, 15) and xwm_key(index=17, power=132) == (17, 15))
+        self.check("...and the patterns follow it",
+                   sorted(get_xwm_pattern(5, power=20)) == [3, 3, 3, 3, 3]
+                   and sorted(get_xwm_pattern(6, power=100)) == [2, 3, 3, 3, 3]
+                   and sorted(get_xwm_pattern(6, power=85)) == [1, 1, 1, 1, 2])
+        # Another module's Digimon reads an index and a Strength out of its Power.
+        self.check("an outsider plays its rung's form at the Strength its Power holds",
+                   xwm_key(power=250) == (18, 15) and xwm_key(power=0) == (1, 0)
+                   and xwm_key(power=60) == (13, 7))
+        self.check("a row reads back to its counts at its index and Strength",
+                   8 in xwm_counts_for([4, 2, 1, 3, 1], index=12, strength=15)
+                   and 6 not in xwm_counts_for([4, 2, 1, 3, 1], index=17, strength=15))
+        # An X Battle enemy: no charge, no Strength meter (XWM.json's `enemy`).
+        strongest = get_xwm_enemy_pattern(index=18)
+        self.check("a rung-8 X Battle enemy throws a strong row",
+                   sum(XWM.HIT_DAMAGE[v] for v in strongest) >= 24, str(strongest))
+        self.check("an enemy plays the lowest count whose row reaches its rung's HP",
+                   all(sum(XWM.HIT_DAMAGE[v] for v in xwm_row(xwm_enemy_count(index=i), index=i,
+                                                              strength=table["enemy"]["strength"]))
+                       >= table["enemy"]["damage_by_rung"][table["rungs"][str(i)].__str__()]
+                       for i in range(1, 19)))
+        self.check("an enemy of another module plays by its Power's rung",
+                   sorted(get_xwm_enemy_pattern(power=133)) == sorted(get_xwm_enemy_pattern(index=18)))
+
+        # The format is a battle format of its own, on every path.
+        self.check("XWM is offered, no longer upcoming",
+                   "XWM" in protocol_constants.BATTLE_FORMATS
+                   and "XWM" not in protocol_constants.UPCOMING_LINES
+                   and "XWM" in protocol_constants.EXCHANGE_FORMATS)
+        from battle.sim.models import BattleProtocol
+        self.check("versus runs it under its own enum",
+                   protocol_constants.versus_protocol("XWM") is BattleProtocol.XWM_BS)
+        self.check("its wire is its own, not the Mini's",
+                   protocol_constants.get_wire("XWM") is XWM
+                   and protocol_constants.get_wire("XWM") is not protocol_constants.DMM)
+        self.check("the three shells are versions 1-3",
+                   protocol_constants.clamp_oem_version("XWM", 3) == 3
+                   and protocol_constants.clamp_oem_version("XWM", 4) == 0)
+        self.check("no attribute advantage on this wire",
+                   protocol_constants.hit_rate(XWM, 50, 0, 50, 2) == 50)
+
+    def test_xwm_dcom_opener(self):
+        self.section("XWM over DCom (2026-12-19: the wait answers, START opens)")
+
+        from types import SimpleNamespace
+        from battle.sim.battle_simulator import XWMDevice
+        from battle.sim.exchange import PacketExchange, XwmOpener
+        import scenes.connect_views.dcom_view as dcom_view
+
+        XWM = protocol_constants.XWM
+
+        def dmcomms_shoutmon():
+            digimon = make_digimon(name="Shoutmon", index=1, power=9, attribute=0, mini_game=12)
+            digimon.version = 1
+            return digimon
+
+        def opener(digimon, rolls, rows=None):
+            sim = DComBattleSimulator(None, battle_format='XWM')
+            values = iter(rolls)
+            rng = SimpleNamespace(randint=lambda a, b: next(values))
+            original = XWMDevice.default_pattern
+            if rows is not None:
+                XWMDevice.default_pattern = lambda self: list(rows)
+            try:
+                return sim, XwmOpener(sim, digimon, rng=rng)
+            finally:
+                XWMDevice.default_pattern = original
+
+        # Every capture had dmcomm's code open (Y1-1017-0097-2E47-@C1F7) and
+        # the device answer: our opener writes the same command.
+        sim, lose_all = opener(dmcomms_shoutmon(), (99,) * 5, rows=[1, 2, 3, 4, 3])
+        self.check("the opener writes dmcomm's code for its Shoutmon (@C resolved to 1)",
+                   lose_all.cable_command() == "Y1-1017-0097-2E47-11F7", lose_all.cable_command())
+        self.check("...a fixed Y1 ROM: no operator for the adapter to resolve",
+                   "@" not in lose_all.cable_command() and "^" not in lose_all.cable_command())
+        self.check("...and it leaves the simulator opening",
+                   sim.opening is True and lose_all.turn == protocol_constants.DCOM_TURN_GO_FIRST)
+        _, rolled = opener(dmcomms_shoutmon(), (0, 99, 0, 99, 0))
+        fields = XWMDevice.parse(rolled.packets)
+        self.check("the hits are rolled before sending: 10101 lands rounds 1, 3, 5, HitMe 01010",
+                   rolled.hits == 0b10101 and fields["hits"] == 0b10101
+                   and fields["hit_me"] == 0b01010, str(fields))
+        self.check("...at our Power against itself (the device's is unheard): 50%",
+                   rolled.rate == 50)
+        self.check("...and the side validates (EOL 7, sixteen digits summing to C)",
+                   DComBattleSimulator(None, battle_format='XWM')._validate_packets(rolled.packets))
+
+        # Capture 20261212-002, read back as our opener's battle: the device
+        # (never hit, 11111) beats dmcomm's side (hit every round).
+        line = "s:1017 r:1017 s:0097 r:0057 s:2E47 r:0007 s:11F7 r:9007"
+        sent = [bytes.fromhex(p) for p in line.split() if p.startswith("s:") for p in [p[2:]]]
+        received = [p[2:] for p in line.split() if p.startswith("r:")]
+        replay_sim = DComBattleSimulator(None, battle_format='XWM')
+        replay_sim.opening = True
+        result = PacketExchange.from_transcript('XWM', dmcomms_shoutmon(), sent, received,
+                                                simulator=replay_sim).result()
+        self.check("capture 002 replayed as our opening: the device wins by KO in 6 rounds",
+                   result is not None and result.winner == "device1"
+                   and result.device2_final[0].hp == 0 and len(result.battle_log) == 6,
+                   str(result and (result.winner, len(result.battle_log))))
+        self.check("...only the device landed",
+                   result is not None and all(a.hit == (a.device == "device1")
+                                              for t in result.battle_log for a in t.attacks))
+
+        # A device answering our rolled opener inverts our HitMe: one side
+        # lands each round, ours where we rolled a hit.
+        device_pet = make_digimon(name="Greymon", index=11, power=40, attribute=0, mini_game=12)
+        device_pet.version = 2
+        device = PacketExchange('XWM', device_pet, opens=False)
+        for packet in rolled.packets:
+            device.receive(packet)
+            device.next_packet()
+        battle_sim = DComBattleSimulator(None, battle_format='XWM')
+        battle_sim.opening = True
+        ours = PacketExchange.from_transcript('XWM', dmcomms_shoutmon(), rolled.packets,
+                                              [p.hex().upper() for p in device.sent],
+                                              simulator=battle_sim).result()
+        rounds = ours.battle_log[:XWM.TURNS] if ours else []
+        self.check("a device answering our opener: one side lands each round, ours as rolled",
+                   bool(rounds) and all(
+                       {a.device: a.hit for a in t.attacks}["device2"] == bool((0b10101 >> (t.turn - 1)) & 1)
+                       and {a.device: a.hit for a in t.attacks}["device1"] != {a.device: a.hit for a in t.attacks}["device2"]
+                       for t in rounds if all(s.alive for s in t.device1_status + t.device2_status)),
+                   str([(t.turn, [(a.device, a.hit) for a in t.attacks]) for t in rounds]))
+        theirs = device.result()
+        self.check("...and the device reads the same battle the other way round",
+                   ours is not None and theirs is not None
+                   and ours.winner == {"device1": "device2", "device2": "device1"}[theirs.winner]
+                   and ours.device2_final[0].hp == theirs.device1_final[0].hp)
+
+        # The stock cable's role is to answer; START can open with a fixed ROM.
+        self.check("the stock cable answers on XWM, and START may open",
+                   not PacketExchange.cable_opens("XWM")
+                   and XWM.DCOM_OPENS_PREROLLED and XWM.DCOM_TURN == protocol_constants.DCOM_TURN_LISTEN)
+        answer = PacketExchange('XWM', dmcomms_shoutmon(), opens=False).cable_command()
+        self.check("the answering command is still Y2 with @C^1^F7 last",
+                   answer.startswith("Y2-") and answer.endswith("-@C^1^F7"), answer)
+
+        # The DCom view: the wait answers, so the adapter listens all the time
+        # (2026-12-19: a wait that opened was deaf five seconds of every six,
+        # and the owner's device showed ERROR on contact); START opens.
+        commands = []
+        view = dcom_view.DComView.__new__(dcom_view.DComView)
+        label = SimpleNamespace(text="")
+        label.set_text = lambda text: setattr(label, "text", text)
+        view.battle_format = "XWM"
+        view.simulator = DComBattleSimulator(None, battle_format='XWM')
+        view.selected_pets = [SimpleNamespace(name="Shoutmon", module="XWM")]
+        view.minigame_result = 12
+        view.start_button = None
+        view.status_label = label
+        view.dcom_controller = SimpleNamespace(_send_raw=lambda data: commands.append(data.strip()))
+        view._transport_warning = None
+        original = dcom_view.pet_to_digimon
+        dcom_view.pet_to_digimon = lambda pet, battle_format, charge=0: dmcomms_shoutmon()
+        try:
+            view._start_communication()
+            self.check("the XWM wait answers: Y2 with @C^1^F7, the device strikes first",
+                       len(commands) == 1 and commands[0].startswith("Y2-")
+                       and commands[0].endswith("-@C^1^F7") and view.turn == 2
+                       and not view.simulator.opening and view.enemy_first,
+                       str((commands, view.turn)))
+            self.check("...and says to start a battle on the device, START for the game to go first "
+                       "(no \"C Battle\")",
+                       label.text.startswith("Start a battle") and "START: the game goes first" in label.text
+                       and "C Battle" not in label.text, label.text)
+            view._swap_turn()
+            self.check("...and still offers START half way through the wait",
+                       len(commands) == 1 and "START: the game goes first" in label.text, label.text)
+            view._open_exchange()
+            self.check("START opens: one Y1 ROM, fixed, we strike first",
+                       len(commands) == 2 and commands[1].startswith("Y1-")
+                       and "@" not in commands[1] and view.turn == 1
+                       and view.simulator.opening and not view.enemy_first,
+                       str((commands, view.turn)))
+            view._open_exchange()
+            self.check("...and a second START sends nothing more",
+                       len(commands) == 2 and label.text.startswith("The game goes first"), str(commands))
+
+            # The adapter runs the ROM it has until it takes START's: a device
+            # that opened meanwhile was answered, and the line says so.
+            view._repl_seen = view._refused = False
+            self.check("a device that opened before the adapter took START's ROM: read as its opening",
+                       view._consume_line("r:1017 s:1017 r:0057 s:0097 r:0007 s:2E47 r:9007 s:11F7 t") is True
+                       and view.turn == 2 and not view.simulator.opening and view.enemy_first,
+                       str((view.turn, view.simulator.opening, view.enemy_first)))
+            self.check("...and a device that answered, as ours",
+                       view._consume_line("s:1017 r:1017 s:0097 r:0057 s:2E47 r:0007 s:11F7 r:9007") is True
+                       and view.turn == 1 and view.simulator.opening and not view.enemy_first,
+                       str((view.turn, view.simulator.opening, view.enemy_first)))
+        finally:
+            dcom_view.pet_to_digimon = original
+
+        # 2026-12-19, the owner's Red against a Gabumon (DMC, Power 42), the
+        # game answering: "r:1017 s:1017 r:0057 s:02A7 t", the device gone
+        # right after a packet 2 no starter sends. An outsider's slot and
+        # Power now name one rung.
+        self.check("an outsider's Power goes out with the slot it belongs to, within 5-148",
+                   [XWM.outsider(p) for p in (0, 5, 20, 21, 42, 148, 150, 255)]
+                   == [(1, 5), (1, 5), (1, 20), (11, 21), (12, 42), (18, 148), (18, 148), (18, 148)],
+                   str([XWM.outsider(p) for p in (0, 5, 20, 21, 42, 148, 150, 255)]))
+        self.check("...and every such slot and Power say the same rung",
+                   all(XWM.slot_rung(slot) == XWM.rung_for_power(power)
+                       for slot, power in map(XWM.outsider, range(256))))
+        from battle.sim.dcom_battle_simulator import pet_to_digimon
+        gabumon = SimpleNamespace(name="Gabumon", module="DMC", index=3, version=2, power=42, hp=10,
+                                  stage=3, level=1, attribute="Da", atk_main=13, atk_alt=7)
+        sent = XWMDevice.parse(XWMDevice(pet_to_digimon(gabumon, "XWM", 20)).generate_all_packets(hits=0))
+        self.check("the Gabumon goes out as slot 12, Power 42, on version 1",
+                   (sent["version"], sent["index"], sent["power"]) == (1, 12, 42), str(sent))
+        gabumon.power = 230
+        sent = XWMDevice.parse(XWMDevice(pet_to_digimon(gabumon, "XWM", 20)).generate_all_packets(hits=0))
+        self.check("...and at Power 230 as slot 18, Power 148",
+                   (sent["index"], sent["power"]) == (18, 148), str(sent))
+        dmm = pet_to_digimon(gabumon, "DMM", 20)
+        self.check("...no other line's outsider changes", (dmm.index, dmm.power) == (0, 230),
+                   str((dmm.index, dmm.power)))
+
+        # The same evening's first battle: the device opened against our ROM.
+        skull_line = "s:3017 r:0057 s:0057 r:1407 s:1987 r:4007 s:2127 t"
+        black = make_digimon(name="SkullKnightmon", index=1, power=5, attribute=0, mini_game=21)
+        black.version = 3
+        _, opened = opener(black, (0, 99, 0, 0, 99))
+        opened.packets = [bytes.fromhex(p) for p in ("3017", "0057", "1987", "2127")]
+        heard = opened.device_opened(skull_line)
+        self.check("2026-12-19's line, a Red starter that opened one packet early",
+                   heard is not None and heard[0] == ["1017", "0057", "1407", "4007"]
+                   and [p.hex().upper() for p in heard[1]] == ["3017", "0057", "1987", "51F7"], str(heard))
+
+        # 2026-12-17, the owner's Red against our ROM (a Black SkullKnightmon,
+        # Power 5): the device opened first, its packet 1 unheard, and the
+        # adapter heard its packets 2-4 as replies to ours.
+        late_line = "s:3017 r:0057 s:0057 r:0407 s:0497 r:5007 s:9107 t"
+        skull = make_digimon(name="SkullKnightmon", index=1, power=5, attribute=0, mini_game=17)
+        skull.version = 3
+        late_sim, late = opener(skull, (0, 0, 0, 0, 99))
+        late.packets = [bytes.fromhex(p) for p in ("3017", "0057", "0497", "9107")]
+        heard = late.device_opened(late_line)
+        theirs, ours = heard if heard else (None, None)
+        self.check("a device that opened first: its packet 1 rebuilt as 1017, a Red starter",
+                   theirs == ["1017", "0057", "0407", "5007"], str(heard))
+        answer = XWMDevice.parse(ours) if ours else {}
+        self.check("...our answer: our packets 1-3, packet 4 the device's HitMe inverted",
+                   bool(ours) and [p.hex().upper() for p in ours[:3]] == ["3017", "0057", "0497"]
+                   and answer.get("hit_me") == 0b11111
+                   and DComBattleSimulator(None, battle_format='XWM')._validate_packets(ours),
+                   str(ours and [p.hex().upper() for p in ours]))
+        self.check("...and no other line is read that way (all four replies, other packets, "
+                   "a packet 1 first, a side that does not sum to C)",
+                   not any(late.device_opened(other) for other in (
+                       "s:3017 r:1017 s:0057 r:0057 s:0497 r:0407 s:9107 r:5007",
+                       "s:1017 r:0057 s:0097 r:0407 s:2E47 r:5007 s:11F7 t",
+                       "s:3017 r:1017 s:0057 r:0057 s:0497 r:0407 s:9107 t",
+                       "s:3017 r:0057 s:0057 r:0407 s:0497 r:6007 s:9107 t",
+                       "s:3017 t")))
+        late_sim.opening = False
+        played = PacketExchange.from_transcript('XWM', skull, ours, theirs,
+                                                simulator=late_sim).result() if heard else None
+        self.check("...replayed: the device lands every round (1 1 1 2 1) and wins by KO in round 5",
+                   played is not None and played.winner == "device1"
+                   and played.device2_final[0].hp == 0 and len(played.battle_log) == 5
+                   and all(a.hit == (a.device == "device1")
+                           for t in played.battle_log for a in t.attacks),
+                   str(played and (played.winner, len(played.battle_log))))
+
+        late_view = dcom_view.DComView.__new__(dcom_view.DComView)
+        late_view.battle_format = "XWM"
+        late_view.selected_pets = [SimpleNamespace(name="SkullKnightmon", module="XWM")]
+        late_view.status_label = label
+        late_view.status_counts, late_view.empty_reads = {}, 0
+        late_view._repl_seen = late_view._refused = late_view._device_answered = False
+        late_view._wrong_device = None
+        late_view.simulator, late_view.exchange = late_sim, late
+        late_sim.opening = True
+        late_view.turn, late_view.enemy_first = protocol_constants.DCOM_TURN_GO_FIRST, False
+        self.check("the DCom view takes that line as the battle, the device opening and striking first",
+                   late_view._consume_line(late_line) is True
+                   and late_view.response_packets == ["1017", "0057", "0407", "5007"]
+                   and late_view.player_packets == ours
+                   and late_view.turn == protocol_constants.DCOM_TURN_LISTEN
+                   and not late_sim.opening and late_view.enemy_first,
+                   str((getattr(late_view, 'response_packets', None), late_view.turn)))
+
+    def test_ic_peers_read_one_battle(self):
+        self.section("IC peers read one battle (a weapon's family is the one on the wire)")
+
+        import random
+        from battle.sim.exchange import PacketExchange
+        from battle.sim.battle_simulator import ICDevice
+
+        IC = protocol_constants.IC
+
+        # Two pets with no DigiSoul, Kind 2: the weapon's fifth bit, so both
+        # send weapon 16 (the Dragon's +2), and the Dragon's family code 0.
+        # Each peer used to read its own family from the pet (none: +0) and
+        # the other's from the wire (Dragon: +2), so they disagreed on the
+        # damage and, about every other seed, on the winner.
+        def fighter(name, power, index, attribute=0):
+            return make_digimon(name=name, power=power, index=index, attribute=attribute,
+                                hp=10, level=3, stage=4, shot1=2, shot2=3, mini_game=2)
+
+        saved = random.getstate()
+        disagreements, bonus_ok, seeds = [], True, 60
+        try:
+            for seed in range(seeds):
+                random.seed(seed)
+                opener = PacketExchange("IC", fighter("A", 60, 4), opens=True)
+                answerer = PacketExchange("IC", fighter("B", 40, 7, 1), opens=False)
+                for _ in range(2 * IC.PACKET_COUNT + 2):
+                    if opener.complete and answerer.complete:
+                        break
+                    packet = opener.next_packet()
+                    if packet:
+                        answerer.receive(packet)
+                    packet = answerer.next_packet()
+                    if packet:
+                        opener.receive(packet)
+                first, second = opener.result(), answerer.result()
+                if seed == 0:
+                    fields = ICDevice.parse(opener.sent)
+                    self.check("the fixture sends weapon 16 with the Dragon's family code 0",
+                               (fields["weapon"], fields["family"]) == (16, 0), str(fields))
+                if not (first and second):
+                    disagreements.append((seed, "no result"))
+                    continue
+                if (first.winner == second.winner
+                        or (first.device1_final[0].hp, first.device2_final[0].hp)
+                        != (second.device2_final[0].hp, second.device1_final[0].hp)):
+                    disagreements.append((seed, first.winner, second.winner))
+                # A's hits cost its value + 2 in its own view (device2) and in
+                # B's view of it (device1).
+                rounds = ICDevice.parse(opener.sent)["rounds"]
+                for log, side in ((first, "device2"), (second, "device1")):
+                    for turn in log.battle_log:
+                        attack = next(a for a in turn.attacks if a.device == side)
+                        value = rounds[(turn.turn - 1) % IC.TURNS]
+                        if attack.hp_damage != IC.HIT_DAMAGE.get(value, value) + 2:
+                            bonus_ok = False
+        finally:
+            random.setstate(saved)
+        self.check(f"two peers read the same winner and HP on all {seeds} seeds",
+                   not disagreements, str(disagreements[:5]))
+        self.check("...a side's Dragon weapon adds its +2 in both views",
+                   bonus_ok)
 
     def test_ic_conformance(self):
         self.section("IC conformance (Digivice iC's own IR wire, unread)")
@@ -5369,10 +5871,16 @@ class BattleProtocolTester:
         # meant the player had to know it existed and got no sign it landed,
         # which is what made a working first press look inert and invited a
         # second.
-        self.check("the connection view offers a START button",
-                   "self.start_button = Button(" in view)
-        self.check("...focused, so it need not be hunted for",
-                   "set_focused_component(self.start_button)" in view)
+        # Since 2026-11-29 the view draws nothing: START is a Line it arms
+        # when the wait starts, and the D-COM screen shows it as a tile.
+        screen = open(os.path.join(root, "src", "scenes", "battle_views",
+                                   "link_device_views.py"), encoding="utf-8").read()
+        self.check("the connection view offers START",
+                   'self.start_button = Line("START"' in view
+                   and "self._arm_start_button()" in
+                   view[view.index("def _start_communication"):view.index("def _build_and_send")])
+        self.check("...under the screen's cursor, so it need not be hunted for",
+                   'return "start" if "start" in keys' in screen)
         opened = view[view.index("def _on_start"):view.index("def _open_exchange")]
         self.check("...and it says LOADING once used",
                    'set_text("LOADING")' in opened
@@ -6109,11 +6617,6 @@ class BattleProtocolTester:
                           handicap=0, buff=0, mini_game=0, level=1, sick=0,
                           shot1=1, shot2=1, order=0, traited=0, egg_shake=0,
                           index=0, stage=4, tag_meter=0)
-            # What a parsed DMOG opponent carries: the slot as it arrived,
-            # not the power the slot was inverted into.
-            pet.dm_slot = protocol_constants.DMOG.slot_for_power(power,
-                                                                 oem=True)
-            pet.dm_boost = 0
             return pet
 
         # It used to be `player.power >= opponent.power`, so a weaker Digimon
@@ -6727,8 +7230,8 @@ class BattleProtocolTester:
         # Adventure enemies play no minigame, so they read their stage -- and
         # every row is one of the measured meter rows, so an enemy always
         # throws a pattern the device really produces.
-        from battle.sim.battle_utils import get_dm20_enemy_pattern
-        stage_rows = [get_dm20_enemy_pattern(st) for st in range(1, 8)]
+        from battle.sim.battle_utils import get_20th_enemy_pattern
+        stage_rows = [get_20th_enemy_pattern(st, "DM20") for st in range(1, 8)]
         totals = [sum(r) for r in stage_rows]
         self.check("a DM20 enemy's damage rises strictly with its stage",
                    totals == sorted(totals) and len(set(totals)) == len(totals),
@@ -7010,7 +7513,10 @@ class BattleProtocolTester:
         self.test_dmog_slots_and_verdict()
         self.test_penog_conformance()
         self.test_dmm_conformance()
+        self.test_xwm_conformance()
+        self.test_xwm_dcom_opener()
         self.test_ic_conformance()
+        self.test_ic_peers_read_one_battle()
         self.test_wificom_exchange()
         self.test_packet_exchange()
         self.test_count_match_z()

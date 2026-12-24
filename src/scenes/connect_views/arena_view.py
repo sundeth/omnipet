@@ -5,10 +5,11 @@ a worker thread (``_refresh_async``).
 
 It was the Connect scene's hub screen (FIND BATTLE, CREATE TEAM, RULES,
 RANKS, HISTORY over a 1.0 TitleScene); that screen went with the Connect
-scene and was removed on 2026-11-24 (the UI audit). Its only subclass is
-the Battle scene's ``battle_views.arena_data.ArenaData``, which gives the
-"widgets" (``_build_ui``) as stand-ins that keep their text: the ARENA tab
-and its screens (arena_screens) read them.
+scene and was removed on 2026-11-24 (the UI audit), and the labels and
+buttons it still filled for nobody on 2026-12-01 (the unused-code cleanup).
+Its only subclass is the Battle scene's ``battle_views.arena_data.ArenaData``:
+the ARENA tab and its screens (arena_screens) read the data and the info line
+(``info_label``).
 
 A team from a finished season whose results were not seen yet takes the hub
 over (RESULTS: the coins are claimed there). Team pets never leave the save:
@@ -19,14 +20,11 @@ to the pets and their locks are released
 """
 import threading
 import time
-from datetime import datetime, date
+from datetime import datetime
 
 from core import runtime_globals, game_globals
+from scenes.connect_views import Line
 from services.omninet_service import UNREADABLE_ANSWER, omninet_service
-
-#: Colours of the result line: win, loss, draw, neutral.
-_RESULT_COLORS = {"win": (120, 230, 120), "loss": (255, 120, 100),
-                  "draw": (220, 220, 140), "info": (180, 200, 255)}
 
 
 def _parse_time(value):
@@ -48,20 +46,6 @@ def _short_delta(seconds: float) -> str:
     return f"{minutes}m"
 
 
-def short_name(name: str) -> str:
-    """A pet name short enough for the hub's team row (6 characters)."""
-    return name if len(name) <= 6 else name[:5] + "."
-
-
-def _name_centers(count: int) -> list:
-    """x of each team slot's centre in the hub (TeamDisplay at x=4, 140
-    wide: hexagons of radius 20, 8 apart, centred)."""
-    count = max(1, min(3, count))
-    total = count * 40 + (count - 1) * 8
-    start = 4 + (140 - total) // 2
-    return [start + 20 + i * 48 for i in range(count)]
-
-
 def _sprite_pets(team: dict) -> list:
     """Throwaway pets to draw a team's sprites (from its battle entries)."""
     from utils.arena_replay import _local_pet
@@ -79,9 +63,6 @@ def _sprite_pets(team: dict) -> list:
     return pets
 
 
-#: The season line when Omninet could not be asked (a failed fetch, not the
-#: server's 404 between seasons).
-SEASON_UNREACHABLE = "Cannot reach Omninet"
 #: What OmninetService returns when no answer came, or one it cannot read.
 _FETCH_FAILURES = ("Cannot connect to server", "Connection timeout", UNREADABLE_ANSWER,
                    "Omninet request failed, try again later")
@@ -98,13 +79,7 @@ def season_fetch_failed(message) -> bool:
 class ArenaView:
     """The arena hub's data and its worker (see the module doc)."""
 
-    def __init__(self, ui_manager, change_view_callback, discord_module=None):
-        self.ui_manager = ui_manager
-        self.change_view = change_view_callback
-
-        # Components
-        self._components = []
-
+    def __init__(self):
         # Server data (filled in by background fetch)
         self._season = None
         #: The season could not be fetched (no answer, an error page), as
@@ -116,7 +91,6 @@ class ArenaView:
         self._pending_team = None
         self._loading = True
         self._fetch_lock = threading.Lock()
-        self._finding_battle = False
         # A finished team whose season the server has not closed yet (its
         # clock runs once a minute), and when to look again by itself: at
         # the next attack day, or every few seconds while results are due.
@@ -126,39 +100,15 @@ class ArenaView:
         # team), shown once.
         self._notice = getattr(runtime_globals, 'arena_notice', None)
         runtime_globals.arena_notice = None
+        #: The line about the team: new defences, the next attacks, or what
+        #: to do (ArenaData.message reads it)
+        self.info_label = Line()
 
-        self._build_ui()
+        self._show_notice()
         self._refresh_async()
 
-    # ------------------------------------------------------------------
-    # The "widgets": the subclass's stand-ins
-    # ------------------------------------------------------------------
-
-    def _build_ui(self):
-        """Set the hub's labels and buttons (team_header_label,
-        team_display, create_team_button, rank_value, score_value,
-        record_value, time_label, find_button, status_label, info_label,
-        rules_button, ranks_button, history_button, back_button,
-        pet_labels): ArenaData gives stand-ins that keep their text."""
-        raise NotImplementedError
-
     def _show_notice(self):
-        notice = self._notice
-        if not notice:
-            return
-        if isinstance(notice, dict):
-            self.status_label.color_override = _RESULT_COLORS.get(
-                notice.get('kind'), _RESULT_COLORS['info'])
-            self.status_label.set_text(notice.get('text', ''))
-        else:
-            self.status_label.color_override = _RESULT_COLORS['info']
-            self.status_label.set_text(str(notice))
-
-    def _say(self, text, kind=None):
-        """Put *text* on the status line (an error unless *kind* says)."""
-        self.status_label.color_override = (_RESULT_COLORS.get(kind) if kind
-                                            else (255, 140, 80))
-        self.status_label.set_text(text)
+        """Something new to say in ``_notice`` (ArenaData counts it)."""
 
     # ------------------------------------------------------------------
     # Background data fetch
@@ -168,9 +118,6 @@ class ArenaView:
         if not self._fetch_lock.acquire(blocking=False):
             return
         self._loading = True
-        self.time_label.set_text("Loading season...")
-        if not self._notice:
-            self.status_label.set_text("")
 
         def _worker():
             sprites = None
@@ -318,84 +265,20 @@ class ArenaView:
         return merged
 
     def _render_state(self):
-        """Update labels + button enablement after a fetch completes."""
-        has_season = bool(self._season)
-        has_team = bool(self._team)
+        """The info line after a fetch, and when to look again."""
         pending = self._pending_team
 
-        # When a past-season team is still waiting to be reclaimed we
-        # take over the view entirely — the player has to deal with that
-        # before anything related to the new season can happen.
+        # A past-season team still waiting to be reclaimed takes over: the
+        # player deals with it before anything of the new season.
         if pending:
-            self._render_pending_state(pending)
+            coins = int(pending.get('rewarded_coins') or 0)
+            self.info_label.set_text(f"{coins} coins waiting for you." if coins
+                                     else "See how your team finished.")
             return
 
-        # ── Time / season info ────────────────────────────────────────
         self._schedule_refresh()
-        if has_season:
-            self.time_label.set_text(self._format_time_left(self._season))
-        elif self._closing_team:
-            self.time_label.set_text("Season over: results in a moment...")
-        elif self._season_unreachable:
-            # A failed fetch read "No active season" too.
-            self.time_label.set_text(SEASON_UNREACHABLE)
-        else:
-            self.time_label.set_text("No active season")
-
-        # ── Team area ─────────────────────────────────────────────────
-        if has_team:
-            self.team_header_label.visible = True
-            self.create_team_button.visible = False
-            self.create_team_button.set_enabled(False)
-            self._show_team(self._team, getattr(self, '_sprites', None))
-        else:
-            self._show_team(None, None)
-            self.team_header_label.visible = False
-            self.create_team_button.visible = True
-            if has_season:
-                self.create_team_button.set_text("CREATE TEAM")
-                self.create_team_button.set_enabled(True)
-            else:
-                self.create_team_button.set_text("SEASON NOT STARTED")
-                self.create_team_button.set_enabled(False)
-
-        # ── Rank / Score / Record ─────────────────────────────────────
-        if has_team:
-            rank = self._team.get('rank')
-            total = self._team.get('season_teams')
-            if rank and total:
-                self.rank_value.set_value(f"{rank}/{total}")
-            else:
-                self.rank_value.set_value(str(rank) if rank else "-")
-            self.score_value.set_value(str(self._team.get('score', 0)))
-            self.record_value.set_value(
-                f"{self._team.get('wins', 0)}-{self._team.get('losses', 0)}"
-                f"-{self._team.get('draws', 0)}")
-        else:
-            self.rank_value.set_value("-")
-            self.score_value.set_value("0")
-            self.record_value.set_value("-")
-
-        # ── Find Battle button — only when we have a team ─────────────
-        if has_team:
-            remaining = self._team.get('daily_battles_remaining')
-            if remaining is None:
-                self.find_button.set_text("FIND BATTLE")
-                self.find_button.set_enabled(True)
-            else:
-                self.find_button.set_text(f"FIND BATTLE ({remaining} LEFT)")
-                self.find_button.set_enabled(remaining > 0)
-        else:
-            self.find_button.set_text("FIND BATTLE")
-            self.find_button.set_enabled(False)
-
-        self.info_label.set_text(self._info_text() if has_team else (
-            "Register a team to battle." if has_season else ""))
-
-        # ── Footer ────────────────────────────────────────────────────
-        self.rules_button.set_enabled(has_season)
-        self.ranks_button.set_enabled(has_season)
-        self.history_button.set_enabled(has_team)
+        self.info_label.set_text(self._info_text() if self._team else (
+            "Register a team to battle." if self._season else ""))
 
     def _info_text(self) -> str:
         """New defences, defences so far, or when the next attacks arrive."""
@@ -421,88 +304,6 @@ class ArenaView:
             return "Not attacked yet."
         return ""
 
-    def _show_team(self, team, sprites):
-        """The team's names (and sprites when the modules are installed)."""
-        rows = (team or {}).get('pets') or []
-        centers = _name_centers(len(rows) or 3)
-        for i, lbl in enumerate(self.pet_labels):
-            if i < len(rows):
-                lbl._center_origin = centers[i]
-                lbl.set_text(short_name(rows[i].get('name', '?')))
-                lbl._apply_center()
-            else:
-                lbl.set_text("")
-        if team and sprites and any(sprites):
-            self.team_display.set_slot_count(len(rows) or 1)
-            self.team_display.set_pets([p for p in sprites])
-            self.team_display.visible = True
-        else:
-            self.team_display.visible = False
-
-    def _render_pending_state(self, pending: dict):
-        """Layout when the player owes a reclaim from a past season.
-
-        - Show the past team's pet names, rank, score (read-only).
-        - Replace Find Battle with SEASON RESULTS.
-        - Disable Rules / Ranks (their data points at the current season,
-          which the player can't engage with yet); History shows the
-          finished team's battles.
-        - Hide / disable Create Team.
-        """
-        self.team_header_label.visible = True
-        self.create_team_button.visible = False
-        self.create_team_button.set_enabled(False)
-        self._show_team(pending, getattr(self, '_sprites', None))
-
-        rank = pending.get('rank') or pending.get('final_rank')
-        self.rank_value.set_value(str(rank) if rank else "-")
-        self.score_value.set_value(str(pending.get('score', 0)))
-        self.record_value.set_value(
-            f"{pending.get('wins', 0)}-{pending.get('losses', 0)}-{pending.get('draws', 0)}")
-
-        season_name = pending.get('season_name') or "Previous season"
-        self.time_label.set_text(f"{season_name} has ended.")
-
-        # Find Battle slot becomes the results entry point
-        self.find_button.set_text("SEASON RESULTS")
-        self.find_button.set_enabled(True)
-
-        # Rules / Ranks pertain to the live season — off until reclaim; the
-        # finished team's battles can still be watched.
-        self.rules_button.set_enabled(False)
-        self.ranks_button.set_enabled(False)
-        self.history_button.set_enabled(bool(pending.get('id')))
-        coins = int(pending.get('rewarded_coins') or 0)
-        self.info_label.set_text(f"{coins} coins waiting for you." if coins
-                                 else "See how your team finished.")
-        if not self._notice:
-            self.status_label.set_text("")
-
-    def _format_time_left(self, season: dict) -> str:
-        """Format the season's time-left string as 'TIME LEFT: X DAYS Y HOURS'."""
-        end_str = season.get('ends_at') or season.get('end_date', '')
-        if not end_str:
-            return "Season info unavailable"
-        try:
-            # Accept either "YYYY-MM-DD" date or full ISO datetime
-            if 'T' in end_str:
-                end_dt = datetime.fromisoformat(end_str.replace('Z', '+00:00'))
-            else:
-                end_dt = datetime.combine(date.fromisoformat(end_str), datetime.min.time())
-                # Treat end_date as end-of-day
-                end_dt = end_dt.replace(hour=23, minute=59, second=59)
-            now = datetime.now() if end_dt.tzinfo is None else datetime.now(end_dt.tzinfo)
-            delta = end_dt - now
-            if delta.total_seconds() <= 0:
-                return "Season ended"
-            days = delta.days
-            hours = delta.seconds // 3600
-            if days == 0 and hours == 0:
-                return f"TIME LEFT: {max(1, delta.seconds // 60)} MINUTES"
-            return f"TIME LEFT: {days} DAYS {hours} HOURS"
-        except Exception:
-            return f"Ends {end_str}"
-
     # ------------------------------------------------------------------
     # Looking again by itself
     # ------------------------------------------------------------------
@@ -516,12 +317,14 @@ class ArenaView:
         elif self._team and self._team.get('daily_battles_remaining') == 0:
             nxt = _parse_time(self._team.get('next_attacks_at'))
             if nxt is not None:
-                due = nxt.timestamp() + 2
+                # Never at once: a clock ahead of the server's would ask
+                # without a pause until the server's day turned.
+                due = max(nxt.timestamp() + 2, time.time() + 10)
         self._refresh_at = due
 
     def update(self):
         due = self._refresh_at
-        if due is not None and not self._loading and not self._finding_battle                 and time.time() >= due:
+        if due is not None and not self._loading and time.time() >= due:
             self._refresh_at = None
             self._refresh_async()
 

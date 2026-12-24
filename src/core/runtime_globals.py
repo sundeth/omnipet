@@ -1,6 +1,7 @@
 import os
 import sys
 import random
+import weakref
 
 # Defence-in-depth: on some Android emulators (notably Bluestacks) the
 # entry-point script's ``sys.path.insert(0, '<app>/src')`` doesn't take
@@ -111,12 +112,8 @@ PET_WIDTH_BOSS = 96
 PET_HEIGHT_BOSS = 96
 MENU_ICON_SIZE = 24
 OPTION_ICON_SIZE = 48
-OPTION_FRAME_WIDTH = 96
-OPTION_FRAME_HEIGHT = 116
-PET_ICON_SIZE = 48
 FONT_SIZE_SMALL = 24
 FONT_SIZE_MEDIUM = 28
-FONT_SIZE_MEDIUM_LARGE = 30
 FONT_SIZE_LARGE = 40
 
 # --- Scene and State Control ---
@@ -145,24 +142,29 @@ preselected_module = None
 main_menu_index = -1
 
 # --- Menu Selections ---
-food_index = 0
 strategy_index = 0   # legacy: the scenes keep their own (strategy_by_scene)
 #: Each scene's ALL (0) / NEED (1) strategy, by scene ("training",
 #: "inventory"): owner, 2026-11-08, "make it scene based not global";
 #: read through utils.pet_utils.scene_strategy
 strategy_by_scene = {}
 training_focus = None  # the minigame (TRAINING_MODES or BONUS_MODES key) the menu reopens on
-battle_index = {}
 
 # --- Runtime-only Assets and Selections ---
-feeding_frames = []
 selected_pets = []
 misc_sprites = {}
-battle_enemies = {}
 pet_sprites = {}
 # Each pet's right-facing frames, {left frame surface: right frame surface}
 # (utils.sprite_utils.pair_right_frames); a frame without one is mirrored.
 pet_sprites_right = {}
+# The whole set of a pet drawn in a format of its device's own (`_kun`, `_chi`:
+# utils.pet_formats), {pet: (format, {own frame: surface})} with every frame,
+# for the poses beyond the `_dmc` 0-15 of pet_sprites.
+# Weak keys: a pet a scene drops (an arena or friend's) takes its entry along.
+pet_own_frames = weakref.WeakKeyDictionary()
+# Burpmon changes waiting for the main screen, {pet: {"frames": the form it
+# left, "module"}} (models.game_pet._keep_burpmon_change; ui.item_use_anim
+# plays the Twin's shake and smoke).
+burpmon_changes = {}
 # Evolutions waiting for the evolution cutscene (records of
 # utils.evolution_shows, or a demo's ui.evolution.EvolutionShow), played in
 # order by scenes.scene_evolution.
@@ -192,6 +194,10 @@ card_battle = None
 # main game screen: {"name": ..., "module": ...}.  Runtime only — the Friend
 # itself is already recorded in the save; this is just the little show.
 friend_celebration = None
+# The Care scene's CLEAN, waiting for the main screen: True starts the game's
+# own flush there (scenes.scene_care, owner 2026-12-18: the poops are on the
+# main screen, so the flush plays there).
+care_flush = False
 
 # --- Global Managers ---
 game_sound = GameSound()
@@ -199,7 +205,9 @@ game_console = GameConsole()
 game_message = GameMessage()
 game_input = InputManager()
 game_modules = {}
-game_module_flag = {}
+#: Installed modules this game is too old to run, by folder: {folder: the
+#: Omnipet version module.json asks for} (utils.module_utils.load_modules).
+blocked_modules = {}
 game_pet_eating = {}
 
 default_items = {
@@ -235,13 +243,6 @@ default_items = {
 # --- Pet/Gameplay Flags ---
 pet_alert = False
 show_hearts = False
-check_shaking = False
-
-# --- Ruleset Flags ---
-dmc_enabled = False
-penc_enabled = False
-dmx_enabled = False
-vb_enabled = False
 
 # --- Hardware/Input ---
 i2c = I2CUtils()
@@ -289,8 +290,8 @@ def update_resolution_constants(width: int = None, height: int = None) -> None:
     If width/height not provided, uses values from game_globals.configuration.
     """
     global SCREEN_WIDTH, SCREEN_HEIGHT, UI_SCALE
-    global MENU_ICON_SIZE, OPTION_ICON_SIZE, OPTION_FRAME_WIDTH, OPTION_FRAME_HEIGHT, PET_ICON_SIZE
-    global FONT_SIZE_SMALL, FONT_SIZE_MEDIUM, FONT_SIZE_MEDIUM_LARGE, FONT_SIZE_LARGE
+    global MENU_ICON_SIZE, OPTION_ICON_SIZE
+    global FONT_SIZE_SMALL, FONT_SIZE_MEDIUM, FONT_SIZE_LARGE
     global PET_WIDTH, PET_HEIGHT, PET_WIDTH_BOSS, PET_HEIGHT_BOSS
 
     # Get resolution from configuration if not provided
@@ -310,13 +311,9 @@ def update_resolution_constants(width: int = None, height: int = None) -> None:
 
     MENU_ICON_SIZE = int(24 * UI_SCALE)
     OPTION_ICON_SIZE = int(48 * UI_SCALE)
-    OPTION_FRAME_WIDTH = int(96 * UI_SCALE)
-    OPTION_FRAME_HEIGHT = int(116 * UI_SCALE)
-    PET_ICON_SIZE = int(48 * UI_SCALE)
 
     FONT_SIZE_SMALL = int(24 * UI_SCALE)
     FONT_SIZE_MEDIUM = int(28 * UI_SCALE)
-    FONT_SIZE_MEDIUM_LARGE = int(30 * UI_SCALE)
     FONT_SIZE_LARGE = int(40 * UI_SCALE)
 
     # The slot a pet is drawn in, from how many pets are actually in the party

@@ -852,6 +852,8 @@ class BattleTabsView:
             action, self._pending = self._pending, None
             action()
         data = self._arena_data
+        if self.tab == "arena" and data is not None:
+            data.update()       # looks again by itself (a closing season, the next attack day)
         if (self.tab == "arena" and data is not None and data.version != self._arena_version
                 and self.grid._launch < 0):
             self._show_arena_again()

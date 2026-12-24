@@ -9,12 +9,20 @@ default) a breadth-first search replays each path from the fixture save
 
     keyboard   UP, DOWN, LEFT, RIGHT, A, B (keyboard, joystick and GPIO all
                arrive as these actions), in keyboard mode
-    touch      a tap on every visible focusable component and on the main
-               game's menu icons, in touch mode; no keys at all
+    touch      a tap on every visible focusable component, on each part of
+               a board (the pointer targets it lists, or each part a press
+               lands on) and on the main game's menu icons, and a swipe
+               each way across every component that takes drags (pages,
+               scrolls), in touch mode; no keys at all
 
-A screen is the scene, its view and phase, any modal menu and the set of
-visible focusable components (keyboard mode adds the focused one, since that
-is what arrow keys change). Every step records:
+A screen (its label) is the scene, its view and phase, the frame's title and
+BACK, any modal menu or card reveal, and the level of each board (UI rework
+3.0: the Library's tab and pane level, the shop's shelf or panel...: see
+LEVEL_ATTRS). A state adds the set of visible focusable components and the
+switches shown; keyboard mode adds the focused one and the place of a board's
+own cursor, since that is what arrow keys change (MAX_CURSORS a screen).
+What the scenes remember for the session is reset with the save before every
+replay (harness.session_memory). Every step records:
 
     crash      an exception escaping a handler, update or draw
     logged     an exception caught and logged instead (graceful, but a bug)
@@ -45,6 +53,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "support"))
@@ -67,7 +76,50 @@ THREAD_WAIT = 2.0
 WAIT_ACTION = ("wait", 900, "wait 30 s")
 #: Longest input sequence tried, whatever the screen count.
 MAX_PATH = 16
-SIGNATURE_ATTRS = ("current_view_name", "phase", "mode", "current_phase", "stage_name")
+#: What names a screen on the scene and its view: the view, a phase or mode
+#: (UI rework 3.0 adds the D-COM view's `state`, the main game's pet
+#: `selection_mode`, the adventure's board, pick mode and items drawer, the
+#: inventory's pick mode, the Status jogress flow, the Library's evolution
+#: tree, the fight's prompt and choices between rounds, the login's tab and
+#: resend panel; the tutorial's step and the scene it shows).
+SIGNATURE_ATTRS = ("current_view_name", "phase", "mode", "current_phase", "stage_name", "state", "selection_mode",
+                   "board", "picking", "drawer", "armed", "picking_item", "flow", "_tree_open", "_prompt", "_grid",
+                   "_resend_open", "_tab", "current_step_index", "embedded_scene_name")
+#: Offline fixtures (the network refused): the Omninet client's own line
+#: for a request that could not connect is the expected answer, not a
+#: caught bug (full_crawl.OFFLINE_LINE is the broader form). The online
+#: fixture talks to the fake server, so there it is still a finding.
+OFFLINE_REQUEST = re.compile(r"Request error: (ConnectionError|NewConnectionError|MaxRetryError)|"
+                             r"network disabled by the test harness")
+#: UI rework 3.0: most screens of a reworked scene live inside one board
+#: (the Library's tabs and their panes, the shop's front, shelves and
+#: panels, the egg board's devices and pages, the inventory's filters, a
+#: menu or a move over the Freezer). These attributes of every visible
+#: component (and of the Library's open pane) name the level the player is
+#: on. A value that is None, False or "" is left out; a number counts only
+#: for TAB_NUMBERS (a page or a cursor's place is not a screen: see CURSOR).
+LEVEL_ATTRS = ("cat", "page", "notice", "place", "sec", "panel", "visiting", "level", "side", "menu",
+               "moving", "on_door", "charge", "_pick", "jog", "filter_key", "tab", "index")
+#: Numbers that name a tab or section (TabStrip.index: the shared tab strip)
+TAB_NUMBERS = {"cat", "sec", "tab"}
+#: Components whose `index` is their tab (elsewhere an index is a cursor)
+INDEX_IS_TAB = ("TabStrip",)
+#: A switch a screen shows, not another screen (the Digimon strip's ALL /
+#: ONLY / SEL, a toggle button such as Training's LOOP, the cards' "obtained
+#: only"): part of the state, so both settings are crawled, without a hop.
+TOGGLE_ATTRS = ("mode", "active", "obtained_only")
+#: Keyboard: the place of a board's own cursor is part of the state (the old
+#: menus were one component per button, so focus said where A would land; a
+#: board keeps one cursor over many parts). At most this many cursor places
+#: of one screen are crawled, so a long list does not take the whole budget.
+MAX_CURSORS = 12
+#: A board's cursor where it keeps no rectangle of it: the tile grid's page,
+#: row and column, a list's selection, the strip's cell, a pane's item...
+CURSOR_ATTRS = ("current_page", "cursor_row", "cursor_col", "selected_index", "focused_cell", "index", "focus",
+                "sel", "opt", "slot", "box", "fb", "fc", "m")
+#: Touch: a board without a list of its pointer targets is probed every
+#: PROBE_STEP base pixels for the part a press would land on (ui.press).
+PROBE_STEP = 4
 #: The button families: the six actions, in keyboard mode, in GPIO mode (the
 #: GamePi: text fields show the on-screen keyboard, driven by the arrows)
 #: and from a gamepad (keyboard mode, no physical keyboard to type with)
@@ -87,11 +139,18 @@ class Crawler:
     def __init__(self, mode, start, res, depth, max_states, time_budget, fixture="default"):
         from harness import Env
         self.online = fixture == "online"
+        from harness import session_memory
         if self.online:
             self.env = Env(res, network="local", press_wait=True)
             start_fake_omninet(self.env)
         else:
             self.env = Env(res, fixture=fixture, press_wait=True)
+        # What the reworked scenes remember for the session (the Library's
+        # tab, the battle's tab and tiles, the inventory's filter...) is put
+        # back first on every reset: a replayed path then reaches the screen
+        # it reached the first time, not the one the last replay left.
+        self.env.after_reset.insert(0, session_memory())
+        self._cursors = collections.defaultdict(set)
         # threads that outlive any one input (the fake server's, a game
         # poller): never waited for
         self._lasting_threads = set(threading.enumerate())
@@ -109,6 +168,10 @@ class Crawler:
 
     # .................................................. describing a screen
     def label(self, game):
+        """The screen: the scene, its view and their phase or mode, the title
+        the frame shows (a module's name read as <module>), BACK when it is
+        shown, an open menu or card reveal, and the level of each visible
+        board (LEVEL_ATTRS)."""
         scene = game.scene
         parts = [type(scene).__name__]
         for obj in (scene, getattr(scene, "current_view", None)):
@@ -117,18 +180,32 @@ class Crawler:
             if obj is not scene:
                 parts.append(type(obj).__name__)
             for a in SIGNATURE_ATTRS:
-                v = getattr(obj, a, None)
-                if isinstance(v, (str, int)) and not isinstance(v, bool):
+                v = level_value(getattr(obj, a, None), numbers=True)
+                if v is not None:
                     parts.append(f"{a}={v}")
+        title = getattr(scene, "title", None)
+        if isinstance(title, str) and title and hasattr(scene, "title_bar"):
+            parts.append(f"title={screen_title(title, self.env.rg)}")
+        back = getattr(scene, "back_button", None)
+        if back is not None and getattr(back, "visible", False):
+            parts.append("BACK")
         from harness import managers
         for mgr in managers(scene):
             menu = getattr(mgr, "active_menu", None)
             if menu is not None and getattr(menu, "visible", False):
                 parts.append(f"menu={type(menu).__name__}")
+            for c in mgr.components:
+                if getattr(c, "visible", True):
+                    level = component_level(c)
+                    if level:
+                        parts.append(level)
+        reveal = card_reveal()
+        if reveal is not None:
+            parts.append(f"reveal={reveal}")
         return " / ".join(dict.fromkeys(parts))
 
     def signature(self, game):
-        from harness import focusables
+        from harness import focusables, managers
         scene = game.scene
         comps = sorted(comp_key(c) for c in focusables(scene))
         sig = [self.label(game), "|".join(comps)]
@@ -136,16 +213,44 @@ class Crawler:
         typing = [comp_key(c) for c in focusables(scene)
                   if getattr(c, "sticky_focus", False) and getattr(c, "focused", False)]
         sig.append("typing:" + ",".join(typing) if typing else "")
+        # the switches a screen shows (TOGGLE_ATTRS)
+        toggles = [f"{type(c).__name__}.{a}={getattr(c, a)}" for mgr in managers(scene) for c in mgr.components
+                   if getattr(c, "visible", True) for a in TOGGLE_ATTRS
+                   if isinstance(getattr(c, a, None), (str, bool))]
+        sig.append(",".join(toggles))
         # a battle or minigame in play is a new state each time it moves on
-        if game._scene_plays_own_input_sounds():
-            sig.append("progress:" + "|".join(progress_marker(game)))
+        sig.append("progress:" + "|".join(progress_marker(game)) if game._scene_plays_own_input_sounds() else "")
         if self.mode in BUTTON_MODES:
-            focused = [comp_key(c)
-                       for c in focusables(scene) if getattr(c, "focused", False)]
-            sig.append(",".join(focused))
+            focused = [c for c in focusables(scene) if getattr(c, "focused", False)]
+            sig.append(",".join(comp_key(c) for c in focused))
+            # where A lands inside a board (its own cursor): CURSOR below
+            sig.append(";".join(cursor_of(c) for c in focused))
             if type(scene).__name__ == "SceneMainGame":
                 sig.append(f"menu_index={self.env.rg.main_menu_index}")
+        else:
+            # Touch: the page a paged board shows (a swipe turns it), as the
+            # keys' cursor holds it: other tiles to tap (2026-12-22: the
+            # training grid's later pages, swiped to, counted as page one)
+            sig.append(";".join(f"{type(c).__name__}.page={c.current_page}" for mgr in managers(scene)
+                                for c in mgr.components if getattr(c, "visible", True)
+                                and isinstance(getattr(c, "current_page", None), int)
+                                and callable(getattr(c, "get_total_pages", None)) and c.get_total_pages() > 1))
         return tuple(sig)
+
+    def too_many_cursors(self, sig):
+        """Keyboard: whether *sig* is one cursor place more than MAX_CURSORS
+        of a screen already crawled (same screen, components and focus)."""
+        if self.mode not in BUTTON_MODES:
+            return False
+        screen, cursor = sig[:6] + sig[7:], sig[6]
+        # (full_crawl's prepared crawls are built without __init__)
+        seen = self.__dict__.setdefault("_cursors", collections.defaultdict(set))[screen]
+        if cursor in seen:
+            return False
+        if len(seen) >= MAX_CURSORS:
+            return True
+        seen.add(cursor)
+        return False
 
     def actions(self, game):
         """Every place worth tapping on this screen (keyboard mode: the six actions)."""
@@ -179,9 +284,16 @@ class Crawler:
                     comps.append(c)
         for c in comps:
             add(c.rect.center, comp_name(c))
-        # areas drawn inside one component (PetList's EXIT and arrows, grid cells)
+        # the parts of a board (UI rework 3.0): the pointer targets it lists,
+        # else one tap on each part a press would land on (board_parts)
         step = 24 * scale
         for c in comps:
+            parts = board_parts(c, scale)
+            for pos, name in parts:
+                add(pos, f"{comp_name(c)} {name}")
+            if parts:
+                continue
+            # areas drawn inside one component that says nothing of them
             r = c.rect
             nx, ny = max(1, min(10, r.width // step)), max(1, min(4, r.height // step))
             if nx > 1 or ny > 1:
@@ -199,7 +311,35 @@ class Crawler:
         # minigames and full-screen scenes take a tap anywhere
         add((w // 2, h // 2), "screen centre")
         add((w // 10, h // 10), "top-left corner")
-        return out + waits
+        return out + self.swipes(comps, scale) + waits
+
+    def swipes(self, comps, scale):
+        """Touch: a swipe each way across every component that takes drags
+        (a tile grid's pages, a list's scroll, the Library's tabs): touch's
+        own way to what a tap cannot reach (2026-12-22: the training grid's
+        second page, reached by the arrows, was never reached by a tap)."""
+        w, h = self.env.w, self.env.h
+        out, seen = [], set()
+        for c in comps:
+            if not callable(getattr(c, "handle_drag", None)):
+                continue
+            r = c.rect.clip((0, 0, w, h))
+            if r.width < 16 * scale or r.height < 16 * scale:
+                continue
+            cx, cy = r.center
+            dx = max(40 * scale, r.width // 3)
+            dy = max(30 * scale, r.height // 3)
+            name = comp_name(c)
+            for start, end, way in (((cx + dx // 2, cy), (cx - dx // 2, cy), "left"),
+                                    ((cx - dx // 2, cy), (cx + dx // 2, cy), "right"),
+                                    ((cx, cy + dy // 2), (cx, cy - dy // 2), "up"),
+                                    ((cx, cy - dy // 2), (cx, cy + dy // 2), "down")):
+                start = (max(0, min(w - 1, start[0])), max(0, min(h - 1, start[1])))
+                end = (max(0, min(w - 1, end[0])), max(0, min(h - 1, end[1])))
+                if (start, end) not in seen:
+                    seen.add((start, end))
+                    out.append(("swipe", start, end, f"{name} {way}"))
+        return out
 
     # .................................................. running inputs
     def settle(self, game, first=0):
@@ -229,7 +369,8 @@ class Crawler:
     def _settle_frames(self, game, first=0):
         """Frames until the screen stops changing. A press still waiting to
         act (ui.press: the main menu's icons open their scene 12 frames
-        after the input) is not a still screen: it is waited for first."""
+        after the input) is not a still screen: it is waited for first; so
+        is a board's cursor still sliding to its place."""
         from harness import press_pending
         env = self.env
         done = first
@@ -240,7 +381,8 @@ class Crawler:
             if self.online:
                 time.sleep(ONLINE_WAIT)       # views update from request threads
             now = self.label(game)
-            if now == last and done >= FRAMES_PER_STEP and not press_pending(game.scene):
+            if now == last and done >= FRAMES_PER_STEP and not press_pending(game.scene) \
+                    and not cursor_moving(game.scene):
                 return
             last = now
 
@@ -249,6 +391,8 @@ class Crawler:
             self.env.press(game, action[1])
         elif action[0] == "wait":
             self.env.frames(game, action[1])
+        elif action[0] == "swipe":
+            self.env.swipe(game, action[1], action[2])
         else:
             self.env.tap(game, action[1])
 
@@ -286,12 +430,13 @@ class Crawler:
         left = env.unpainted()
         if left:
             self.finding("paint", label, None, f"{left} px never painted", path)
+        from scene_sweep import drawn_rects
         w, h = env.w, env.h
         for mgr in managers(game.scene):
             for c in mgr.components:
                 if not getattr(c, "visible", True):
                     continue
-                r, b = c.rect, getattr(c, "base_rect", None)
+                r, b = drawn_rects(c, mgr)
                 name = f"{type(c).__name__}@{tuple(b if b is not None else r)}"
                 if r.left < 0 or r.top < 0 or r.right > w or r.bottom > h:
                     self.finding("bounds", label, None, f"{name} -> {tuple(r)} off the {w}x{h} canvas", path)
@@ -338,11 +483,15 @@ class Crawler:
             return None, None
         new_path = path + [action]
         for line in env.error_logs(logs):
+            if not self.online and OFFLINE_REQUEST.search(line):
+                continue                # the harness refused the network: the game said so and went on
             self.finding("logged", before_sig[0], action, line[:300], new_path)
         if type(game.scene).__name__ == "SceneError":
             self.finding("crash", before_sig[0], action, "reached the error scene", new_path)
         if spent > SLOW_MS and action[0] != "wait":
             self.finding("slow", before_sig[0], action, f"{spent:.0f} ms to handle and draw", new_path)
+        if action[0] == "swipe" and after_sig == before_sig:
+            exempt = True               # a swipe with nowhere to go owes no cancel
         if not exempt and len(env.sounds) == sounds:
             self.finding("silent", before_sig[0], action,
                          "changed the screen or focus without a sound" if after_sig != before_sig
@@ -352,6 +501,7 @@ class Crawler:
     def run(self):
         game = self.replay([])
         root = self.signature(game)
+        self.too_many_cursors(root)
         self.screens[root] = {"path": [], "label": root[0], "path_actions": []}
         self.check_screen(game, root, [])
         queue = collections.deque([(root, [], 0)])
@@ -375,6 +525,8 @@ class Crawler:
                 new_sig, game = self.step(path, action)
                 if new_sig is None:
                     continue
+                if new_sig not in self.screens and self.too_many_cursors(new_sig):
+                    continue                    # one cursor place more on a long list
                 self.edges[sig].add(new_sig)
                 if new_sig not in self.screens:
                     new_path = path + [action]
@@ -421,7 +573,7 @@ class Crawler:
                     self.finding("crash", label, ("tap", (0, 0), "waiting / tapping the screen centre"),
                                  f"{type(exc).__name__}: {exc}", [describe(a) for a in path],
                                  traceback.format_exc()[-2500:])
-        reached = {v["label"].split(" / ")[0] for v in self.screens.values()}
+        reached = scenes_reached(v["label"] for v in self.screens.values())
         import scene_sweep
         never = sorted(n for n, (_, cls) in scene_sweep.SCENES.items() if cls not in reached)
         return {"mode": self.mode, "fixture": self.fixture, "start": self.start, "res": f"{self.env.w}x{self.env.h}",
@@ -431,6 +583,28 @@ class Crawler:
                 "labels": sorted({v["label"] for v in self.screens.values()}),
                 "dead_ends": sorted(set(dead)), "timed_exits": sorted(set(timed)),
                 "unexplored": sorted(set(unexplored)), "findings": self.findings}
+
+
+def scenes_reached(labels):
+    """The scene classes the labels show. The Library's tabs are its own
+    scenes in the game's map (UI rework 3.0: SceneLibraryCards is the
+    Library opened on CARDS, and so on); a tab reached inside the Library
+    counts as that scene reached."""
+    reached = set()
+    try:
+        from scenes import scene_library
+        from ui.components.library_view import TAB_KEYS
+        tabs = {cls.START_TAB: cls.__name__ for cls in vars(scene_library).values()
+                if isinstance(cls, type) and issubclass(cls, scene_library.SceneLibrary) and cls.START_TAB}
+    except Exception:
+        TAB_KEYS, tabs = (), {}
+    for label in labels:
+        scene = label.split(" / ")[0]
+        reached.add(scene)
+        found = re.search(r"LibraryView\[tab=(\d+)", label)
+        if scene.startswith("SceneLibrary") and found and int(found.group(1)) < len(TAB_KEYS):
+            reached.add(tabs.get(TAB_KEYS[int(found.group(1))], scene))
+    return reached
 
 
 def input_mode_of(rg, mode):
@@ -573,6 +747,248 @@ def comp_name(c):
     return f"{type(c).__name__}{text}{where}"
 
 
+def level_value(v, numbers=False):
+    """How an attribute that names a level reads in a label: a string as it
+    is, True as "yes", a number when *numbers*, any other object as its
+    class; None for what is left out (None, False, "", a number, a tuple)."""
+    if v is None or v is False or v == "":
+        return None
+    if v is True:
+        return "yes"
+    if isinstance(v, str):
+        return v[:24]
+    if isinstance(v, (int, float)):
+        return v if numbers else None
+    if isinstance(v, (tuple, list, dict, set)) or (hasattr(v, "rect") and hasattr(v, "manager")):
+        return None                 # a container, or a component the scene holds (its `board`)
+    if isinstance(v, (types.MethodType, types.FunctionType, types.BuiltinFunctionType)):
+        return None                 # a method of that name (SceneCare.phase()), not a level
+    return type(v).__name__
+
+
+MODULE_NAMES = None
+
+
+def is_module_name(text, rg=None):
+    """Whether *text* names an installed module (its adventure, shop shelf
+    or egg page: the same screen with another module's data)."""
+    global MODULE_NAMES
+    if MODULE_NAMES is None:
+        if rg is None:
+            from core import runtime_globals as rg
+        MODULE_NAMES = {str(n).upper() for n in (getattr(rg, "game_modules", None) or {})}
+    return isinstance(text, str) and text.strip().upper() in MODULE_NAMES
+
+
+def screen_title(title, rg):
+    """The frame's title as a label reads it: a module's name as <module>,
+    numbers (a count, a page) as #."""
+    if is_module_name(title, rg):
+        return "<module>"
+    return re.sub(r"\d+", "#", title)[:24]
+
+
+def component_level(c):
+    """A visible board's level (LEVEL_ATTRS), with the Library's open pane:
+    "LibraryView[tab=2] DexPane[level=mods]"; "" for a component without one."""
+    words = []
+    for obj in (c, open_pane(c)):
+        if obj is None:
+            continue
+        found = []
+        for a in LEVEL_ATTRS:
+            if a == "index" and type(obj).__name__ not in INDEX_IS_TAB:
+                continue
+            if a not in vars(obj) and not isinstance(getattr(type(obj), a, None), property):
+                continue
+            try:
+                raw = getattr(obj, a)
+            except Exception:
+                continue
+            v = level_value(raw, numbers=a in TAB_NUMBERS or a == "index")
+            if is_module_name(v):
+                v = "<module>"          # the egg board's page of a module: one screen
+            if v is not None:
+                found.append(f"{a}={v}")
+        if found or obj is not c:
+            words.append(f"{type(obj).__name__}[{','.join(found)}]")
+    return " ".join(words)
+
+
+def open_pane(c):
+    """The pane a board shows (the Library's: its `panes` by `key`), or None."""
+    panes = vars(c).get("panes") if hasattr(c, "__dict__") else None
+    if not isinstance(panes, dict):
+        return None
+    try:
+        return panes.get(c.key)
+    except Exception:
+        return None
+
+
+def card_reveal():
+    """The card pack reveal's phase while it holds the screen, else None."""
+    try:
+        from ui.card_reveal import REVEAL
+    except Exception:
+        return None
+    if not getattr(REVEAL, "active", False):
+        return None
+    return getattr(REVEAL, "phase", None) or "on"
+
+
+def cursor_moving(scene):
+    """Whether a board's cursor is still sliding to its place (ui.library_kit
+    .Cursor): the screen has not settled, and its place is not read yet."""
+    from harness import managers
+    for mgr in managers(scene):
+        for c in mgr.components:
+            if not getattr(c, "visible", True) or not hasattr(c, "__dict__"):
+                continue
+            for obj in (c, open_pane(c)):
+                cursor = vars(obj).get("cursor") if obj is not None else None
+                if getattr(cursor, "moving", False) is True:
+                    return True
+    return False
+
+
+def _rect_tuple(r):
+    import pygame
+    try:
+        if isinstance(r, (list, tuple)) and len(r) == 4:
+            return tuple(int(round(float(v))) for v in r)
+        return tuple(pygame.Rect(r))
+    except (TypeError, ValueError):
+        return None
+
+
+def cursor_of(c):
+    """Where A lands inside a focused component (keyboard): the part a press
+    would show (press_rect, the focused sub-rectangle), a board's own cursor,
+    and which zone of it holds the cursor (the Library's tabs or pane)."""
+    from harness import quiet
+    words = []
+    for getter, args in (("press_rect", (None,)), ("get_focused_sub_rect", ())):
+        fn = getattr(c, getter, None)
+        if callable(fn):
+            try:
+                with quiet():
+                    r = _rect_tuple(fn(*args))
+            except Exception:
+                r = None
+            if r is not None:
+                words.append(f"{getter}={r}")
+                break
+    for obj in (c, open_pane(c)):
+        if obj is None:
+            continue
+        cursor = vars(obj).get("cursor")
+        r = _rect_tuple(getattr(cursor, "rect", None)) if cursor is not None else None
+        if r is not None:
+            words.append(f"{type(obj).__name__}.cursor={r}")
+        zone = vars(obj).get("zone")
+        if isinstance(zone, str):
+            words.append(f"zone={zone}")
+        if vars(obj).get("tab_focus"):
+            words.append(f"tab_cursor={vars(obj).get('tab_cursor')}")
+        if type(obj).__name__ in INDEX_IS_TAB:
+            continue
+        for a in CURSOR_ATTRS:
+            v = vars(obj).get(a)
+            if isinstance(v, int) and not isinstance(v, bool):
+                words.append(f"{a}={v}")
+    return " ".join(words)
+
+
+#: Lists a board keeps of what the pointer reaches, (rect, ...) or rects in
+#: its own 1x picture (the Library's panes, the shop and egg boards, Status)
+HIT_LISTS = ("hits", "groups")
+
+
+def board_parts(c, scale):
+    """Taps for the parts of a board, as (screen position, name).
+
+    The pointer targets it lists (HIT_LISTS, of the board and of the pane it
+    shows, and its tab_rects(), all in its 1x picture; a TabStrip's tabs);
+    else, for one that tells where a press lands (press_rect /
+    get_mouse_sub_rect, through ui.press.target_rect as the game asks it),
+    one tap on each distinct part found every PROBE_STEP base pixels.
+    Empty for a component that says nothing of its parts."""
+    import pygame
+    from harness import quiet
+    out, seen = [], set()
+    ox, oy = c.rect.topleft
+
+    def local(rect, name):
+        r = pygame.Rect(rect)
+        key = tuple(r)
+        if r.w > 0 and r.h > 0 and key not in seen:
+            seen.add(key)
+            out.append(((ox + r.centerx * scale, oy + r.centery * scale), f"{name}@{tuple(r)[:2]}"))
+
+    if type(c).__name__ == "TabStrip" and callable(getattr(c, "screen_rect", None)):
+        for i in range(len(getattr(c, "labels", []) or [])):
+            try:
+                r = pygame.Rect(c.screen_rect(i))
+            except Exception:
+                continue
+            out.append((r.center, f"tab {i}"))
+        return out
+    if callable(getattr(c, "_cell_rect", None)) and callable(getattr(c, "get_current_page_items", None)):
+        # the tile grid (MinigameGrid: Training, the battle's tabs, the
+        # adventure and link screens): each tile in sight on this page
+        try:
+            with quiet():
+                shown = getattr(c, "_shown", lambda i: True)
+                for i in range(len(c.get_current_page_items())):
+                    if shown(i):
+                        local(c._cell_rect(i), f"tile {i}")
+        except Exception:
+            pass
+        return out
+    for obj in (c, open_pane(c)):
+        if obj is None:
+            continue
+        for attr in HIT_LISTS:
+            entries = vars(obj).get(attr)
+            if not isinstance(entries, list):
+                continue
+            for i, entry in enumerate(entries):
+                rect = entry[0] if isinstance(entry, tuple) and entry else entry
+                if isinstance(rect, pygame.Rect):
+                    local(rect, f"{type(obj).__name__}.{attr}[{i}]")
+        tabs = getattr(obj, "tab_rects", None)
+        if callable(tabs):
+            try:
+                with quiet():
+                    for i, r in enumerate(tabs()):
+                        local(r, f"tab {i}")
+            except Exception:
+                pass
+    if out:
+        return out
+    if not (hasattr(c, "press_rect") or hasattr(c, "get_mouse_sub_rect")) or c.manager is None:
+        return out
+    from ui import press
+    step = max(1, PROBE_STEP * scale)
+    r = c.rect
+    groups = {}
+    with quiet():
+        for y in range(r.top + step // 2, r.bottom, step):
+            for x in range(r.left + step // 2, r.right, step):
+                try:
+                    part = press.target_rect(c.manager, c, (x, y))
+                except Exception:
+                    part = None
+                if part is not None and tuple(part) != tuple(r):
+                    groups.setdefault(tuple(part), (x, y))
+    for part, first in groups.items():
+        centre = pygame.Rect(part).center
+        out.append((centre if pygame.Rect(part).collidepoint(centre) and r.collidepoint(centre) else first,
+                    f"part@{part[:2]}"))
+    return out
+
+
 RECT_NAME = re.compile(r"(^|_)(\w*_)?rects?$")
 SKIP_GETTER = re.compile(r"^_?(set|update|rebuild|calc|compute|recalc|draw|render|scale|move)")
 
@@ -636,6 +1052,8 @@ def describe(action):
         return action[1] + (f" (focus: {action[2]})" if len(action) > 2 else "")
     if action[0] == "wait":
         return action[2]
+    if action[0] == "swipe":
+        return f"swipe {action[3]}"
     return f"tap {action[2]}"
 
 

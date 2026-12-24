@@ -9,7 +9,8 @@ the tutorial 26 fps. Each fix keeps a cache; these tests keep the caches in use:
 * the Library parsed every module's monster.json in one frame, three times
   over; it now builds a few modules per frame from each module's cached
   roster summary, and a second visit parses nothing;
-* the tutorial dialog re-rendered its wrapped text every frame to fade it.
+* the tutorial dialog re-rendered its wrapped text every frame to fade it
+  (since UI rework 3.0 it draws anew only while it moves).
 """
 import os
 import sys
@@ -243,44 +244,63 @@ class FrameCosts(unittest.TestCase):
         self.assertLessEqual(rebuilds, 2)
 
     def test_a_steady_tutorial_focus_is_not_copied_every_frame(self):
+        """The tutorial's highlight (UI rework 3.0): the dim with its hole is
+        built once and blitted as it is while the hole stands still; only the
+        cursor's corners are drawn each frame (small fills)."""
         import pygame
         from scenes.tutorial_scenes.tutorial_focus import TutorialFocus
         focus = TutorialFocus()
         focus.focus_on(10, 10, 50, 50)
-        while focus.state != focus.STATE_ACTIVE:
+        while not focus.is_fully_visible():
             focus.update()
-        self.assertTrue(focus.overlay_surface.get_flags() & (pygame.RLEACCEL | pygame.RLEACCELOK))
-        drawn = []
+        drawn, filled = [], []
 
         class Target:
             def blit(self, source, pos, *args, **kwargs):
                 drawn.append(source)
 
+            def fill(self, color, rect=None, *args, **kwargs):
+                filled.append(pygame.Rect(rect))
+
         for _ in range(3):
             focus.draw(Target())
+        self.assertTrue(focus.overlay_surface.get_flags() & (pygame.RLEACCEL | pygame.RLEACCELOK))
         self.assertEqual(len(drawn), 3)
         self.assertTrue(all(source is focus.overlay_surface for source in drawn),
-                        "a steady overlay was copied before every blit")
+                        "a steady overlay was copied or rebuilt before every blit")
+        self.assertTrue(filled and all(r.w * r.h <= 16 for r in filled), "the corners are small fills")
 
-    def test_the_tutorial_dialog_reuses_its_box_while_fading(self):
+    def test_the_tutorial_dialog_reuses_its_picture_while_it_waits(self):
+        """The tutorial's dialog (UI rework 3.0) draws its plate anew only
+        while it moves (arriving, the arrow's bob, a press): waiting, the
+        same picture is blitted frame after frame."""
         import pygame
         from ui.components.tutorial_dialog import TutorialDialog
         from ui.ui_manager import UIManager
         ui = UIManager(theme="BLUE")
-        dialog = TutorialDialog(x=7, y=190, width=226, height=50)
+        dialog = TutorialDialog(anchor="bottom")
         ui.add_component(dialog)
         dialog.show_message("Hello *world*, this is a long enough line to wrap.")
-        boxes = set()
-        for alpha in (20, 120, 255):
-            dialog.alpha = alpha
-            surface = dialog.render()
-            self.assertIsInstance(surface, pygame.Surface)
-            self.assertEqual(surface.get_alpha(), alpha)
-            boxes.add(id(surface))
-        self.assertEqual(len(boxes), 1, "the box was rendered again for an alpha change")
+        while not dialog.is_waiting():
+            dialog.update()
+        renders = [0]
+        original = dialog.render
+
+        def counting():
+            renders[0] += 1
+            return original()
+
+        dialog.render = counting
+        surface = pygame.Surface((240, 240))
+        dialog.draw(surface)
+        first = dialog._picture
+        for _ in range(5):                      # the arrow bobs every half second (15 frames)
+            dialog.draw(surface)
+        self.assertEqual(renders[0], 1, "the waiting dialog was drawn anew every frame")
+        self.assertIs(dialog._picture, first)
         dialog.show_message("Another message")
-        dialog.alpha = 255
-        self.assertNotIn(id(dialog.render()), boxes, "a new message reused the old box")
+        dialog.draw(surface)
+        self.assertIsNot(dialog._picture, first, "a new message reused the old picture")
 
 
 if __name__ == "__main__":

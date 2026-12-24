@@ -179,6 +179,11 @@ class Crawl:
         mod = self.mod
         cards = mod.cards if isinstance(mod.cards, dict) else {}
         packs = {p.get("id"): p for p in cards.get("packs") or []}
+        # A permanent item is always in the inventory, never used up (the
+        # DinoKun's foods, owner 2026-12-18; the Tamagotchi's Meal and Snack)
+        for it in mod.items:
+            if it.get("permanent"):
+                self._give_item(it.get("name"), OWN, "permanent: always in the inventory")
         for _ in range(12):
             changed = False
             # Shops: items and card packs.
@@ -336,7 +341,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPORTS, "collection"))
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
-    names = args.modules or audit_mod.RELEASE_MODULES
+    names = args.modules or audit_mod.NEXT_RELEASE_MODULES
     results = [Crawl(n).run().result() for n in names]
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "collection_crawl.json"), "w", encoding="utf-8") as fh:

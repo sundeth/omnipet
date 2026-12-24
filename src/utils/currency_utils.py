@@ -329,9 +329,3 @@ def pay_earnings(earnings):
             paid.append((module_name, currency_name, got))
     return paid
 
-
-def pay_training(results):
-    """Pay each module's currencies for one training (`training_earnings`).
-    Returns the lines to show ("+20P")."""
-    return ["+" + format_amount(name, currency, got)
-            for name, currency, got in pay_earnings(training_earnings(results))]

@@ -4,7 +4,9 @@ scenes.library_views.settings): main lists the sections; each other section
 lists its rows. A row has a key, a label and a type: "cycle" and "toggle"
 rows have ``get`` (the value shown) and ``set`` (``set(increase)``: what
 LEFT/RIGHT do); "action" rows are opened by the tab (Change Mode, Replay
-Tutorial, Remap Input, Test Graphics, Window Size, Backgrounds...).
+Tutorial, Remap Input, Test Graphics, Window Size, Backgrounds...). A row may
+name itself as things stand with ``label_now`` (Updates' button) and do its
+own work with ``run`` (False: it could not).
 """
 import datetime
 
@@ -91,7 +93,7 @@ def get_sections():
             return "Off"
         return t.strftime("%H:%M")
 
-    def _change_time(current, increase, start_hour, end_hour, is_sleep=False):
+    def _change_time(current, increase, end_hour, is_sleep=False):
         time_slots = []
         if is_sleep:
             time_slots.append(datetime.time(12, 30))
@@ -121,10 +123,10 @@ def get_sections():
         return time_slots[new_idx]
 
     def _cycle_wake(increase):
-        cfg.wake_time = _change_time(cfg.wake_time, increase, 0, 12, is_sleep=False)
+        cfg.wake_time = _change_time(cfg.wake_time, increase, 12, is_sleep=False)
 
     def _cycle_sleep(increase):
-        cfg.sleep_time = _change_time(cfg.sleep_time, increase, 12, 0, is_sleep=True)
+        cfg.sleep_time = _change_time(cfg.sleep_time, increase, 0, is_sleep=True)
 
     main_options = [
         {"key": "gameplay",     "label": "Gameplay",     "type": "action"},
@@ -136,6 +138,9 @@ def get_sections():
     ]
     if runtime_globals.IS_ANDROID:
         main_options.append({"key": "system", "label": "System", "type": "action"})
+    from services import update_service
+    if update_service.supported():
+        main_options.append({"key": "updates", "label": "Updates", "type": "action"})
 
     sections = [
         {
@@ -167,6 +172,11 @@ def get_sections():
                 {"key": "flashy_animations", "label": "Flashy Effects", "type": "toggle",
                  "get": lambda: "ON" if cfg.flashy_animations else "OFF",
                  "set": lambda inc: setattr(cfg, 'flashy_animations', not cfg.flashy_animations)},
+                # Pets of modules that are not fighters (module.json
+                # `non_combat`: the DinoKun) battle too; never a Baby I.
+                {"key": "non_combat_battles", "label": "All Pets Fight", "type": "toggle",
+                 "get": lambda: "ON" if cfg.non_combat_battles else "OFF",
+                 "set": lambda inc: setattr(cfg, 'non_combat_battles', not cfg.non_combat_battles)},
             ],
         },
         {
@@ -229,4 +239,22 @@ def get_sections():
                 {"key": "notification_settings", "label": "Notification Settings", "type": "action"},
             ],
         })
+    if update_service.supported():
+        def _run_update():
+            _label, run = update_service.action()
+            return bool(run) and run()
+
+        rows = [
+            {"key": "update_mode", "label": "New Versions", "type": "cycle",
+             "get": lambda: update_service.MODE_LABELS[update_service.settings()["mode"]],
+             "set": lambda inc: update_service.cycle_mode(1 if inc else -1)},
+            {"key": "update_action", "label": "Check Now", "type": "action",
+             "label_now": lambda: update_service.action()[0], "run": _run_update},
+        ]
+        previous = update_service.previous_version()
+        if previous:
+            rows.append({"key": "update_restore", "label": "Undo Update", "type": "action",
+                         "confirm": f"Again: back to {previous}",
+                         "run": update_service.restore_previous})
+        sections.append({"key": "updates", "title": "UPDATES", "options": rows})
     return {s["key"]: s for s in sections}

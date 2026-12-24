@@ -32,7 +32,6 @@ Controls (virtual keyboard):
 """
 
 import pygame
-import string
 from ui.components.component import UIComponent
 from core import runtime_globals
 

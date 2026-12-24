@@ -67,12 +67,22 @@ def _http_session():
     handshake per call). A connection that cannot be made is tried twice
     more: the request was never sent, so even a login is safe to repeat. A
     GET that meets a gateway error (Cloudflare's 52x while the server is
-    slow to reach) is asked again too; other requests never are."""
+    slow to reach) is asked again too; other requests never are.
+
+    Every request says which game asks (utils.game_version.client_headers:
+    User-Agent, X-Omnipet-Version, X-Omnipet-Platform), so Omninet answers
+    with the module versions this game can run. 1.0 games send none and
+    count as 1.0."""
     retry = Retry(total=None, connect=2, read=0, redirect=0, other=0,
                   status=2, status_forcelist=(502, 503, 504, 520, 521, 522, 523, 524),
                   allowed_methods=frozenset({'GET', 'HEAD'}),
                   backoff_factor=0.5, raise_on_status=False)
     session = requests.Session()
+    try:
+        from utils.game_version import client_headers
+        session.headers.update(client_headers())
+    except Exception as exc:                  # never stop the game going online
+        runtime_globals.game_console.log(f"[OmninetService] no version headers: {exc!r}")
     adapter = HTTPAdapter(max_retries=retry)
     session.mount('http://', adapter)
     session.mount('https://', adapter)

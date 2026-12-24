@@ -4,10 +4,9 @@ ARENA tab and its screens (arena_screens) read the season, the team, a
 finished team waiting for its results and what to say, as the Connect
 scene's ArenaView fetches them.
 
-ArenaData is ArenaView without its widgets: the same worker
+ArenaData is ArenaView with the readings the tab wants: the same worker
 (``_refresh_async``), the same server calls, the freezer locks it repairs and
-the season results it applies to the pets (``_apply_finished``), so the two
-hubs cannot drift. Its "widgets" are stand-ins that only keep their text.
+the season results it applies to the pets (``_apply_finished``).
 One instance lives while the Battle scene shows the ARENA (``ArenaData.get``),
 shared by the tab and the screens it opens, refreshed when the tab opens.
 """
@@ -17,43 +16,14 @@ from core import runtime_globals
 from scenes.connect_views.arena_view import ArenaView, _parse_time, _short_delta
 
 
-class _Widget:
-    """A stand-in for ArenaView's labels and buttons: their text and state."""
-
-    def __init__(self):
-        self.text = ""
-        self.visible = True
-        self.enabled = True
-        self.color_override = None
-        self.on_click_callback = None
-        self._center_origin = 0
-
-    def set_text(self, text):
-        self.text = str(text)
-
-    set_value = set_text
-
-    def set_enabled(self, on):
-        self.enabled = bool(on)
-
-    def set_slot_count(self, count):
-        pass
-
-    def set_pets(self, pets):
-        pass
-
-    def _apply_center(self):
-        pass
-
-
 #: The tab's states (state())
 LOADING, OFFLINE, NO_SEASON, CLOSING, PENDING, NO_TEAM, TEAM, SPENT = (
     "loading", "offline", "no_season", "closing", "pending", "no_team", "team", "spent")
 
 
 class ArenaData(ArenaView):
-    """ArenaView's data and worker, no widgets; ``version`` grows whenever
-    something new arrived (the tab rebuilds on it)."""
+    """ArenaView's data and worker; ``version`` grows whenever something
+    new arrived (the tab rebuilds on it)."""
 
     _current = None
 
@@ -81,19 +51,7 @@ class ArenaData(ArenaView):
     def __init__(self):
         self.version = 0
         self.rendered = False
-        super().__init__(None, self._nowhere)
-
-    def _nowhere(self, *args, **kwargs):
-        """ArenaView's own navigation: unused here."""
-
-    def _build_ui(self):
-        self._components = []
-        for name in ("team_header_label", "team_display", "create_team_button", "rank_value", "score_value",
-                     "record_value", "time_label", "find_button", "status_label", "info_label", "rules_button",
-                     "ranks_button", "history_button", "back_button"):
-            setattr(self, name, _Widget())
-        self.pet_labels = [_Widget() for _ in range(3)]
-        self._show_notice()
+        super().__init__()
 
     def _render_state(self):
         super()._render_state()
@@ -101,7 +59,6 @@ class ArenaData(ArenaView):
         self.version += 1
 
     def _show_notice(self):
-        super()._show_notice()
         self.version += 1
 
     def cleanup(self):

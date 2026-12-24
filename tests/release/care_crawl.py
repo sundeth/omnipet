@@ -103,6 +103,13 @@ def care(p, keep_ailment=False):
     (unless *keep_ailment*), weight off 99 G."""
     p.hunger = p.strength = full(p)
     p.hunger_empty_minutes = p.strength_empty_minutes = 0
+    # The need meters full too (Thirst, Happiness: an empty one can kill)
+    from utils import need_meters
+    from utils.module_utils import get_module
+    for meter in need_meters.METERS:
+        setattr(p, meter, need_meters.cap(get_module(p.module), meter))
+        setattr(p, f"{meter}_empty_minutes", 0)
+    p.aged_mistakes = p.misbehaving = 0
     p.starvation_counter = p.debilitation_counter = 0
     p.care_food_mistake_timer = p.care_strength_mistake_timer = p.care_sleep_mistake_timer = 0
     p.mistakes = 0
@@ -129,6 +136,10 @@ class Deaths:
             deaths.log.append(dict(
                 pet=pet.name, stage=pet.stage, life=getattr(pet, "life_minutes", 0),
                 evol=pet._evol_minutes, time=pet.time, cause=getattr(pet, "death_cause", "") or "",
+                form=getattr(pet, "form_minutes", 0) or 0,
+                # each ailment's timer as it died: a death route (the XWM's
+                # back to its starter) restarts them right after
+                timers={k: getattr(pet, ailments.TIMERS[k], 0) or 0 for k in ailments.KINDS},
                 lifespan=lifespan_rules.death_cause(pet, module, pet.can_evolve) if module else "",
                 ailment=ailments.death_cause(pet, module) if module else "", mistakes=pet.mistakes))
             return original(pet, now, late)
@@ -213,9 +224,13 @@ class Crawler:
                                     ("ultimate", self.activity_ultimate),
                                     ("rescued, near death again", self.activity_rescue),
                                     ("baby that evolves lives", self.activity_baby)],
-                  "Age 5": [("needs from age 5", self.age5_needs), ("16 mistakes from age 5", self.age5_mistakes)]}
+                  "Age 5": [("needs from age 5", self.age5_needs), ("16 mistakes from age 5", self.age5_mistakes)],
+                  "Final Form Time": [("last form dies at its time", self.final_form_dies)]}
         for window in lifespan_rules.WINDOW_STAGES:
             checks[window] = [("the window closes", self.window_closes), ("earlier stages wait", self.window_waits)]
+        if rule not in checks:
+            # a rule this crawl has no checks for yet fails it, not the whole crawl
+            return self.add("lifespan", "rule", False, f"no checks for lifespan_rule {rule}", result="error")
         for check, fn in checks[rule]:
             self.guard("lifespan", check, fn)
 
@@ -232,9 +247,37 @@ class Crawler:
             p = life.pet(record)
             ran = life.run(p, 16 * DAY)
             alive = p.state != "dead" and p in game_globals.pet_list
-            self.add("lifespan", "lives on", alive,
+            # A form that falls ill by its own clock (sickness_time, the
+            # Tamagotchi's old age) dies at the module's count of them
+            clock = int(record.get("sickness_time") or 0)
+            ill = clock and int(getattr(self.module, "death_max_sicknesses", 0) or 0)
+            died = life.deaths.log[-1] if life.deaths.log else {}
+            ok = died.get("ailment") == "sicknesses" if ill and not alive else alive
+            self.add("lifespan", "dies of its sicknesses" if ill else "lives on", ok,
                      f"{record['name']} (stage {record['stage']}): {ran // DAY} days, "
-                     + ("alive" if alive else f"died: {life.deaths.log[-1:]}"))
+                     + ("alive" if alive else f"died: {died}"))
+
+    def final_form_dies(self):
+        """Final Form Time (the DinoKun, 2026-12-18): a last form (no route,
+        or only ones tried at death) with a ``time`` dies of old age that
+        many minutes into the form, asleep or awake, and is not saved."""
+        from utils import evolution_rules
+        last = [m for stage in range(8, 0, -1) for m in forms(self.module, stage)
+                if int(m.get("time") or 0) > 0
+                and all(evolution_rules.is_death_route(e) for e in (m.get("evolve") or []))]
+        if not last:
+            return self.skip("lifespan", "last form dies at its time", "no last form with a time")
+        record = last[0]
+        limit = int(record["time"])
+        with Life(self) as life:
+            p = life.pet(record, form_minutes=0)
+            life.run(p, limit + 60, stop=lambda q: q.state == "dead")
+            death = life.deaths.log[0] if life.deaths.log else None
+            ok = (death is not None and abs(death["form"] - limit) <= 2 and death["lifespan"] == "old_age"
+                  and not p.dying)
+            self.add("lifespan", "last form dies at its time", ok,
+                     f"{record['name']}: time {limit}; died at form minute {death['form']} "
+                     f"({death['cause'] or death['lifespan']})" if death else f"{record['name']}: time {limit}; never died")
 
     def old_age(self):
         days = int(getattr(self.module, "death_old_age", 0) or 0)
@@ -524,7 +567,7 @@ class Crawler:
                     return q.state == "dead"
                 life.run(p, limit + 30, keep_ailment=True, stop=watch)
                 death = life.deaths.log[0] if life.deaths.log else None
-                when = seen.get("at") or (getattr(p, ailments.TIMERS[kind]) if death else None)
+                when = seen.get("at") or (death["timers"][kind] if death else None)
                 good = death is not None and when is not None and limit < when <= limit + CARE_EVERY
                 cause = (death or {}).get("cause") or (death or {}).get("ailment")
                 good &= cause in ("", ailments.TIMER_CAUSES[kind])

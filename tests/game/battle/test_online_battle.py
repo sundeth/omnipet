@@ -214,6 +214,9 @@ class OnlineBattle(unittest.TestCase):
         self.assertTrue(peer.press_start())
         self.assertTrue(self.frames_until(game, lambda: isinstance(game.scene, SceneBattlePvP), peer),
                         f"the battle never opened: {confirm.session.state} {confirm.session.error}")
+        # (hosting, the game opens the battle as it sends it: the peer may not
+        # have read it yet)
+        self.assertTrue(wait_for(lambda: peer.update() == "battle", 5), "the peer never got the battle")
         data = env.rg.pvp_battle_data
         self.assertTrue(data["is_online_mode"])
         self.assertEqual((data["my_player_name"], data["enemy_player_name"]), ("Tamer", "Peer"))

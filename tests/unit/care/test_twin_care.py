@@ -105,6 +105,35 @@ class Burpmon(Base):
         pet.update_99g_effect()
         self.assertFalse(pet.burpmon_active)
 
+    def test_each_change_keeps_the_form_it_leaves(self):
+        """Into Burpmon and out of it, the form it leaves goes to the main
+        screen's change scene (runtime_globals.burpmon_changes; owner,
+        2026-12-06: the Digimon shakes, then three smoke pictures); a pet
+        whose pictures are not loaded (a save being read) leaves none."""
+        pet = self.pet(weight=81)
+        old = ["vegiemon %d" % k for k in range(15)]
+        pairs = {0: "vegiemon 0R"}                       # its own right-facing drawings
+        with patch.dict(runtime_globals.pet_sprites, {pet: old}), \
+                patch.dict(runtime_globals.pet_sprites_right, {pet: pairs}), \
+                patch.object(runtime_globals, "burpmon_changes", {}, create=True):
+            pet.update_99g_effect()
+            self.assertTrue(pet.burpmon_active)
+            self.assertEqual(runtime_globals.burpmon_changes[pet],
+                             {"frames": old, "right": pairs, "module": pet.module})
+            runtime_globals.burpmon_changes.clear()
+            runtime_globals.pet_sprites[pet] = ["burpmon"]
+            pet.weight = 65
+            pet.update_99g_effect()
+            self.assertEqual(runtime_globals.burpmon_changes[pet]["frames"], ["burpmon"], "and out of it")
+            runtime_globals.burpmon_changes.clear()
+            pet.weight = 70
+            pet.update_99g_effect()
+            self.assertEqual(runtime_globals.burpmon_changes, {}, "no change, no scene")
+            other = self.pet(weight=40)
+            other.become_burpmon()
+            self.assertTrue(other.burpmon_active)
+            self.assertNotIn(other, runtime_globals.burpmon_changes, "no pictures loaded: no scene")
+
     def test_an_event_makes_one_at_exactly_80(self):
         pet = self.pet(weight=30)
         ec._make_burpmon(pet)

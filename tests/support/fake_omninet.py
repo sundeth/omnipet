@@ -31,6 +31,7 @@ import copy
 import io
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -140,7 +141,11 @@ class FakeOmninet:
         self.purchases = {}         # account id -> [purchase rows]
         self.reward_keys = {}       # account id -> {key: coins}
         self.catalog = {"module": {}, "item": {}, "cosmetic": {}, "gameplay": {}, "special": {}}
-        self.module_files = {}      # module id -> zip bytes
+        self.module_files = {}      # module id -> zip bytes (its first version's)
+        #: Each module's versions, oldest first: {id: [{"version",
+        #: "min_game_version", "zip"}]}. Omninet answers each game with the
+        #: newest one it can run (plan-module-min-version.md §6).
+        self.module_versions = {}
         self.special_files = {}     # special id -> {file name: png bytes}
         self.sprites = {}           # (kind, id) -> png bytes
         #: Downloads (cosmetic, item) carry their pictures: not on Omninet
@@ -329,15 +334,49 @@ class FakeOmninet:
             return row
 
     def add_module(self, name, zip_bytes, version="1.0.0", description="", category="Classics",
-                   official=True, icon=None, logo=None, owner="Omnipet"):
+                   official=True, icon=None, logo=None, owner="Omnipet", min_game_version=None):
         row = self._add("module", {"name": name, "version": str(version),
                                    "description": description, "category": category,
                                    "is_official": official, "owner_nickname": owner})
         with self.lock:
             self.module_files[row["id"]] = zip_bytes
+            # the first version's zip is module_files' (a test may swap it)
+            self.module_versions[row["id"]] = [{"version": str(version), "min_game_version": min_game_version,
+                                                "zip": None}]
             self.sprites[("module_icon", row["id"])] = icon or png_bytes(16, 16)
             self.sprites[("module_logo", row["id"])] = logo or png_bytes(40, 44, (200, 80, 40, 255))
         return row
+
+    def add_module_version(self, row, version, zip_bytes, min_game_version=None):
+        """Publish a newer *version* of the module *row* (add_module's)."""
+        with self.lock:
+            self.module_versions[row["id"]].append({"version": str(version),
+                                                    "min_game_version": min_game_version,
+                                                    "zip": zip_bytes})
+
+    # ---- serving each game what it can run (Omninet's ModuleService.resolve)
+    @staticmethod
+    def _version_tuple(text):
+        m = re.fullmatch(r"([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?", (str(text or "").split() or [""])[0])
+        return tuple(int(g or 0) for g in m.groups()) if m else None
+
+    def client_version(self, headers, query=None):
+        """The game asking: X-Omnipet-Version, else ?game_version=; None
+        (a 1.0 game, counted as 1.0.1) when neither can be read."""
+        given = next((v for k, v in headers.items() if k.lower() == "x-omnipet-version"), None)
+        if given is None and query:
+            given = (query.get("game_version") or [None])[0]
+        return self._version_tuple(given)
+
+    def _runs(self, entry, client):
+        minimum = self._version_tuple(entry["min_game_version"]) if entry["min_game_version"] else None
+        return minimum is None or minimum <= (client or (1, 0, 1))
+
+    def resolve_module(self, module_id, client):
+        """(the version *client* gets or None, the newest version)."""
+        versions = self.module_versions.get(module_id) or []
+        runnable = [v for v in versions if self._runs(v, client)]
+        return (runnable[-1] if runnable else None), (versions[-1] if versions else None)
 
     def add_item(self, name, price=10, description="", sprite_name="", json_data=None, sprite=None,
                  item_id=None):
@@ -601,6 +640,29 @@ class FakeOmninet:
             raise _HTTPError(404, "Not Found")
         return fn(method, route[1:], query, headers, body)
 
+    # /updates/...  (the files of support/update_fixture.publish)
+    updates_root = None
+
+    def _r_updates(self, method, rest, query, headers, body):
+        if rest == ["check"]:
+            from services.update_service import order
+            sent = {k.lower(): v for k, v in headers.items()}
+            path = os.path.join(self.updates_root or "", "stable", sent.get("x-omnipet-platform", "") + ".json")
+            newest = None
+            if self.updates_root and os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    newest = json.load(f)
+            have = order(sent.get("x-omnipet-version"))
+            told = newest and have and order(newest["version"]) > have
+            return 200, {"update": newest if told else None}, "application/json"
+        if rest[:1] == ["blobs"]:
+            rest = ["blobs", rest[1][:2], rest[1]]
+        path = os.path.join(self.updates_root or "", *rest)
+        if not self.updates_root or not os.path.isfile(path):
+            raise _HTTPError(404, "No such update file")
+        with open(path, "rb") as f:
+            return 200, f.read(), "application/octet-stream"
+
     # /auth/...
     def _r_auth(self, method, rest, query, headers, body):
         op = rest[0] if rest else ""
@@ -685,10 +747,24 @@ class FakeOmninet:
                 user = self._user(headers, required=False)
                 price = 0 if user is not None and not self._has_module(user) else MODULE_FIXED_PRICE
                 cat = (query.get("category") or [None])[0]
-                out = [{"id": r["id"], "name": r["name"], "version": r["version"],
-                        "description": r["description"], "category": r["category"], "price": price,
-                        "owner_nickname": r["owner_nickname"], "is_official": r["is_official"]}
-                       for r in rows if not cat or r["category"] == cat]
+                client = self.client_version(headers, query)
+                out = []
+                for r in rows:
+                    if cat and r["category"] != cat:
+                        continue
+                    chosen, latest = self.resolve_module(r["id"], client)
+                    if client is None and chosen is None:
+                        continue            # a 1.0 game never sees a module it cannot run
+                    shown = chosen or latest or {"version": r["version"], "min_game_version": None}
+                    entry = {"id": r["id"], "name": r["name"], "version": shown["version"],
+                             "description": r["description"], "category": r["category"], "price": price,
+                             "owner_nickname": r["owner_nickname"], "is_official": r["is_official"]}
+                    if client is not None:
+                        entry.update(min_game_version=shown["min_game_version"],
+                                     compatible=chosen is not None,
+                                     latest_version=(latest or shown)["version"],
+                                     latest_min_game_version=(latest or shown)["min_game_version"])
+                    out.append(entry)
             elif kind == "item":
                 out = [{k: r[k] for k in ("id", "name", "description", "price", "sprite_name")}
                        for r in rows]
@@ -800,7 +876,14 @@ class FakeOmninet:
             raise _HTTPError(404, "Not Found")
         module_id, what = rest
         if what == "download":
-            data = self.module_files.get(module_id)
+            client = self.client_version(headers, query)
+            chosen, _latest = self.resolve_module(module_id, client)
+            wanted = (query.get("version") or [None])[0]
+            if wanted is not None:
+                chosen = next((v for v in self.module_versions.get(module_id) or []
+                               if v["version"] == wanted and self._runs(v, client)), None)
+            data = chosen["zip"] if chosen is not None and chosen["zip"] is not None \
+                else self.module_files.get(module_id) if chosen is not None else None
             if data is None:
                 raise _HTTPError(404, "Module file not found")
             return 200, data, "application/zip"

@@ -90,7 +90,6 @@ class LoginFlow:
             if not ok:
                 if hasattr(self, '_conn_label') and self._conn_label:
                     self._conn_label.set_text(UNREACHABLE)
-                    self._conn_label.color_override = (255, 140, 80)
             else:
                 if hasattr(self, '_conn_label') and self._conn_label:
                     self._conn_label.set_text("")
@@ -266,7 +265,6 @@ class LoginFlow:
         unlocked.
         """
         if hasattr(self, 'timer_label') and self.timer_label:
-            self.timer_label.color_override = (255, 140, 80)
             self.timer_label.set_text("Code expired - tap Resend")
         if hasattr(self, 'resend_button') and self.resend_button:
             self.resend_button.set_enabled(True)
@@ -291,7 +289,6 @@ class LoginFlow:
             self._verify_seconds = 5 * 60
             self._verify_frame_counter = 0
             if hasattr(self, 'timer_label') and self.timer_label:
-                self.timer_label.color_override = (150, 150, 150)
                 self.timer_label.set_text(self._format_timer())
             if hasattr(self, 'code_entry') and self.code_entry:
                 self.code_entry.reset()
@@ -613,12 +610,10 @@ class LoginFlow:
 
 class _Shim:
     """Stands for a Label LoginFlow writes to (the code's timer, the
-    message, the connection check): keeps the text; the scene draws it its
-    own way."""
+    connection check): keeps the text; the scene draws it its own way."""
 
     def __init__(self, on_change=None):
         self.text = ""
-        self.color_override = None
         self.on_change = on_change
 
     def set_text(self, text):
@@ -676,10 +671,8 @@ class SceneLogin(BaseScene, LoginFlow):
         self._started_logged_in = omninet_service.is_logged_in()
         self._login_completed = False
         self._components = []
-        self._from_connect = runtime_globals.game_state in ("connect", "shop", "login")
         self._mandatory = game_globals.is_progress_mode() and not omninet_service.is_logged_in()
         # This scene's
-        self.error_label = _Shim()
         self.timer_label = _Shim()
         self._conn_label = None
         self._message = None             # (text, colour or None)

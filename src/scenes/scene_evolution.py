@@ -99,7 +99,11 @@ class SceneEvolution:
                     f"{show.demo_index + 1}/{len(PLAYLIST)} {show.title}",
                     f"SONG {which}: {title}",
                     "LEFT/RIGHT UP/DOWN  A SKIP  B EXIT")]
+        # under the clock's band while a death's prelude shows the main screen
         y = 2
+        cutscene = self.cutscene
+        if game_globals.showClock and cutscene.world is not None and cutscene.t < cutscene.prelude_end:
+            y += int(20 * runtime_globals.UI_SCALE)
         for line in lines:
             surface.blit(line, (2, y))
             y += line.get_height()
@@ -156,6 +160,10 @@ class MainScreen:
         w, h = runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT
         bottom = dying.y + h if dying is not None else _ground_baseline_y()
         self.spot = pygame.Rect((runtime_globals.SCREEN_WIDTH - w) // 2, bottom - h, w, h)
+        #: Pixels kept clear beside the spot, (left, right): what the
+        #: cutscene draws past it (a Tamagotchi's skull, ui.evolution.
+        #: chi_farewell)
+        self.room = (0, 0)
 
     def update(self):
         """The pets' animation and walking, as the main screen's frames run
@@ -190,11 +198,13 @@ class MainScreen:
         width, half = runtime_globals.SCREEN_WIDTH, runtime_globals.PET_WIDTH / 2
         centre = x + half
         if centre < width / 2:
-            low, high, f = half, self.spot.left - half, centre / (width / 2)
+            low, high, f = half, self.spot.left - self.room[0] - half, centre / (width / 2)
         else:
-            low, high, f = self.spot.right + half, width - half, (centre - width / 2) / (width / 2)
+            low, high, f = self.spot.right + self.room[1] + half, width - half, (centre - width / 2) / (width / 2)
         f = min(1.0, max(0.0, f))
-        return int(low + (high - low) * f - half) if high > low else x
+        # No room left on that side (what the cutscene keeps clear fills it):
+        # at the screen's edge
+        return int(low + (high - low) * f - half) if high > low else int(low - half)
 
 
 def _with_world(cutscene):

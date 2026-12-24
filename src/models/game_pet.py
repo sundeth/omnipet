@@ -8,17 +8,16 @@ from core import pet_stats
 from models.animation import Animation, PetFrame
 import core.constants as constants
 from models.game_digidex import register_digidex_entry
-from utils.sprite_utils import (load_pet_sprites_resolved, convert_sprites_to_list,
+from utils.sprite_utils import (is_card_frame, load_pet_sprites_resolved, slot_pos, convert_sprites_to_list,
                                 pair_right_frames, right_facing)
 from models.game_poop import GamePoop
 from utils.module_names import current_module_name
-from utils.module_utils import get_module
+from utils.module_utils import get_module, installed_digimon_name
 from utils.pygame_utils import blit_with_cache, sprite_load
 from utils.scene_utils import change_scene
 from utils.utils_unlocks import is_unlocked, unlock_item
-from utils.asset_utils import image_load
 from utils.data_compat import availability as read_availability, get_data
-from utils import ailments, atk_numbering, care_rules, device_numbering, evolution_rules, evolution_shows, gcell_rules, lifespan_rules, sleep_rules
+from utils import ailments, art_overrides, atk_numbering, burst_utils, care_rules, device_numbering, discipline, education, evolution_rules, evolution_shows, gcell_rules, kun_format, pet_formats, lifespan_rules, need_meters, room_temperature, sleep_rules, vb_format
 from utils.inventory_utils import expire_midnight_items
 
 
@@ -39,6 +38,15 @@ COLOUR_CROSSOVER_MODULES = ("DMGZ", "DMH", "DMXW")
 #: device says it is not one of them. Measured on a Monster Hunter edition
 #: (filmed battle 44) and an Xros Wars one (battle 45).
 COLOUR_CROSSOVER_VERSION = 5
+
+#: A `_kun` pet's drink pose (utils.kun_format SLOTS "drink"), for the eating
+#: frames EAT1 and EAT2 while it takes a drink (GamePet.draw)
+DRINK_FRAMES = (13, 14)
+#: Its idle frames in a room too cold (the shiver, 17 18) or too hot (the hot
+#: face with the neutral one, 19 3: kun_format POSES "angry") for it
+ROOM_POSES = {"cold": (17, 18), "hot": (19, 3)}
+#: The hatching on the main screen: an egg's last seconds
+HATCH_SECONDS = 5
 
 #: The overlays (Cheer, Sleep, Sick, Mad, Dots) at another height than they
 #: were loaded at: {(id, height): (overlay, picture)}
@@ -141,6 +149,10 @@ class GamePet:
         # virus bar, kept through evolutions until a `virus` route spends it.
         self.poop_mistake_timers = []
         self.virus = 0
+        # Meals by diet group over the pet's life (the `total_diet` routes;
+        # utils.evolution_rules.count_meal). The form's own are reset with
+        # the other form counts.
+        self.total_diet_counts = {}
         self._reliability_sleep_call_resolved = False
         self.reset_variables()
         self.load_sprite()
@@ -238,6 +250,12 @@ class GamePet:
         self.stomach = data.get("stomach")
         self.hunger_loss = data.get("hunger_loss")
         self.strength_loss = data.get("strength_loss")
+        # Thirst and Happiness drain times (utils.need_meters)
+        need_meters.read_form(self, data)
+        # What makes it misbehave, and how long it stays well by itself
+        # (utils.discipline, utils.ailments)
+        discipline.read_form(self, data)
+        self.sickness_time = max(0, int(data.get("sickness_time", 0) or 0))
         self.power = data.get("power")
         #: The rate this Digimon's charge asks for, in the Digivice iC's own
         #: RPM. **Per Digimon, not per stage**: the iC roster gives every
@@ -258,6 +276,12 @@ class GamePet:
         self.attribute = data.get("attribute")
         self.digisoul = data.get("digisoul", "")
         self.energy = data.get("energy")
+        # The Digivice Burst's Burst Points (utils.burst_utils): the form's
+        # maximum, and the BP the pet holds, kept across an evolution (full
+        # for a form that had none).
+        previous_bp_max = getattr(self, "burst_points", 0) or 0
+        self.burst_points = max(0, int(data.get("burst_points", 0) or 0))
+        self.bp = burst_utils.carry_over(previous_bp_max, getattr(self, "bp", None), self.burst_points)
 
         self.heal_doses = data.get("heal_doses", 1)
         self.hp = data.get("hp", 0)
@@ -268,7 +292,7 @@ class GamePet:
         self.condition_hearts_max = int(data.get("condition_hearts", 0))
         self.jogress_available = int(get_data(data, "jogress_available", 0))
 
-        # Battle-only temporary evolutions (Mode Change / Xros) and availability
+        # Battle-only temporary evolutions (Mode Change / Xros / Burst) and availability
         # ("Normal" default; "Unobtainable" / "Friend" pets aren't hatchable).
         self.temp_evolve = data.get("temporary-evolution") or []
         self.availability = read_availability(data)
@@ -317,6 +341,15 @@ class GamePet:
         # Countdown counters: start at max, tick down 1/min, trigger & reset at 0
         self._cd_hunger = self.hunger_loss or 0
         self._cd_strength = self.strength_loss or 0
+        # Thirst and Happiness: their drain, calls and empty minutes start
+        # over (utils.need_meters)
+        need_meters.reset_form(self)
+        # Discipline, the life's mistakes and old age (utils.discipline,
+        # care_rules, lifespan_rules)
+        discipline.reset_form(self)
+        care_rules.migrate_life(self.__dict__)
+        lifespan_rules.reset(self)
+        education.migrate(self.__dict__)        # a new pet's grade; kept through its forms
         # The poop countdown runs on through an evolution (the owner's Twin kept
         # its hourly poop minute across two, 2026-10-06); it starts fresh only
         # when the previous form had none, and never exceeds the new interval.
@@ -332,6 +365,8 @@ class GamePet:
         self.form_minutes = 0
         self.evolution_failed = False
         self.tag_defeats = {}
+        # Meals by diet group in this form (the `diet` routes).
+        self.diet_counts = {}
         # A `confirm` route met and waiting for the player (update_evolution).
         self.evolution_offer = None
         self.special_encounter = False
@@ -444,6 +479,7 @@ class GamePet:
             self.animation_counter = 0
             self.animation_frames = getattr(Animation, new_state.upper(), Animation.IDLE)
             self.frame_index = self.frame_counter = self.animation_counter = 0
+            self.walking = False
             
             # Mark as dirty when state changes since overlays may change
             if hasattr(self, 'dirty'):
@@ -468,8 +504,14 @@ class GamePet:
 
     def load_sprite(self):
         """Loads animation frames for the pet using the new sprite loading utility."""
-        # Get module object to access folder_path and name_format
-        module_obj = get_module(self.module)
+        # Get module object to access folder_path and name_format. A module
+        # that is not loaded (one made for a newer game, or gone) leaves the
+        # pet without pictures: it is unpickled from the save all the same,
+        # and game_globals.load holds it aside (held_pets).
+        try:
+            module_obj = get_module(self.module)
+        except KeyError:
+            module_obj = None
         if not module_obj:
             runtime_globals.game_console.log(f"Module {self.module} not found for pet {self.name}")
             return
@@ -483,7 +525,7 @@ class GamePet:
         # Load sprites using the new utility function with format parameters.
         # Capture the resolved format ("Color"/"Dot"/"HD") so draw() can pick
         # matching overlay icons (dot pets -> *_dot, HD pets -> *_hd).
-        right = {}
+        right, own = {}, pet_formats.OwnSet()
         sprites_dict, self.sprite_format = load_pet_sprites_resolved(
             self.name,
             module_path,
@@ -494,8 +536,16 @@ class GamePet:
             # Pet art is drawn at a whole multiple of its own size rather than
             # squeezed into the slot: the HD library is 54x48, not 48x48.
             pixel_perfect=True,
-            right=right
+            right=right,
+            own=own
         )
+        # The whole set of a device with a format of its own (a DinoKun's
+        # bath and drink, a Tamagotchi's looks...) or of a Digimon's card
+        # (`_vb`: its walk; its egg's cracks)
+        if own:
+            runtime_globals.pet_own_frames[self] = (own.format, own)
+        else:
+            runtime_globals.pet_own_frames.pop(self, None)
         # The set's own right-facing frames, paired by surface so the
         # reverse_atk_frames swap below keeps each with its drawing.
         runtime_globals.pet_sprites_right[self] = pair_right_frames(sprites_dict, right)
@@ -525,12 +575,62 @@ class GamePet:
         if getattr(self, 'burpmon_active', False):
             self._load_burpmon_sprite()
 
-    def draw(self, surface):
-        # Get base frame; skip if missing
+    def _own_pose(self, frame_key, frame):
+        """*frame*, or the pet's own pose for it where its device has a
+        format of its own (utils.pet_formats).
+
+        A Tamagotchi (`_chi`) or a Vital Bracelet Digimon (`_vb`): the two
+        drawings its device shows for the state (chi_format, vb_format
+        STATES). A `_vbegg` egg hatching: its cracks one after the other,
+        the burst last, over the hatching's HATCH_SECONDS.
+
+        A DinoKun (`_kun`, 2026-12-18): taking a drink, its drink pose in place of the eating
+        frames; idle in a room too cold for it, its shiver, too hot, its hot
+        face (the room's feel looked at once a second); else its idle's own
+        order (kun_format.POSES "idle", 2026-12-19: an egg wobbles narrow
+        for two turns of IDLE1, IDLE2, then wide, its frame 31, for two)."""
+        fmt, kun = runtime_globals.pet_own_frames.get(self) or (None, None)
+        if not fmt:
+            return frame
+        if fmt is not kun_format.FORMAT:
+            order = fmt.states.get(self.state)
+            if self.state == "moving" and not getattr(self, "walking", False):
+                order = None                    # not going anywhere: it stands (idle)
+            if self.state == "hatch" and fmt is vb_format.EGG_FORMAT:
+                cracks = fmt.poses["hatch"]
+                left = self.time * 60 - (time.monotonic() - self._rt_origin)
+                step = int((1 - left / HATCH_SECONDS) * len(cracks))
+                return kun.get(cracks[max(0, min(step, len(cracks) - 1))], frame)
+            return kun.get(order[self.frame_index % len(order)], frame) if order else frame
+        second = frame_key == PetFrame.EAT2.value or frame_key == PetFrame.IDLE2.value
+        if self.state == "eat" and frame_key in (PetFrame.EAT1.value, PetFrame.EAT2.value):
+            if getattr(self, "meal_kind", "") == "thirst":
+                return kun.get(DRINK_FRAMES[second], frame)
+            return frame
+        if self.state == "idle" and frame_key in (PetFrame.IDLE1.value, PetFrame.IDLE2.value):
+            now = time.monotonic()
+            if now - getattr(self, "_room_feel_at", -9.0) >= 1.0:
+                self._room_feel_at = now
+                self._room_feel = room_temperature.feels(self, get_module(self.module), game_globals.room)
+            pose = ROOM_POSES.get(getattr(self, "_room_feel", ""))
+            # (an egg feels no room: room_temperature.tick leaves it out)
+            if pose and getattr(self, "stage", 1) > 0:
+                return kun.get(pose[second], frame)
+            # The step of the idle: two a turn of IDLE1, IDLE2 (update_animation)
+            step = 2 * getattr(self, "frame_turns", 0) + getattr(self, "frame_index", 0)
+            own = kun_format.idle_frame(step)
+            if own not in (PetFrame.IDLE1.value, PetFrame.IDLE2.value):
+                return kun.get(own, frame)
+        return frame
+
+    def shown_frame(self):
+        """(the animation's `_dmc` frame number, the picture drawn for it):
+        a `_kun` pet's own pose where it has one, facing the way the pet
+        faces; (None, None) without a sprite set. What draw() blits and
+        what an outline around the pet must trace (scene_maingame)."""
         sprite_list = runtime_globals.pet_sprites.get(self)
         if not sprite_list:
-            return
-        
+            return None, None
         frame_key = self.animation_frames[self.frame_index].value
         frame = sprite_list[frame_key] if frame_key < len(sprite_list) else None
         if frame is None:
@@ -540,28 +640,43 @@ class GamePet:
             # Fall back to IDLE1, which every set has.
             frame = sprite_list[0] if sprite_list else None
             if frame is None:
-                return
+                return None, None
             if not getattr(self, "_warned_missing_frame", False):
                 self._warned_missing_frame = True
                 runtime_globals.game_console.log(
                     f"[!] {self.name}: sprite frame {frame_key} missing, using IDLE1")
 
+        # Its device's own poses where the `_dmc` frames have none
+        frame = self._own_pose(frame_key, frame)
+
         # Facing right: the set's own right-facing frame, else the frame
         # flipped (cached — flipping allocated a surface per frame)
         if self.direction == 1:
             frame = right_facing(frame, runtime_globals.pet_sprites_right.get(self))
-        
+        return frame_key, frame
+
+    def place(self, frame):
+        """Where *frame* is blitted: the pet's own corner, or for a card's
+        frame, larger than the slot, over the same feet (slot_pos)."""
+        return slot_pos(frame, (self.x, self.y), (runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT))
+
+    def draw(self, surface):
+        frame_key, frame = self.shown_frame()
+        if frame is None:
+            return
+        at = self.place(frame)
+
         # Draw base pet sprite, with what it wears (an aura goes under it):
         # on the main screen's idle, happy and angry frames only, as the
         # Digivice iC shows them (utils.accessory_utils).
         if getattr(self, "accessory", None) and frame_key in (
                 PetFrame.IDLE1.value, PetFrame.IDLE2.value, PetFrame.HAPPY.value, PetFrame.ANGRY.value):
             from utils import accessory_utils
-            accessory_utils.draw_behind(surface, self, frame, (self.x, self.y))
-            blit_with_cache(surface, frame, (self.x, self.y))
-            accessory_utils.draw_over(surface, self, frame, (self.x, self.y))
+            accessory_utils.draw_behind(surface, self, frame, at)
+            blit_with_cache(surface, frame, at)
+            accessory_utils.draw_over(surface, self, frame, at)
         else:
-            blit_with_cache(surface, frame, (self.x, self.y))
+            blit_with_cache(surface, frame, at)
         
         # Determine overlay, if any (dead pets show no overlays)
         overlay = None
@@ -569,43 +684,24 @@ class GamePet:
 
         sick = False
 
-        # Overlays come in three flavors keyed off the sprite the pet is
-        # actually rendering with (resolved by load_sprite -> self.sprite_format):
-        #   Dot -> *_dot overlays, HD -> *_hd overlays, everything else -> default.
-        # _misc() prefers the matching variant and falls back to the default
-        # when a given overlay has no variant (e.g. Dots has no _hd).
-        sprite_format = getattr(self, "sprite_format", None)
-        is_dot = sprite_format == "Dot"
-        is_hd = sprite_format == "HD"
-
-        def _misc(name):
-            """Return the format-matching variant of a misc sprite, else the default."""
-            if is_hd:
-                hd = runtime_globals.misc_sprites.get(f"{name}_hd")
-                if hd:
-                    return hd
-            elif is_dot:
-                dot = runtime_globals.misc_sprites.get(f"{name}_dot")
-                if dot:
-                    return dot
-            return runtime_globals.misc_sprites.get(name)
-
+        # The marks are the Digimon's module's own where it draws them its
+        # way, in the format the Digimon is drawn in (utils.art_overrides:
+        # the owner's sheet, 2026-11-26); a frame a mark lacks is empty (the
+        # Cheer blinks).
         if self.state != "dead":
             if self.state == "nap":
-                overlay = _misc(f"Sleep{anim_phase + 1}")
-            elif self.state in {"happy2", "happy3"} and anim_phase == 0:
-                overlay = _misc("Cheer")
+                overlay = art_overrides.pet_frame("sleep", self, anim_phase)
+            elif self.state in {"happy2", "happy3"}:
+                overlay = art_overrides.pet_frame("cheer", self, anim_phase)
             elif ailments.ailing(self):
-                # Dots for a sickness, the skull for an injury.
-                if ailments.kind_of(self) == "sick":
-                    overlay = runtime_globals.misc_sprites.get(f"Dots{anim_phase + 1}")
-                else:
-                    overlay = _misc(f"Sick{anim_phase + 1}")
+                # The sickness mark for a sickness, the skull for an injury.
+                kind = "sick" if ailments.kind_of(self) == "sick" else "injury"
+                overlay = art_overrides.pet_frame(kind, self, anim_phase)
                 sick = True
             elif self.state == "angry":
-                overlay = _misc(f"Mad{anim_phase + 1}")
+                overlay = art_overrides.pet_frame("mad", self, anim_phase)
             elif getattr(self, "dying", False) or self.death_save_b_counter > 0 or self.death_save_shake_counter > 0:
-                overlay = _misc(f"Sick{anim_phase + 1}")
+                overlay = art_overrides.pet_frame("injury", self, anim_phase)
 
         if overlay:
             # Half the Digimon's height, as it was drawn for a 48 px one: a
@@ -672,6 +768,8 @@ class GamePet:
             today = datetime.now().date()
             if today > self._last_age_date:
                 self.age += (today - self._last_age_date).days
+                # An old pet grows more needy by the day (care_needs_aging)
+                lifespan_rules.new_days(self, get_module(self.module), (today - self._last_age_date).days)
                 self._last_age_date = today
                 runtime_globals.game_console.log(f"{self.name} aged to {self.age}")
             # An item that lasts the day goes at midnight (the Twin's special foods).
@@ -697,6 +795,10 @@ class GamePet:
                 self.form_minutes = (getattr(self, "form_minutes", 0) or 0) + minutes_passed
                 self.life_minutes = (getattr(self, "life_minutes", 0) or 0) + minutes_passed
                 care_rules.update_baby_hour(self, get_module(self.module), minutes_passed, datetime.now())
+                # The room's temperature: the first Digimon in the party that
+                # feels it moves it (utils.room_temperature)
+                room_temperature.minute(self, game_globals.pet_list, get_module, game_globals.room,
+                                        minutes_passed, random)
 
             # Per-hour tick, before the evolution check: the hour that ends a
             # form counts towards that form's evolution. After it, Baby II's
@@ -706,7 +808,8 @@ class GamePet:
                     self.update_vital_values_gain()
 
             if self.state not in ("nap", "dead"):
-                self._evol_minutes += minutes_passed
+                if care_rules.evolution_counts(self, get_module(self.module)):
+                    self._evol_minutes += minutes_passed
                 self.update_evolution()
                 self.update_needs(minutes_passed)
                 self.update_pooping(minutes_passed)
@@ -784,10 +887,7 @@ class GamePet:
         self.dirty = True
         self.load_sprite()
         if self.state == 'dead':
-            dead = sprite_load(constants.DEAD_FRAME_PATH,
-                               size=(runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT))
-            runtime_globals.pet_sprites[self][0] = dead
-            runtime_globals.pet_sprites[self][1] = dead
+            self.show_grave()
 
     def update_cache(self):
         # Check for changes that require cache invalidation
@@ -797,7 +897,8 @@ class GamePet:
         anim_phase = (self.animation_counter // constants.FRAME_RATE) % 2
         has_overlay = self.state != "dead" and (
             self.state == "nap" or
-            (self.state in {"happy2", "happy3"} and anim_phase == 0) or
+            (self.state in {"happy2", "happy3"}
+             and art_overrides.pet_frame("cheer", self, anim_phase) is not None) or
             ailments.ailing(self) or
             self.state == "angry" or
             getattr(self, "dying", False)
@@ -849,14 +950,21 @@ class GamePet:
             # right edge leaves the screen
             sprites = runtime_globals.pet_sprites.get(self)
             wider = (sprites[0].get_width() - runtime_globals.PET_WIDTH) if sprites and sprites[0] is not None else 0
-            right = max(self.x_range[0], self.x_range[1] - max(0, wider))
-            if self.x <= self.x_range[0]:
-                self.x = self.x_range[0]
+            left = self.x_range[0]
+            if wider > 0 and is_card_frame(sprites[0]):
+                # centred on the slot, half of what is wider on each side
+                wider //= 2
+                left += wider
+            right = max(left, self.x_range[1] - max(0, wider))
+            if self.x <= left:
+                self.x = left
                 self.direction = 1
             elif self.x >= right:
                 self.x = right
                 self.direction = -1
             
+            # A card's walk is drawn while it really walks (_own_pose)
+            self.walking = int(old_x) != int(self.x)
             # Mark as dirty if position actually changed
             if old_x != self.x and hasattr(self, 'dirty'):
                 self.dirty = True
@@ -878,6 +986,10 @@ class GamePet:
             if self.frame_counter > (constants.FRAME_RATE // 2):
                 self.frame_counter = 0
                 self.frame_index = (self.frame_index + 1) % len(self.animation_frames)
+                if self.frame_index == 0:
+                    # The animation's turns, for a `_kun` idle longer than
+                    # its two frames (the egg's wobble: _own_pose)
+                    self.frame_turns = (getattr(self, "frame_turns", 0) + 1) % len(kun_format.POSES["idle"])
 
         # Handle timed state resets
         self.animation_counter += 1
@@ -888,7 +1000,7 @@ class GamePet:
         # Handle hatching animation (real-time: within 5 seconds of evolution time)
         if self.stage == 0:
             elapsed_sec = time.monotonic() - self._rt_origin
-            if elapsed_sec - (self.time * 60) >= -5:
+            if elapsed_sec - (self.time * 60) >= -HATCH_SECONDS:
                 self.set_state("hatch")
 
     def evolve_to(self, name, version, reward=True, jingle=True):
@@ -1011,11 +1123,8 @@ class GamePet:
     def poop(self):
         # Get module for care settings
         module = get_module(self.module)
-        cfg = game_globals.configuration
         # Poop sprite matches the sprite format the pet is actually rendering,
-        # so its overlays and poop stay visually consistent (dot pet -> dot
-        # poop, HD pet -> HD poop). JumboPoop has no _hd variant; GamePoop.draw
-        # falls back to the base sprite in that case.
+        # and its module's own poop where it has one (utils.art_overrides).
         sprite_format = getattr(self, "sprite_format", None)
         use_dot_poop_sprite = (sprite_format == "Dot")
         use_hd_poop_sprite = (sprite_format == "HD")
@@ -1049,23 +1158,26 @@ class GamePet:
                 poop_type = i
                 break
         
+        # Its module and device may draw their own poop (utils.art_overrides)
+        whose = {"module": self.module, "device_version": getattr(self, "device_version", None)}
+
         # Calculate base position for poop
         base_x = (12 * runtime_globals.UI_SCALE) + self.x + (constants.FRAME_SIZE // 2)
         base_y = self.y + (runtime_globals.PET_HEIGHT - (24 * runtime_globals.UI_SCALE))
         
         # Create poop(s) based on type
         if poop_type == 0:  # Single
-            game_globals.poop_list.append(GamePoop(base_x, base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
+            game_globals.poop_list.append(GamePoop(base_x, base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
         elif poop_type == 1:  # Double
-            game_globals.poop_list.append(GamePoop(base_x - (12 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
-            game_globals.poop_list.append(GamePoop(base_x + (12 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
+            game_globals.poop_list.append(GamePoop(base_x - (12 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
+            game_globals.poop_list.append(GamePoop(base_x + (12 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
         elif poop_type == 2:  # Triple
-            game_globals.poop_list.append(GamePoop(base_x - (18 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
-            game_globals.poop_list.append(GamePoop(base_x, base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
-            game_globals.poop_list.append(GamePoop(base_x + (18 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
+            game_globals.poop_list.append(GamePoop(base_x - (18 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
+            game_globals.poop_list.append(GamePoop(base_x, base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
+            game_globals.poop_list.append(GamePoop(base_x + (18 * runtime_globals.UI_SCALE), base_y, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
         elif poop_type == 3:  # Giga (jumbo)
             giga_y = self.y + (runtime_globals.PET_HEIGHT - (48 * runtime_globals.UI_SCALE))
-            game_globals.poop_list.append(GamePoop(base_x, giga_y, jumbo=True, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite))
+            game_globals.poop_list.append(GamePoop(base_x, giga_y, jumbo=True, use_dot_sprite=use_dot_poop_sprite, use_hd_sprite=use_hd_poop_sprite, **whose))
 
         # Reliability counts poop events, not the number of sprites a module
         # happens to draw for one event. Flushing starts a fresh accumulation.
@@ -1122,6 +1234,11 @@ class GamePet:
         if module.death_strength_timer > 0 and getattr(self, 'strength_empty_minutes', 0) >= module.death_strength_timer:
             result = True
             death_cause = "strength"
+        # Thirst or Happiness empty too long (utils.need_meters)
+        meter_cause = need_meters.death_cause(self, module)
+        if meter_cause:
+            result = True
+            death_cause = meter_cause
 
         # 4. Stage IV ou V + 5+ erros após fim do tempo de evolução
         if self.stage in [4, 5] and module.death_stage45_mistake > 0 and self.mistakes >= module.death_stage45_mistake:
@@ -1222,7 +1339,7 @@ class GamePet:
         """The save worked: what was killing the pet is undone, and it is
         immune for an hour."""
         cause = getattr(self, 'death_cause', '')
-        if ailments.undo(self, cause):
+        if ailments.undo(self, cause) or need_meters.undo(self, cause):
             pass
         elif cause == "hunger":
             self.care_food_mistake_timer = 0
@@ -1267,24 +1384,41 @@ class GamePet:
         ailments.keep(self, before, get_module(self.module))
         return True
 
+    def show_grave(self):
+        """Show the grave a dead Digimon leaves: its module's, in the format
+        its sprites are drawn in (utils.art_overrides), at its size."""
+        size = (runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT)
+        grave = art_overrides.grave(self, size)
+        if grave is None:
+            grave = sprite_load(constants.DEAD_FRAME_PATH, size=size)
+        try:
+            # Indexed, not .get(): a store that makes its entries (the
+            # Android parity harness's) must make this one, as before.
+            sprites = runtime_globals.pet_sprites[self]
+        except KeyError:
+            return
+        sprites[0] = sprites[1] = grave
+
     def _die(self, now=None, late=0.0):
         """The pet dies, unless a death route (at_death) takes it instead:
         the PENGZ's Skull Greymon G. A saved pet never reaches here. *late*:
         seconds ago it died (its removal five minutes on counts from then)."""
         if self._death_evolution():
             return
-        # Its save failed, or there was none to try.
+        # Its save failed, or there was none to try. A Tamagotchi's death is
+        # its farewell, which plays the device's tone (utils.evolution_shows).
         module = get_module(self.module)
-        runtime_globals.game_sound.play("fail" if module.death_save_by != "Nothing" else "death")
+        if evolution_shows.plays_farewell(self):
+            evolution_shows.farewell(self)
+        else:
+            runtime_globals.game_sound.play("fail" if module.death_save_by != "Nothing" else "death")
         self.dying = False
         self.death_cause = ""
         self.death_save_elapsed = 0.0
         self.set_state("dead")
         self.burpmon_active = False
 
-        dead_sprite = sprite_load(constants.DEAD_FRAME_PATH, size=(runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT))
-        runtime_globals.pet_sprites[self][0] = dead_sprite
-        runtime_globals.pet_sprites[self][1] = dead_sprite
+        self.show_grave()
 
         self._rt_dead_start = (time.monotonic() if now is None else now) - late
 
@@ -1308,6 +1442,7 @@ class GamePet:
                 game_globals.pet_list.remove(self)
                 del runtime_globals.pet_sprites[self]
                 runtime_globals.pet_sprites_right.pop(self, None)
+                runtime_globals.pet_own_frames.pop(self, None)
                 # One fewer pet in the party means the rest get a bigger slot.
                 from utils.pet_utils import refresh_pet_sizes
                 refresh_pet_sizes()
@@ -1318,10 +1453,22 @@ class GamePet:
                 change_scene("egg")
 
 
+    def scold(self) -> bool:
+        """The player scolds it (the Care scene's SCOLD). Whether it was
+        misbehaving: it stops and its Discipline goes up (utils.discipline);
+        either way it makes its angry face."""
+        module = get_module(self.module)
+        stopped = discipline.scold(self, module)
+        self.set_state("angry", True)
+        runtime_globals.game_console.log(
+            f"{self.name} scolded: " + (f"Discipline {discipline.value(self)}%" if stopped else "it had done nothing"))
+        return stopped
+
     def set_eating(self, food_type: str, amount: int,
-                   weight_gain=None) -> bool:
+                   weight_gain=None, never_refused=False) -> bool:
         """
-        Handles feeding logic for different food types.
+        Handles feeding logic for different food types. *never_refused*: an
+        item a full meter does not turn away (GameItem.never_refused).
         Returns True if the pet accepted the food, False otherwise.
         """
         module = get_module(self.module)
@@ -1337,6 +1484,9 @@ class GamePet:
         # Can't eat if sleeping and module doesn't allow it
         if not module.can_eat_sleeping and self.state == "nap":
             return False
+        # What it is taking: a `_kun` pet drinks the Drink in its own drink
+        # pose (draw)
+        self.meal_kind = food_type
 
         # Block feeding during sleep window if care_block_actions_when_sleeping is set
         if self._is_blocked_by_sleep():
@@ -1344,7 +1494,11 @@ class GamePet:
 
         accepted = False
 
-        if food_type == "hunger":
+        if discipline.misbehaving(self) and food_type != "happiness":
+            # It refuses its meal, as it does to play, until it is scolded;
+            # a treat it takes (the device's snack; utils.discipline).
+            self.set_state("nope", True)
+        elif food_type == "hunger":
             # Only a full pet refuses meat (module rules; as item_effects
             # does). The overfeed timer pauses the hunger drain after an
             # overfeed; it used to refuse every meal too, so a pet emptied
@@ -1374,6 +1528,19 @@ class GamePet:
                     self._apply_reliability_event('reliability_becoming_full')
                 self.note_meters_refilled()
                 runtime_globals.game_console.log(f"{self.name} ate food (hunger). Hunger {self.hunger}")
+        elif food_type in need_meters.METERS:
+            # Thirst or Happiness (utils.need_meters): a pet whose module has
+            # no such meter, or a full one, refuses it (the Drink, the
+            # DinoKun's Ice Cream).
+            if need_meters.fill(self, module, food_type, amount) or (
+                    never_refused and need_meters.shown(module, food_type)):
+                self.check_disturbed_sleep()
+                self.set_state("eat")
+                accepted = True
+                runtime_globals.game_console.log(
+                    f"{self.name} took {food_type}. {food_type.capitalize()} {getattr(self, food_type)}")
+            else:
+                self.set_state("nope")
         elif food_type == "strength" and not self.tracks_strength():
             # No Strength meter on this device (the iC, DW1): nothing to fill.
             self.set_state("nope")
@@ -1450,10 +1617,12 @@ class GamePet:
             # Over 80 G, and out of it only at 65 G or below (nhoko).
             if (self.weight > constants.BURPMON_WEIGHT
                     and not getattr(self, 'burpmon_active', False)):
+                self._keep_burpmon_change()
                 self.burpmon_active = True
                 self._load_burpmon_sprite()
             elif (self.weight <= constants.BURPMON_RECOVER_WEIGHT
                     and getattr(self, 'burpmon_active', False)):
+                self._keep_burpmon_change()
                 self.burpmon_active = False
                 self.load_sprite()
             return
@@ -1472,8 +1641,23 @@ class GamePet:
         """An Event with a Burpmon makes this pet one too, at exactly 80 G,
         which on its own is not over the line (nhoko)."""
         if not care_rules.burpmon(self):
+            self._keep_burpmon_change()
             self.burpmon_active = True
             self._load_burpmon_sprite()
+
+    def _keep_burpmon_change(self):
+        """The form it leaves, for the change's scene the main screen plays
+        (``runtime_globals.burpmon_changes``, ui.item_use_anim: the Twin's
+        shake and smoke, the same into Burpmon and out of it). Nothing when
+        its pictures are not loaded (a save being read)."""
+        sprites = runtime_globals.pet_sprites.get(self)
+        if not sprites:
+            return
+        changes = getattr(runtime_globals, "burpmon_changes", None)
+        if changes is None:
+            changes = runtime_globals.burpmon_changes = {}
+        changes[self] = {"frames": list(sprites), "right": runtime_globals.pet_sprites_right.get(self),
+                         "module": self.module}
 
     def _load_burpmon_sprite(self):
         """Replace current pet sprite with the Burpmon sprite."""
@@ -1498,20 +1682,13 @@ class GamePet:
             runtime_globals.pet_sprites[self] = convert_sprites_to_list(sprites_dict)
             runtime_globals.game_console.log(f"[99g] {self.name} became Burpmon!")
         else:
-            runtime_globals.game_console.log(f"[99g] Burpmon sprite not found, keeping original.")
+            runtime_globals.game_console.log("[99g] Burpmon sprite not found, keeping original.")
 
     def _has_dna_evolution_criterion(self, evolution):
         """Whether a route asks for DigiSoul DNA: a non-empty
         ``digisoul_dna``, the types any of which it takes."""
         dna_types = evolution.get("digisoul_dna")
         return isinstance(dna_types, (list, tuple)) and len(dna_types) > 0
-
-    def get_dna_total(self, dna_types=None):
-        """How many of the remembered DNA feeds are of *dna_types* (all
-        types when None)."""
-        wanted = None if dna_types is None else {str(t).casefold() for t in dna_types}
-        return sum(1 for dna in getattr(self, "dna", None) or []
-                   if wanted is None or dna.casefold() in wanted)
 
     def leading_dna(self):
         """The type this Digimon holds most of among the remembered feeds,
@@ -1795,6 +1972,7 @@ class GamePet:
         # Hunger alone also from Age 5 (the Xros Wars Color's lifespan rule).
         hunger_drain = max(drain, minutes_passed * lifespan_rules.needs_factor(self, module))
 
+        lost = 0            # points of the meters lost, for utils.discipline
         # Hunger countdown
         if self._cd_hunger > 0 and not sleeping:
             if self.overfeed_timer == 0:
@@ -1802,14 +1980,17 @@ class GamePet:
                 while self._cd_hunger <= 0:
                     if self.hunger > 0:
                         self.hunger -= 1
+                        lost += 1
                     else:
                         self.starvation_counter += 1
-                    self._cd_hunger += self.hunger_loss
+                        care_rules.call_again(self, module, "care_food_mistake_timer")
+                    self._cd_hunger += lifespan_rules.aged(self, self.hunger_loss)
         # Strength countdown, on a device that has the meter
         if self._cd_strength > 0 and not strength_sleeping and self.tracks_strength():
             self._cd_strength -= drain
             while self._cd_strength <= 0:
                 if self.strength > 0:
+                    lost += 1
                     # Above 4 falls to 4 at once, unless the module caps the
                     # meter itself (pet_stats.drained_strength).
                     self.strength = pet_stats.drained_strength(
@@ -1819,7 +2000,13 @@ class GamePet:
                         self._gcell_event("empty_strength")
                 else:
                     self.debilitation_counter = getattr(self, 'debilitation_counter', 0) + 1
-                self._cd_strength += self.strength_loss
+                    care_rules.call_again(self, module, "care_strength_mistake_timer")
+                self._cd_strength += lifespan_rules.aged(self, self.strength_loss)
+        # Thirst and Happiness, where the module has them, awake only
+        lost += need_meters.drain(self, module, drain, sleeping)
+        # Hearts lost make it think of misbehaving (utils.discipline)
+        if discipline.point_lost(self, module, lost):
+            runtime_globals.game_console.log(f"{self.name} is misbehaving (Discipline {discipline.value(self)}%)")
         if self.overfeed_timer > 0:
             self.overfeed_timer -= 1
 
@@ -1879,6 +2066,31 @@ class GamePet:
                 if self.care_strength_mistake_timer == module.protein_care_mistake_time:
                     self.add_care_mistake("strength")
                     sound_alert = True
+
+        # Thirst and Happiness: their calls, one care mistake each, and
+        # their empty minutes (utils.need_meters)
+        for meter in need_meters.tick(self, module, sleeping):
+            self.add_care_mistake(meter)
+            sound_alert = True
+
+        # The room too hot or too cold: its call, one care mistake, and
+        # after an hour a sickness (utils.room_temperature)
+        mistake, sick = room_temperature.tick(self, module, game_globals.room, sleeping)
+        if mistake:
+            self.add_care_mistake("temperature")
+            sound_alert = True
+        if sick:
+            self.add_ailment("sick")
+
+        # A misbehaving call left to run out: no care mistake, but a
+        # discipline one (utils.discipline)
+        if discipline.tick(self, module, sleeping):
+            runtime_globals.game_console.log(f"[!] {self.name} was not scolded! Discipline mistakes: {self.discipline_mistakes}")
+            sound_alert = True
+
+        # A form that falls sick by itself (sickness_time, utils.ailments)
+        if ailments.tick_sickness(self, sleeping):
+            self.add_ailment("sick")
         
         # The meters' empty minutes, for the death timers: counted while
         # awake as the calls are, paused asleep, cleared once refilled.
@@ -1968,8 +2180,6 @@ class GamePet:
             runtime_globals.game_console.log(f"[Vital] {self.name} lost {vital_loss} vital values (poor condition). Total: {self.vital_values}")
     
     def add_care_mistake(self, mistake_type):
-        module = get_module(self.module)
-        
         if self.use_condition_hearts:
             if self.condition_hearts > 0:
                 self.condition_hearts -= 1
@@ -1983,7 +2193,9 @@ class GamePet:
         self._gcell_event("care_mistake")
 
     def need_care(self):
-        return self.stage != 0 and self.state not in ("dead","nap") and (self.hunger == 0 or self.strength_empty() or ailments.ailing(self) or self.should_sleep())
+        return self.stage != 0 and self.state not in ("dead","nap") and (
+            self.hunger == 0 or self.strength_empty() or ailments.ailing(self) or self.should_sleep()
+            or bool(need_meters.needed(self, get_module(self.module))))
 
     def call_sign(self):
         if self.stage == 0 or self.state in ("dead","nap"):
@@ -1991,6 +2203,12 @@ class GamePet:
         if self.hunger == 0 and self.care_food_mistake_timer < get_module(self.module).meat_care_mistake_time:
             return True
         elif self.strength_empty() and self.care_strength_mistake_timer < get_module(self.module).protein_care_mistake_time:
+            return True
+        elif need_meters.calling(self, get_module(self.module)):
+            return True
+        elif discipline.misbehaving(self):
+            return True
+        elif room_temperature.calling(self, get_module(self.module), game_globals.room):
             return True
         elif (self.should_sleep() and self.care_sleep_mistake_timer < get_module(self.module).sleep_care_mistake_timer
               and not sleep_rules.call_held(self, get_module(self.module))):
@@ -2238,6 +2456,10 @@ class GamePet:
             return f"{blocked}={ailments.doses(self, blocked)}"
         if care_rules.burpmon(self):
             return "burpmon"
+        if discipline.misbehaving(self):
+            return "misbehaving"
+        if care_rules.sits_out(module, getattr(game_globals.configuration, "non_combat_battles", False)):
+            return "non-combat"
         if self.stage <= 1:
             return f"stage={self.stage}"
         if self.power <= 0:
@@ -2255,9 +2477,6 @@ class GamePet:
         """Whether a pet already in an area may fight the next round."""
         return self.battle_block_reason(entering=False) is None
 
-    def can_battle_pvp(self):
-        return self.battle_block_reason() is None
-    
     def can_train(self):
         module = get_module(self.module)
         if ailments.blocks_training(self, module):
@@ -2265,6 +2484,8 @@ class GamePet:
         # A module whose training costs what a battle does trains only a pet
         # that could pay for a battle (a hungry iC pet does neither).
         if getattr(module, 'training_uses_battle_cost', False) and not self._has_battle_resources():
+            return False
+        if discipline.misbehaving(self):
             return False
         return self.stage > 0 and self.state != "dead" and self.atk_main > 0 and not self._is_blocked_by_sleep()
 
@@ -2519,20 +2740,6 @@ class GamePet:
             effort_tiers=getattr(module, "effort_power_tiers", None),
             strength_max=getattr(module, "strength_max", 0))
 
-    def get_attack(self):
-        attack = 1 # constants.ATK_LEVEL[self.stage]
-
-        if self.level >= 4:
-            attack += 1
-        if self.level >= 7:
-            attack += 1
-        
-        # Add bonus from status_change items
-        if hasattr(self, 'bonus_stats') and len(self.bonus_stats) > 1:
-            attack += self.bonus_stats[1]
-        
-        return attack
-    
     def award_trophies(self, amount=1):
         """Trophies a training earned: the VBE's PP, which a running PP
         multiplier item triples (utils.card_battle.boost_factor). Only a pet
@@ -2576,6 +2783,9 @@ class GamePet:
             if strength_max:
                 self.strength = min(strength_max, self.strength)
         self.note_meters_refilled()
+        # Every training, won or lost, cheers up a Digimon whose module shows
+        # Happiness (D17, owner 2026-12-17).
+        need_meters.train(self, module, won)
 
         if won:
             self.set_state("happy2")
@@ -2778,7 +2988,6 @@ class GamePet:
         if self.experience >= constants.EXPERIENCE_LEVEL[self.level+1]:
             self.experience -= constants.EXPERIENCE_LEVEL[self.level+1]
             self.level += 1
-            #runtime_globals.game_message.add(f"Level UP!", (self.x + (PET_WIDTH // 2), self.y), FONT_COLOR_GREEN)
             if self.level == constants.MAX_LEVEL[self.stage]:
                 self.experience = 0
 
@@ -2902,6 +3111,13 @@ class GamePet:
         # Before anything looks the module up: its sprites load below, while
         # the save is still being read.
         self.module = current_module_name(self.module)
+        # A Digimon its module has renamed (module_names.RENAMED_DIGIMON), its
+        # prior forms too, under the name the installed module holds; the
+        # boot's refresh_pet_evolutions() then finds it and re-reads its routes.
+        self.name = installed_digimon_name(self.module, self.name)
+        history = getattr(self, "evolution_history", None)
+        if isinstance(history, list):
+            self.evolution_history = [installed_digimon_name(self.module, n) for n in history]
         now = time.monotonic()
         # Restore monotonic timestamp for per-minute tick
         rt_elapsed = state.get('_rt_elapsed_sec', None)
@@ -2937,6 +3153,20 @@ class GamePet:
             self.evolution_failed = False
         if not hasattr(self, 'tag_defeats'):
             self.tag_defeats = {}
+        # A save from before the diet groups (2026-12-18): nothing counted.
+        if not hasattr(self, 'diet_counts'):
+            self.diet_counts = {}
+        if not hasattr(self, 'total_diet_counts'):
+            self.total_diet_counts = {}
+        # A save from before Thirst and Happiness (2026-12-18)
+        need_meters.migrate(self.__dict__)
+        education.migrate(self.__dict__)
+        # ... and from before Discipline, the life's mistakes, a form's own
+        # health and old age (2026-12-20)
+        discipline.migrate(self.__dict__)
+        care_rules.migrate_life(self.__dict__)
+        ailments.migrate_health(self.__dict__)
+        lifespan_rules.migrate(self.__dict__)
         if not hasattr(self, 'evolution_offer'):
             self.evolution_offer = None
         if not hasattr(self, 'wake_delay'):
@@ -2968,9 +3198,7 @@ class GamePet:
             self.__dict__.pop(key, None)
         self.load_sprite()
         if self.state == "dead":
-            runtime_globals.pet_sprites[self][0] = image_load(constants.DEAD_FRAME_PATH).convert_alpha()
-            runtime_globals.pet_sprites[self][0] = pygame.transform.scale(runtime_globals.pet_sprites[self][0], (runtime_globals.PET_WIDTH, runtime_globals.PET_HEIGHT))
-            runtime_globals.pet_sprites[self][1] = runtime_globals.pet_sprites[self][0]
+            self.show_grave()
 
     def patch(self):
         module = get_module(self.module)
@@ -2995,8 +3223,18 @@ class GamePet:
             monster = module.get_monster(self.name, self.version) if module else None
             if monster is not None:
                 self.digisoul = monster.get("digisoul", "")
+                # So is the form's BP maximum (utils.burst_utils); a save from
+                # before Burst Points (2026-12-02) holds them full.
+                had_max = getattr(self, "burst_points", None)
+                self.burst_points = max(0, int(monster.get("burst_points", 0) or 0))
+                held = getattr(self, "bp", None) if had_max else None
+                self.bp = burst_utils.carry_over(had_max or 0, held, self.burst_points)
         except Exception:
             pass
+        if not hasattr(self, "burst_points"):
+            self.burst_points = 0
+        if not hasattr(self, "bp"):
+            self.bp = 0
         # Saves made while a keep-counts module never set them (see reset_variables).
         if not hasattr(self, "win"):
             self.win = 0
@@ -3065,6 +3303,18 @@ class GamePet:
         ailments.migrate(self.__dict__)
         if not hasattr(self, "tag_defeats"):
             self.tag_defeats = {}
+        if not hasattr(self, "diet_counts"):
+            self.diet_counts = {}
+        if not hasattr(self, "total_diet_counts"):
+            self.total_diet_counts = {}
+        need_meters.migrate(self.__dict__)
+        education.migrate(self.__dict__)
+        # ... and from before Discipline, the life's mistakes, a form's own
+        # health and old age (2026-12-20)
+        discipline.migrate(self.__dict__)
+        care_rules.migrate_life(self.__dict__)
+        ailments.migrate_health(self.__dict__)
+        lifespan_rules.migrate(self.__dict__)
         if not hasattr(self, "death_save_b_counter"):
             self.death_save_b_counter = 0
         if not hasattr(self, "death_save_shake_counter"):
@@ -3188,6 +3438,20 @@ class GamePet:
         if device_numbering.migrate(self):
             runtime_globals.game_console.log(
                 f"[Pets] {self.name}: device version moved to {self.device_version}")
+        # XWM's records took the device's own slots on 2026-12-10 (the
+        # starter 1, the DigiXros forms 10 + rung: what its wire sends). A
+        # pet keeps the index it took its form with, so one saved before
+        # takes its record's now rather than at its next DigiXros.
+        if getattr(self, "module", None) == "XWM":
+            try:
+                module = get_module(self.module)
+                record = module.get_monster(self.name, self.version) if module else None
+            except Exception:  # pylint: disable=broad-except
+                record = None   # modules not loaded yet: the next load does it
+            if record is not None and record.get("index") != getattr(self, "index", None):
+                runtime_globals.game_console.log(
+                    f"[Pets] {self.name}: XWM index {getattr(self, 'index', None)} -> {record.get('index')}")
+                self.index = record.get("index", 0)
         # Migrate / repair real-time timer attributes
         now = time.monotonic()
         if not hasattr(self, '_rt_origin'):

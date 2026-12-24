@@ -37,7 +37,6 @@ from ui import library_kit as kit
 from ui import hearts, lcd_font, pixel_art, press, scene_backdrop, status_fields as fields
 from ui.components.component import UIComponent
 from ui.scene_palette import scene_palette, theme_colors
-from ui.ui_constants import BORDER_SIZES
 from utils.asset_utils import asset_snake, image_load
 
 #: The owner's device icons: 8x8 art drawn at 2x (the bar is 32x8)
@@ -45,6 +44,8 @@ ICON_FOLDER = "assets/ui/status_icons"
 ICON_SCALE = 2
 #: A field's icon (assets/ui/status_icons/<name>.png)
 ICONS = {"age": "Age", "weight": "Weight", "hunger": "Hunger", "strength": "Vitamin", "effort": "Effort",
+         "thirst": "Thirst", "happiness": "Happiness",          # the need meters, 2026-12-18
+         "education": "Education", "discipline": "Discipline", "temperature": "Temperature",
          "cond": "Condition", "rel": "Reliability", "cp": "Connect Points", "gcells": "GCell", "trophies": "Trophies",
          "vital": "Vital Values", "injuries": "Injuries", "sick": "Sicknesses",
          # 2026-11-24, from the game's own art (utilities/claude/ui_rework/build_status_icons.py)
@@ -65,6 +66,9 @@ COL3, COL2, COL_GAP, PAD = 75, 113, 1, 2
 #: The battle column's words: full where they fit beside their values
 WORDS = {"power": "POWER", "battles": "BATTLES", "winrate": "W. RATE", "total": "TOTAL"}
 SHORT_WORDS = {"power": "POW", "battles": "BTL", "winrate": "RATE", "total": "ALL"}
+#: A care row's word where its label and value do not fit side by side
+#: (otherwise the label's first three letters: TEMPERATURE read "TEM")
+SHORT_LABELS = {"temperature": "TEMP"}
 #: Fixed rows: an empty row stays empty, a taller field pushes the ones under it
 SLOT_H, CARD_H, CARD_PITCH = 18, 28, 30
 MAIN_SLOT = {"hunger": 0, "stomach": 1, "strength": 1, "rel": 1, "effort": 2, "gcells": 2, "cond": 3, "level": 3,
@@ -141,12 +145,24 @@ def heart(kind):
     return _cached(("heart", kind), lambda: x2(raw_icon("Heart_Full" if kind == "full" else "Heart_Empty")))
 
 
-def draw_hearts(canvas, x, y, meter, pitch=16, layered=False):
+def meter_picture(art, kind):
+    """A point of a meter with pictures of its own (*art*: utils.
+    art_overrides.meter_art, {"full", "half", "empty"}), at 2x."""
+    frame = art[kind]
+    return _cached(("meter", id(frame)), lambda: x2(pixel_art.native_pixels(frame)))
+
+
+def draw_hearts(canvas, x, y, meter, pitch=16, layered=False, art=None):
     """The owner's hearts at 2x, *pitch* apart; a half heart is the filled
     one's left half over the empty one. *layered*: a stomach shown as a
     number (the iC) fills them again past the last, a round a colour
-    (ui.hearts)."""
+    (ui.hearts). *art*: the meter's own pictures instead (the DinoKun's
+    bowls and glasses)."""
     value, count, factor = meter
+    if art:
+        for k, kind in enumerate(fields.pet_stats.heart_fill(value, count, factor)):
+            canvas.blit(meter_picture(art, kind), (x + k * pitch, y))
+        return
     stats = fields.pet_stats
     fill = stats.layered_heart_fill(value, count, factor) if layered else stats.heart_fill(value, count, factor)
     for k, kind in enumerate(fill):
@@ -183,6 +199,33 @@ def dp_fill(pet, color):
     return [color if n < lit else None for n in range(14)]
 
 
+def percent_fill(value, color):
+    """The bar's segments for a percentage (Discipline, the device's bar)."""
+    lit = int(round(max(0, min(100, int(value))) / 100 * 14))
+    return [color if n < lit else None for n in range(14)]
+
+
+def bp_meter(value, cap, w, P):
+    """Burst Points as the Digivice Burst shows them (its Status page: ten
+    segments, one lit for each tenth held, beside the reading): the ten in
+    the theme's colour on the DP bar's dark frame, *w* wide."""
+    lit = max(0, min(10, int(value) * 10 // max(1, int(cap))))
+
+    def make():
+        h = 8
+        s = pygame.Surface((w, h), pygame.SRCALPHA)
+        dark = tuple(P["background"])
+        s.fill(dark, (1, 0, w - 2, h))
+        s.fill(dark, (0, 1, w, h - 2))
+        pitch = max(2, (w - 3) // 10)
+        left = (w - pitch * 10 + 1) // 2
+        unlit = kit.mix(P["panel"], P["background"], 0.55)
+        for n in range(10):
+            s.fill(P["title"] if n < lit else unlit, (left + n * pitch, 2, pitch - 1, h - 4))
+        return s
+    return _cached(("bp", lit, w, tuple(P["title"]), tuple(P["background"])), make)
+
+
 def gcell_fill(pet):
     from ui.components.gcell_bar import display_cells
     cells = display_cells(pet)
@@ -207,31 +250,47 @@ def exp_bar(done, w, P):
     return _cached(("exp", w, int(done * 100)), make)
 
 
-class _OneX:
-    """What ReliabilityMeter asks of its manager, at 1x: the board draws it
-    into its own 1x picture at whatever scale the screen is."""
-    ui_scale = 1
-
-    def __init__(self, manager):
-        self.get_theme_colors = manager.get_theme_colors
-
-    @staticmethod
-    def get_border_size():
-        return BORDER_SIZES[1]
+#: The iC's Reliability / Connect Points face (utilities/IC/ui/screens/
+#: status_reliability.png, status_connect_points.png): 32 dots, a ruler over
+#: and under a bar that fills from the left. Rows of the face at 1x, inside
+#: its frame: the outer ruler row (a tick every 8 dots), the inner (every 2),
+#: the line, a gap, the bar (2 rows), a gap, the line, inner, outer.
+GAUGE_DOTS = 32
+GAUGE_ROWS = ("outer", "inner", "line", "", "bar", "bar", "", "line", "inner", "outer")
 
 
 def real_gauge(manager, r):
-    """The game's ReliabilityMeter at its own size (85x24, the old scene's),
-    its label column cut off (owner: the meter is the device's)."""
+    """The Reliability / Connect Points meter: the iC's own face (two rulers
+    and the bar between them, GAUGE_ROWS) in the old meter's panel and ink,
+    framed with cut corners, drawn at 1x and doubled: 68x24, the old
+    meter's height. It replaced the old ReliabilityMeter's band and marker
+    cut to 62 px, whose 1 px teeth stood packed four pixels apart (owner,
+    2026-11-29: "Crowmon's reliability meter is compacted")."""
     def make():
-        from ui.components.reliability_meter import ReliabilityMeter
-        comp = ReliabilityMeter(0, 0, 85, 24, r["value"], label="REL", minimum=r["lo"], maximum=r["hi"])
-        comp.manager = _OneX(manager)
-        pic = comp.render()
-        ink = tuple(manager.get_theme_colors()["black"])[:3]
-        left = next((x for x in range(pic.get_width()) if tuple(pic.get_at((x, 12)))[:3] == ink), 0)
-        return pic.subsurface((left, 0, pic.get_width() - left, pic.get_height())).copy()
-    return _cached(("gauge", r["key"], r["value"], r["hi"]), make)
+        colors = manager.get_theme_colors()
+        panel, ink = tuple(colors["bg"])[:3], tuple(colors["black"])[:3]
+        w, h = GAUGE_DOTS + 2, len(GAUGE_ROWS) + 2
+        face = pygame.Surface((w, h), pygame.SRCALPHA)
+        face.fill(ink, (1, 0, w - 2, h))
+        face.fill(ink, (0, 1, w, h - 2))
+        face.fill(panel, (1, 1, w - 2, h - 2))
+        lo, hi = r["lo"], max(r["lo"] + 1, r["hi"])
+        value = max(lo, min(hi, r["value"]))
+        filled = int(round((value - lo) * GAUGE_DOTS / float(hi - lo)))
+        if value > lo:
+            filled = max(1, filled)
+        for row, part in enumerate(GAUGE_ROWS):
+            y = 1 + row
+            if part == "line":
+                face.fill(ink, (1, y, GAUGE_DOTS, 1))
+            elif part == "bar" and filled:
+                face.fill(ink, (1, y, filled, 1))
+            elif part in ("inner", "outer"):
+                step = 2 if part == "inner" else 8
+                for i in range(step - 1, GAUGE_DOTS, step):
+                    face.fill(ink, (1 + i, y, 1, 1))
+        return pygame.transform.scale(face, (w * 2, h * 2))
+    return _cached(("gauge", r["key"], r["value"], r["lo"], r["hi"]), make)
 
 
 def soul_art(name):
@@ -370,7 +429,11 @@ def pet_frame(pet, frame):
 
 def pet_pic(pet, scale, t, seed=0):
     """*pet* at a whole *scale* of its 16 px art (HD art at its own size from
-    3x up, halved below, as the strip does); its idle or nap frames."""
+    3x up, halved below, as the strip does); its idle or nap frames. Dot
+    art wider than 16 (the `_kun` forms, up to 19 dots) takes the same
+    scale and may reach a little past its well (owner, 2026-12-19: "allow
+    them to go a little bigger than the boundaries so they scale like the
+    other pets")."""
     alternate = int(t * 2 + seed * 0.37) % 2 == 1
     if getattr(pet, "state", "") == "nap":
         frame = PetFrame.NAP1 if alternate else PetFrame.NAP2
@@ -382,7 +445,7 @@ def pet_pic(pet, scale, t, seed=0):
 
     def make():
         w, h = art.get_size()
-        if w <= 16 and h <= 16:
+        if w <= 20 and h <= 16:
             return x2(art, scale) if scale > 1 else art
         if scale >= 3:
             return art if h <= 48 else pixel_art.fit_whole(art, 48)
@@ -821,6 +884,8 @@ class StatusBoard(UIComponent):
             return device_bar(dp_fill(self.pet, tuple(P["title"])), dark)
         if r["kind"] == "gcells":
             return device_bar(gcell_fill(self.pet), dark)
+        if r["kind"] == "percent":
+            return device_bar(percent_fill(r["value"], tuple(P["title"])), dark)
         if r["kind"] == "gauge":
             return real_gauge(self.manager, r)
         return exp_bar(r.get("progress", 0.0), w, P)
@@ -836,6 +901,8 @@ class StatusBoard(UIComponent):
             return 34 if big_next else 16
         if kind == "stomach":
             return 10
+        if kind == "bp":
+            return 22
         if r["key"] in WORDS:
             return 11
         return 16
@@ -852,13 +919,17 @@ class StatusBoard(UIComponent):
                 canvas.blit(art, (x + icon_dx, y))
             meter = r["meter"] if kind == "hearts" else (r["value"], r["hi"], 1)
             if w < 80:
-                draw_hearts(canvas, x + 16, y, meter, 15, r.get("layered", False))
+                draw_hearts(canvas, x + 16, y, meter, 15, r.get("layered", False), r.get("art"))
             else:
-                draw_hearts(canvas, x + 18, y, meter, 16, r.get("layered", False))
+                draw_hearts(canvas, x + 18, y, meter, 16, r.get("layered", False), r.get("art"))
         elif kind == "stomach":
             F(canvas, "FOOD", x, y, P["text"])
             F(canvas, r["text"], end, y, P["soft"], "r")
-        elif kind in ("gauge", "gcells", "dp", "exp"):
+        elif kind == "bp":
+            F(canvas, "BP", x, y + 1, P["text"])
+            F(canvas, r["text"], end, y + 1, P["soft"], "r")
+            canvas.blit(bp_meter(r["value"], r["hi"], end - x, P), (x, y + 13))
+        elif kind in ("gauge", "gcells", "dp", "percent", "exp"):
             bar = self._bar_of(r, P, w - PAD)
             top = y + (h - bar.get_height()) // 2
             if w >= 18 + bar.get_width() + PAD:
@@ -926,7 +997,7 @@ class StatusBoard(UIComponent):
             lx += art.get_width() + 3
         end = rect.right - 4
         label = r["label"].upper()
-        if kind in ("hearts", "cond", "gcells", "dp"):
+        if kind in ("hearts", "cond", "gcells", "dp", "percent"):
             value = r.get("text") if kind == "hearts" else None
             ay = rect.y + (h - 16) // 2
             if tall:
@@ -938,7 +1009,7 @@ class StatusBoard(UIComponent):
                 ay = rect.y + 9                  # close under the label, clear of the card's lower edge
             if kind in ("hearts", "cond"):
                 meter = r["meter"] if kind == "hearts" else (r["value"], r["hi"], 1)
-                draw_hearts(canvas, lx, ay, meter, 16, r.get("layered", False))
+                draw_hearts(canvas, lx, ay, meter, 16, r.get("layered", False), r.get("art"))
             else:
                 canvas.blit(self._bar_of(r, P), (lx, ay))
         elif kind == "exp":
@@ -951,7 +1022,8 @@ class StatusBoard(UIComponent):
             canvas.blit(pic, (px, rect.y + (h - pic.get_height()) // 2))
         else:
             value = r.get("text", "")
-            word = label if kit.twidth(label) + kit.twidth(value) + 4 <= end - lx else label[:3]
+            word = label if kit.twidth(label) + kit.twidth(value) + 4 <= end - lx \
+                else SHORT_LABELS.get(r["key"], label[:3])
             F(canvas, word, lx, rect.y + (h - 9) // 2, P["text"])
             F(canvas, value, end, rect.y + (h - 9) // 2, P["soft"], "r")
 

@@ -178,7 +178,9 @@ def main():
         code, secs = run(py + [os.path.join(HERE, "tutorial_crawl.py"), "--quiet", "--out", out],
                          os.path.join(out, "tutorial.log"))
         res = json.load(open(os.path.join(out, "tutorial_crawl.json"), encoding="utf-8"))
-        fail_kinds = ("crash", "stuck", "escape", "end")
+        # The crawl's own (save and dialog since 2026-12-01: the tutorial
+        # leaves the save untouched, B does nothing in its dialog)
+        from tutorial_crawl import FAIL_KINDS as fail_kinds
         kinds = collections.Counter(f["kind"] for r in res for f in r["findings"])
         played = [r for r in res if r["run"] == "play"]
         clean = sum(r["ended"] == "complete" and not r["assisted"] for r in played)

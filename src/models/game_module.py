@@ -1,14 +1,12 @@
 import json
 import os
-import random
 from typing import List, Optional
 
 import pygame
 from utils.asset_utils import image_load, open_json, resolve_path
 from utils.data_compat import availability as read_availability, get_data
 
-from core import runtime_globals
-import core.constants as constants
+from core import pet_stats, runtime_globals
 from models.game_enemy import GameEnemy
 from models import journey as journey_model
 import copy
@@ -101,6 +99,7 @@ class GameModule:
         self.folder_path = folder_path
         self.name = "default"
         self.name_format = ""
+        self.min_game_version = ""
         self.ruleset = ""
         self.unlocks = {"eggs": [], "backgrounds": [], "evolutions": []}
         self.backgrounds = []
@@ -108,7 +107,6 @@ class GameModule:
         self.visible_stats = []
         self.load_module_data()
         self.load_devices()
-        self.load_sprites()
         self.load_items()
         self.load_passwords()
         self.load_shops()
@@ -153,6 +151,11 @@ class GameModule:
                     self.evolution_music_item = str(data.get("evolution_music_item") or "")
                     self.author = data.get("author", "Unknown")
                     self.version = data.get("version", "1.0")
+                    # The lowest game that runs this module ("1.1.0"); "" for
+                    # none, every 1.0 module (utils.game_version). A module
+                    # this game cannot run never gets here: load_modules
+                    # refuses it first.
+                    self.min_game_version = str(data.get("min_game_version") or "").strip()
                     self.category = data.get("category", "Custom")
                     self.description = data.get("description", "No description available.")
 
@@ -162,6 +165,14 @@ class GameModule:
                         "adventure_mode", "adventure_style", "battle_sequential_rounds",
                         "battle_global_hit_points", "battle_enable_feeding") if key in data}
                     self.battle_protocol = data.get("battle_protocol", "")
+                    # Not a fighting module (the DinoKun; later the
+                    # Tamagotchis): its pets battle only with the Settings'
+                    # All Pets Fight on (utils.care_rules.sits_out; D15).
+                    self.non_combat = bool(data.get("non_combat", False))
+                    # A cure by the Medicine empties Hunger and the need
+                    # meters (the DinoKun's injection: utils.care_rules.
+                    # medicine_empties).
+                    self.medicine_empties_needs = bool(data.get("care_medicine_empties_needs", False))
 
                     self.meat_weight_gain = int(data.get("care_meat_weight_gain"))
                     self.meat_hunger_gain = float(data.get("care_meat_hunger_gain"))
@@ -169,6 +180,28 @@ class GameModule:
                     self.overfeed_timer = int(data.get("care_overfeed_timer"))
                     self.use_condition_hearts = bool(data.get("care_condition_heart", False))
                     self.can_eat_sleeping = bool(data.get("care_can_eat_sleeping", True))
+                    # The diet group (item.json ``diet_group``) the standard
+                    # Food counts as for this module's pets: the DinoKun's
+                    # hamburger (1). 0: none (utils.evolution_rules diet).
+                    self.diet_food_group = max(0, int(data.get("diet_food_group", 0) or 0))
+                    # Thirst and Happiness (utils.need_meters; the DinoKun,
+                    # D16): each meter's top, the minutes an empty one calls
+                    # before a care mistake, and the minutes empty that kill
+                    # (0: never). Only where visible_stats names the meter.
+                    for meter in ("thirst", "happiness"):
+                        setattr(self, f"care_{meter}_max", max(1, int(data.get(f"care_{meter}_max", 4) or 4)))
+                        setattr(self, f"care_{meter}_mistake_time",
+                                max(0, int(data.get(f"care_{meter}_mistake_time", 0) or 0)))
+                        setattr(self, f"death_{meter}_timer", max(0, int(data.get(f"death_{meter}_timer", 0) or 0)))
+                    # The room's temperature (utils.room_temperature; the DinoKun,
+                    # D16): at or past hot or cold its Digimon are uncomfortable;
+                    # the minutes their call lasts before a care mistake, and
+                    # the awake minutes that make them sick (0: never). Only
+                    # where visible_stats names Temperature.
+                    self.care_temperature_hot = int(data.get("care_temperature_hot", 32))
+                    self.care_temperature_cold = int(data.get("care_temperature_cold", 12))
+                    self.care_temperature_mistake_time = max(0, int(data.get("care_temperature_mistake_time", 10)))
+                    self.care_temperature_sick_time = max(0, int(data.get("care_temperature_sick_time", 60)))
                     
                     self.back_to_sleep_time = int(data.get("care_back_to_sleep_time", 10))
                     self.enable_shaken_egg = bool(data.get("care_enable_shaken_egg", False))
@@ -364,6 +397,24 @@ class GameModule:
                     self.care_disturbance_sickness_effect = data.get(
                         "care_disturbance_sickness_effect", "Dots")
                     self.count_evolution_while_sleeping = bool(data.get("count_evolution_while_sleeping", True))
+                    # The original Tamagotchi's rules (2026-12-20; each off by
+                    # default): the evolution timer stops while the pet is ill;
+                    # an empty meter calls, and costs, again at every point it
+                    # would lose (care_rules.call_again); an old pet needs more
+                    # by the day, and dies of so many mistakes made then
+                    # (lifespan_rules.past_its_time); a training cheers a pet up
+                    # only when won (need_meters.train).
+                    self.count_evolution_while_ill = bool(data.get("count_evolution_while_ill", True))
+                    self.care_call_repeats = bool(data.get("care_call_repeats", False))
+                    self.care_needs_aging = bool(data.get("care_needs_aging", False))
+                    self.death_aged_mistakes = max(0, int(data.get("death_aged_mistakes", 0) or 0))
+                    self.care_happiness_needs_win = bool(data.get("care_happiness_needs_win", False))
+                    # Discipline (utils.discipline), where visible_stats names
+                    # it: the minutes a misbehaving pet calls before it counts
+                    # as ignored (0: it never misbehaves), and the percent a
+                    # scolding adds.
+                    self.care_discipline_call_time = max(0, int(data.get("care_discipline_call_time", 14)))
+                    self.care_discipline_step = max(1, int(data.get("care_discipline_step", 25) or 25))
                     # The chance a route with a win-ratio criterion is taken,
                     # by the pet's ratio: [[min ratio, chance %], ...], the
                     # highest row at or below it. [[0, 100]]: always, as before.
@@ -511,6 +562,14 @@ class GameModule:
                         self.secondary_sprite_format = "Color" if is_hd else "HD"
                     
                     self.enable_special_attack_sprite = bool(data.get("enable_special_attack_sprite", False))
+
+                    # The unit weight is written in (core.pet_stats.WEIGHT_UNITS):
+                    # "g" (default), "G" (the later devices' giga), "kg" (the
+                    # DinoKun, a real animal's), "oz" (the English Tamagotchi)
+                    self.weight_unit = pet_stats.weight_unit(data.get("weight_unit"))
+                    # The Education grade's steps, lowest first (utils.education;
+                    # empty: the DinoKun's E+ to A+)
+                    self.education_grades = [str(g) for g in (data.get("education_grades") or []) if str(g).strip()]
 
                     visible_stats_raw = data.get("visible_stats", "")
                     if isinstance(visible_stats_raw, str):
@@ -860,24 +919,17 @@ class GameModule:
                 extra_effects=[dict(row) for row in entry.get("extra_effects") or []
                                if isinstance(row, dict) and row.get("effect")],
                 reusable=bool(entry.get("reusable", False)),
+                permanent=bool(entry.get("permanent", False)),
+                never_refused=bool(entry.get("never_refused", False)),
                 target=str(entry.get("target", "") or ""),
                 journey=str(entry.get("journey", "") or ""),
                 min_stage=int(entry.get("min_stage", 0) or 0),
                 max_stage=int(entry.get("max_stage", 0) or 0),
                 expires_at_midnight=bool(entry.get("expires_at_midnight", False)),
-                counts_on_receive=bool(entry.get("counts_on_receive", False))
+                counts_on_receive=bool(entry.get("counts_on_receive", False)),
+                diet_group=max(0, int(entry.get("diet_group", 0) or 0))
             ))
         return items
-
-    def load_sprites(self):
-        """Loads the flag sprite for the game module."""
-        flag_path = os.path.join(self.folder_path, "Flag.png")
-        try:
-            resolved = resolve_path(flag_path)
-            runtime_globals.game_console.log(f"[Module {self.name}] Loading flag from: {flag_path} exists={os.path.exists(resolved)}")
-        except Exception:
-            pass
-        runtime_globals.game_module_flag[self.name] = sprite_load(flag_path, size=(runtime_globals.OPTION_ICON_SIZE, runtime_globals.OPTION_ICON_SIZE))
 
     def get_monsters_by_stage(self, stage: int, special_list: list[str] = None) -> list[dict]:
         monsters = []
@@ -937,6 +989,11 @@ class GameModule:
         record = cache[1].get((name, version))
         return copy.deepcopy(record) if record is not None else None
 
+    def has_monster(self, name: str) -> bool:
+        """Whether any record of monster.json is called *name*."""
+        cache = self._monster_cache()
+        return bool(cache) and any(key[0] == name for key in cache[1])
+
     def find_monster(self, name: str, version: int = None) -> Optional[dict]:
         """`get_monster`, else the first form called *name* on any version:
         a pet's history keeps names only, and a route can cross versions."""
@@ -975,38 +1032,6 @@ class GameModule:
         except json.JSONDecodeError:
             runtime_globals.game_console.log(f"⚠️ Failed to parse {json_path}")
         return found
-
-    def get_monster_by_index(self, index: int, versions=None) -> Optional[dict]:
-        """The roster record sitting at *index*, on any of *versions*.
-
-        ``index`` is the Digimon's position in a real device's own roster,
-        which is what the connection protocols put on the wire to say what
-        the toy is holding. Reading it back is how a DCom opponent gets its
-        real name and sprite instead of a generic attribute stand-in.
-
-        *versions* is a collection rather than a single number because the
-        wire's version is not always the module's -- the Colour line numbers
-        its versions from zero -- so the caller passes every module version
-        the received one could mean. None matches any version.
-        """
-        json_path = os.path.join(self.folder_path, "monster.json")
-        resolved_path = resolve_path(json_path)
-
-        if not os.path.exists(resolved_path):
-            return None
-
-        try:
-            with open_json(json_path) as file:
-                data = json.load(file)
-                for monster in data.get("monster", []):
-                    if monster.get("index") != index:
-                        continue
-                    if versions is None or monster.get("version") in versions:
-                        monster["module"] = self.name
-                        return monster
-        except json.JSONDecodeError:
-            runtime_globals.game_console.log(f"⚠️ Failed to parse {json_path}")
-        return None
 
     # ------------------------------------------------------------------
     # Journeys: battle.json (models.journey; utilities/claude/docs/journeys.md)
@@ -1116,16 +1141,6 @@ class GameModule:
             return self.journey(journey)
         return self.default_journey("special" if special else "adventure")
 
-    def journey_icon_path(self, journey=None) -> str:
-        """The menu icon of *journey*: its `icon` in the module's icons/
-        folder, else the module's BattleIcon.png."""
-        journey = self.journey(journey) if journey is not None else None
-        if journey is not None and journey.icon:
-            path = os.path.join(self.folder_path, "icons", journey.icon + ".png")
-            if os.path.exists(resolve_path(path)):
-                return path
-        return os.path.join(self.folder_path, "BattleIcon.png")
-
     def journey_for_encounter(self, area, round_=None, name=None, journey=None):
         """The special or event journey an encounter at *area*/*round_* (or
         of a pet called *name*) is in: *journey* when given, else the first
@@ -1188,16 +1203,6 @@ class GameModule:
             selected.append(self.build_enemy(journey, area, round, choice, i + 1) if choice else None)
         return selected
 
-    def get_enemy_versions(self, area: int, round_: int, special_encounter: bool = False, journey=None) -> list:
-        """The device versions the round's pets are for ([0] for a round
-        whose pets name none); [] for no round."""
-        journey = self.resolve_journey(journey, special_encounter)
-        rnd = journey.round_at(area, round_) if journey else None
-        if rnd is None or not rnd.pets:
-            return []
-        found = sorted({p.device_version for p in rnd.pets if p.device_version is not None})
-        return found or [0]
-
     def get_recruit_friends(self) -> list:
         """Raisable Digimon a friend-marked round pet recruits as a Friend
         when beaten, in any journey (Digimon World's recruits): their names.
@@ -1237,9 +1242,6 @@ class GameModule:
                             seen.add(rp.name)
                             out.append({"name": rp.name, "area": a.area, "round": r.round, "journey": j.id})
         return out
-
-    def has_friends(self) -> bool:
-        return bool(self.get_friend_encounters())
 
     def get_area_locks(self) -> list:
         """Areas that stay shut until an unlock is earned.
@@ -1287,12 +1289,6 @@ class GameModule:
             if not is_unlocked(self.name, None, name):
                 return False
         return True
-
-    def area_exists(self, area: int, journey=None) -> bool:
-        """Whether *area* is an area of *journey* (the default adventure
-        journey)."""
-        journey = self.resolve_journey(journey)
-        return bool(journey and journey.has_area(area))
 
     def get_area_round_counts(self, journey=None) -> dict:
         """{area: round count} of *journey* (the default adventure journey)."""
@@ -1391,18 +1387,6 @@ class GameModule:
         except json.JSONDecodeError:
             runtime_globals.game_console.log(f"⚠️ Failed to parse {json_path}")
             return []
-        
-    def is_valid_area_round(self, area: int, round_: int, journey=None) -> bool:
-        """Whether *journey* (the default adventure journey) has a battle at
-        *area*/*round_* (not a feeding stop)."""
-        journey = self.resolve_journey(journey)
-        return bool(journey and journey.is_valid(area, round_))
-
-    def get_available_area_rounds(self, journey=None) -> dict:
-        """{area: [round numbers]} of *journey* (the default adventure
-        journey). Example: {1: [1,2,3], 2: [1,2]}"""
-        journey = self.resolve_journey(journey)
-        return journey.available_area_rounds() if journey else {}
 
 
 class _VersionPet:

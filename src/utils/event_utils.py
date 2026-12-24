@@ -80,8 +80,6 @@ import time
 
 from core import game_globals, runtime_globals
 
-TRIGGERS = ("random", "adventure", "area_clear", "connection", "schedule", "any_battle")
-
 #: A shop event's ``access_minutes`` for one visit: offered as the pending
 #: event, opened when accepted, closed as the player leaves it.
 ONE_VISIT = -1

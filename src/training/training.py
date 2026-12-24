@@ -13,7 +13,7 @@ from battle import combat_constants
 from battle.attack_fx import AttackFX, look_of, share_look
 import core.constants as constants
 from utils.pet_utils import distribute_pets_evenly, get_training_targets
-from utils.sprite_utils import resize_pet_frame, snap_pet_sprite_size
+from utils.sprite_utils import resize_pet_frame, slot_pos, snap_pet_sprite_size
 from utils.pygame_utils import blit_with_cache, blit_with_shadow, load_attack_sprites, load_crit_attack_sprites, module_attack_sprites, module_crit_attack_sprites
 from utils.scene_utils import change_scene
 from models.game_quest import QuestType
@@ -213,8 +213,6 @@ class Training:
         self.attack_waves = []
         self.current_wave_index = 0
         self.flash_frame = 0
-        self.impact_counter = 0
-        self.attacks_prepared = False
         self.phase2_reached = False
 
         # Animated sprite component for full-screen animations; a minigame
@@ -227,13 +225,11 @@ class Training:
 
         # Pet sprite caching for training display
         self._pet_sprite_cache = {}
-        self.pet_state = None
 
         # Load only the trophy sprite since it's not handled by AnimatedSprite
         self.trophy_sprite = self.ui_manager.load_sprite_integer_scaling(name="Trophies", prefix="Status")
 
         self.background_color = (0, 0, 0)
-        self.flash_color = (255, 216, 0)
 
         self.attack_sprites = load_attack_sprites()
         self.crit_attack_sprites = load_crit_attack_sprites()
@@ -829,10 +825,6 @@ class Training:
         duration = combat_constants.RESULT_SCREEN_FRAMES / constants.FRAME_RATE
         getattr(self.animated_sprite, "play_" + grade_banner(grade, top))(duration)
 
-    def quit_charge(self):
-        """Leave the play without a result (``cancel`` during the play)."""
-        self.cancel()
-
     def cancel(self):
         """B, or the EXIT button. During the play: leave for the training
         menu without a result (phase "exit", which the scene takes back to
@@ -1327,6 +1319,11 @@ class Training:
             else:
                 self._special_sprite_cache[pet] = None
 
+    def charge_picture(self, pet):
+        """A pet's own picture while the minigame is played, or None for the
+        frame draw_pets is asked for (the Punch: ShakeTraining)."""
+        return None
+
     def draw_pets(self, surface, frame_enum=None):
         """Draw the pet roster.
 
@@ -1352,7 +1349,6 @@ class Training:
         if frame_enum is None:
             frame_enum = (PetFrame.TRAIN2 if self.phase == "attack_move"
                           else PetFrame.IDLE1)
-        self.pet_state = frame_enum
 
         ui_scale = runtime_globals.UI_SCALE
         slot_off = self._pet_slot_offset
@@ -1403,6 +1399,8 @@ class Training:
                 if breathing and ((tick + 5 * i) // 15) % 2:
                     frame = PetFrame.IDLE2
                 pet_sprite = cache.get(frame) or cache.get(frame_enum) or cache.get(PetFrame.IDLE1)
+                if self.phase == "charge":
+                    pet_sprite = self.charge_picture(pet) or pet_sprite
                 x = x_rest
                 if recoiling:
                     # The lunge and recoil, each pet a beat after the last
@@ -1416,7 +1414,8 @@ class Training:
             # Its shadow stays on the ground: a jump lifts the Digimon only
             self.fx.shadow(surface, x + slot_off + sprite_size // 2,
                            y_base + slot_off + sprite_size + int(ui_scale), int(sprite_size * 0.6))
-            blit_with_cache(surface, pet_sprite, (x + slot_off, y + slot_off))
+            blit_with_cache(surface, pet_sprite,
+                            slot_pos(pet_sprite, (x + slot_off, y + slot_off), (sprite_size, sprite_size)))
 
     # ------------------------------------------------------------ special attacks
     def _special_f(self, i):
@@ -1557,10 +1556,8 @@ class Training:
             return
         if not self._impact_anim_started:
             duration = combat_constants.IMPACT_DURATION_FRAMES / constants.FRAME_RATE
-            # The impact screen's weight: how hard the volley hit, the debris
-            # in the target's colours
+            # The impact screen's debris, in the target's colours
             sprite = self.animated_sprite
-            sprite.impact_power = getattr(self, "_fired_power", 2) or 2
             sprite.impact_colors = self.impact_colors()
             sprite.play_impact(duration)
             self._impact_anim_started = True

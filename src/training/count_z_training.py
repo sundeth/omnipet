@@ -36,9 +36,7 @@ class CountMatchZTraining(Training):
         #: The 0-3 each pet trains at. Not super hits -- this game has
         #: none; the arrow counter is the whole score.
         self.charge_result = {}
-        self.result_text = None
         self.flash_frame = 0
-        self.anim_counter = -1
         
         # Initialize the count match Z minigame with our AnimatedSprite component
         self.count_match_z = None
@@ -93,9 +91,6 @@ class CountMatchZTraining(Training):
         # one Digimon and shows one row of arrows.
         result = score_arrows(self.count_match_z.get_press_counter(),
                               self.count_match_z.pet)
-
-        # Store strength result for result screen
-        self.strength_result = result
 
         for p in pets:
             self.charge_result[p] = result

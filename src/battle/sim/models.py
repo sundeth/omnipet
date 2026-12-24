@@ -1,4 +1,4 @@
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from enum import Enum, auto
 from typing import List
 
@@ -58,6 +58,9 @@ class TurnLog:
     device1_status: List[DigimonStatus]
     device2_status: List[DigimonStatus]
     attacks: List[AttackLog]
+    #: The devices in Panic this turn that did not recover (a Twin battle:
+    #: battle.sim.twin_wire): the screen shows the mark beside them
+    panicked: List[str] = field(default_factory=list)
 
     def to_dict(self):
         return {
@@ -174,12 +177,6 @@ def battle_result_from_serialized(serialized):
     # Unknown shape: raise ValueError so callers can fallback
     raise ValueError('Unsupported serialized battle result shape')
 
-class AttributeEnum(Enum):
-    FREE = 0
-    VIRUS = 1
-    DATA = 2
-    VACCINE = 3
-
 class BattleProtocol(Enum):
     DMOG_BS = auto()   # Digital Monster Original (slot-based)
     PENOG_BS = auto()  # Digimon Pendulum (original), its own 4-packet battle
@@ -190,3 +187,4 @@ class BattleProtocol(Enum):
     DMX_BS = auto()
     PEN20_BS = auto()
     TWIN_BS = auto()   # Digimon Twin: a header, then a packet a side a turn (battle.sim.twin_wire)
+    XWM_BS = auto()    # Digimon Mini Xros Wars: the Mini's 4 packets on its own Y wire

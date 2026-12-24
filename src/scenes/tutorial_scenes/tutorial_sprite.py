@@ -1,10 +1,14 @@
 """
 Tutorial Sprite Component
-Displays and animates sprites for the tutorial.
+Displays and animates sprites for the tutorial (the professor, Agumon).
+
+Pixel art at whole scales only (UI rework 3.0, 2026-11-29): a sprite is
+drawn at the largest whole multiple of its art that the screen's scale holds
+(nearest neighbour), placed by the base 240 square's coordinates.
 """
 
 import pygame
-from core import game_globals, runtime_globals
+from core import runtime_globals
 from utils.asset_utils import image_load
 
 
@@ -17,17 +21,13 @@ class TutorialSprite:
     STATE_HIDDEN = 0
     STATE_VISIBLE = 1
     STATE_MOVING = 2
-    STATE_FADE_IN = 3
-    STATE_FADE_OUT = 4
     
     def __init__(self):
         """Initialize the tutorial sprite."""
         self.state = self.STATE_HIDDEN
         self.sprite = None
-        self.sprite_path = None
         self.base_x = 0  # Base UI coordinates
         self.base_y = 0
-        self.alpha = 255
         
         # Movement animation
         self.target_x = 0
@@ -51,13 +51,11 @@ class TutorialSprite:
             scale: Additional scale factor
             anchor: Positioning anchor ("topleft", "center", "bottomcenter")
         """
-        self.sprite_path = path
         self.sprite = self._load_sprite(path, scale)
         
         if self.sprite:
-            # Adjust position based on anchor
-            sprite_w = self.sprite.get_width() / self.ui_scale
-            sprite_h = self.sprite.get_height() / self.ui_scale
+            # Adjust position based on anchor (the art's own size, in base pixels)
+            sprite_w, sprite_h = self._base_size()
             
             if anchor == "center":
                 self.base_x = x - sprite_w / 2
@@ -73,7 +71,6 @@ class TutorialSprite:
                 self.base_y = y
                 
             self.state = self.STATE_VISIBLE
-            self.alpha = 255
     
     def show_at_bottom_aligned(self, path: str, center_x: int, bottom_y: int, scale: float = 1.0):
         """
@@ -87,24 +84,32 @@ class TutorialSprite:
         """
         self.show(path, center_x, bottom_y, scale, anchor="bottomcenter")
     
+    def _whole(self, scale=1.0):
+        """The whole multiple the art is drawn at."""
+        return max(1, int(self.ui_scale * scale))
+
+    def _base_size(self):
+        """The sprite's size in base 240 pixels."""
+        if self.sprite is None:
+            return 0, 0
+        return self.sprite.get_width() / self.ui_scale, self.sprite.get_height() / self.ui_scale
+
     def _load_sprite(self, path: str, scale: float = 1.0) -> pygame.Surface:
-        """Load and scale a sprite."""
+        """Load a sprite at a whole multiple of its art (nearest neighbour)."""
         cache_key = f"{path}_{scale}"
         if cache_key in self.sprites:
             return self.sprites[cache_key]
-            
+
         try:
             sprite = image_load(path)
             if sprite:
-                # Apply UI scale and additional scale
-                new_w = int(sprite.get_width() * self.ui_scale * scale)
-                new_h = int(sprite.get_height() * self.ui_scale * scale)
-                sprite = pygame.transform.scale(sprite, (new_w, new_h))
+                whole = self._whole(scale)
+                sprite = pygame.transform.scale(sprite, (sprite.get_width() * whole, sprite.get_height() * whole))
                 self.sprites[cache_key] = sprite
                 return sprite
         except Exception as e:
             runtime_globals.game_console.log(f"[TutorialSprite] Failed to load {path}: {e}")
-            
+
         return None
     
     def hide(self):
@@ -117,7 +122,6 @@ class TutorialSprite:
         if self.state != self.STATE_HIDDEN:
             old_x = self.base_x
             old_y = self.base_y
-            self.sprite_path = new_path
             self.sprite = self._load_sprite(new_path, scale)
             # Keep same position
             self.base_x = old_x
@@ -172,22 +176,11 @@ class TutorialSprite:
         screen_x = ui_offset_x + int(self.base_x * self.ui_scale)
         screen_y = ui_offset_y + int(self.base_y * self.ui_scale)
         
-        # Draw sprite
-        if self.alpha < 255:
-            alpha_sprite = self.sprite.copy()
-            alpha_sprite.set_alpha(self.alpha)
-            surface.blit(alpha_sprite, (screen_x, screen_y))
-        else:
-            surface.blit(self.sprite, (screen_x, screen_y))
-    
-    def is_visible(self) -> bool:
-        """Check if sprite is currently visible."""
-        return self.state != self.STATE_HIDDEN
+        surface.blit(self.sprite, (screen_x, screen_y))
     
     def get_rect(self) -> pygame.Rect:
         """Get sprite rectangle in base UI coordinates."""
         if self.sprite:
-            w = self.sprite.get_width() / self.ui_scale
-            h = self.sprite.get_height() / self.ui_scale
+            w, h = self._base_size()
             return pygame.Rect(self.base_x, self.base_y, w, h)
         return pygame.Rect(0, 0, 0, 0)

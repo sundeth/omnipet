@@ -53,6 +53,7 @@ from ui.fx_settings import flashy
 from models.animation import PetFrame
 import core.constants as constants
 from battle import combat_constants
+from utils import vb_format
 from utils.pygame_utils import blit_with_cache
 
 
@@ -134,23 +135,6 @@ class ShakeDetector:
         self.last_direction = None
         self.shake_cooldown = 15  # Prevent rapid re-triggering (about 0.5 seconds at 30fps)
 
-    def handle_pygame_event(self, event):
-        """Handle pygame events for shake detection."""
-        shake_detected = False
-
-        # Handle mouse movement
-        if event.type == pygame.MOUSEMOTION:
-            shake_detected = self.add_mouse_position(event.pos)
-
-        # Handle touch events (if available)
-        elif hasattr(pygame, 'FINGERMOTION') and event.type == pygame.FINGERMOTION:
-            # Convert normalized touch coordinates to screen coordinates
-            touch_x = int(event.x * runtime_globals.SCREEN_WIDTH)
-            touch_y = int(event.y * runtime_globals.SCREEN_HEIGHT)
-            shake_detected = self.add_mouse_position((touch_x, touch_y))
-
-        return shake_detected
-
 
 # ---------------------------------------------------------------- the look
 KEY = (255, 0, 255)
@@ -196,6 +180,13 @@ GLOVE = (
 )
 GLOVE_COLORS = {"#": INK, "h": (150, 206, 255), "r": (40, 112, 236), "d": (20, 50, 150),
                 "w": (250, 250, 255), "g": (180, 188, 210)}
+
+
+def training_picture(pet):
+    """Which of its card's two training drawings *pet* shows now, half a
+    second each (utils.vb_format), or None for a pet of no card."""
+    frames = vb_format.training_frames(pet)
+    return frames[pygame.time.get_ticks() // 500 % len(frames)] if frames else None
 
 
 def _mix(a, b, t):
@@ -400,8 +391,6 @@ class ShakePunch:
 
         # Shake detection for mouse/touch fallback
         self.shake_detector = ShakeDetector()
-        self.mouse_tracking_enabled = True
-        self.last_mouse_pos = (0, 0)
 
         # The target: one draw of the game's random, as always
         selected_sprites = random.choice(TARGETS)
@@ -850,8 +839,8 @@ class ShakePunch:
 
     def _draw_own_pets(self, surface):
         """The pets in a column on the right (the training's own layout), in
-        IDLE and ANGRY by turns on a timer: they do not move with the
-        shakes."""
+        IDLE and ANGRY by turns on a timer (a Vital Bracelet Digimon on its
+        card's training drawings): they do not move with the shakes."""
         total = len(self.pets)
         if not total:
             return
@@ -864,7 +853,7 @@ class ShakePunch:
         for i, pet in enumerate(self.pets):
             anim_toggle = (frame_counter + i * 5) // (15 * constants.FRAME_RATE / 30) % 2
             frame_id = PetFrame.IDLE1.value if anim_toggle == 0 else PetFrame.ANGRY.value
-            sprite = pet.get_sprite(frame_id)
+            sprite = training_picture(pet) or pet.get_sprite(frame_id)
             if sprite is None:
                 continue
             x = runtime_globals.SCREEN_WIDTH - size - int(16 * s)

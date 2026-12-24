@@ -146,6 +146,19 @@ class StrengthCapAndBandsTests(unittest.TestCase):
             "Strength Hearts +15", 25, stage=3, strength=15, stomach=8, hunger=4, weight=10,
             level=1, version=1, effort=0, traited=False, shook=False, star=0, strength_max=15), 40)
 
+    def test_points_pay_one_a_point_as_the_xros_mini_sent(self):
+        # A SkullKnightmon (base 5) sent 5 with no protein, 9 after four, 10
+        # after five and 20 trained full (the Database's XWM captures 281-284).
+        expected = {0: 5, 4: 9, 5: 10, 15: 20}
+        for strength, value in expected.items():
+            self.assertEqual(pet_stats.power_with_bonus_rule(
+                "Strength Points +15", 5, stage=4, strength=strength, stomach=4, hunger=0, weight=99,
+                level=1, version=3, effort=0, traited=False, shook=False, star=0, strength_max=15),
+                value, strength)
+        # Never past +15, never below the base.
+        self.assertEqual(power("Strength Points +15", 20, strength_max=20), 65)
+        self.assertEqual(power("Strength Points +15", -3, strength_max=15), 50)
+
     def test_full_means_the_cap_where_there_is_one(self):
         self.assertEqual(power("Stage Table", 10), 58)
         self.assertEqual(power("Stage Table", 10, strength_max=15), 50)

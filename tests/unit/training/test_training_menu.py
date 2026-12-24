@@ -23,7 +23,6 @@ import pygame  # noqa: E402
 from core import game_globals, runtime_globals  # noqa: E402
 from scenes import scene_training  # noqa: E402
 from scenes.scene_training import SceneTraining  # noqa: E402
-from training import training_modes  # noqa: E402
 from training.training_modes import (  # noqa: E402
     BONUS_MODES, TRAINING_GAMEPLAY_IDS, TRAINING_MODES, order_training_modes)
 from ui.components.minigame_grid import MinigameGrid  # noqa: E402
@@ -33,8 +32,8 @@ ALL = list(TRAINING_MODES)
 PER_PAGE = MinigameGrid.ROWS * MinigameGrid.COLUMNS
 
 
-def pet(module):
-    return SimpleNamespace(module=module)
+def pet(module, version=None):
+    return SimpleNamespace(module=module, version=version)
 
 
 class OrderTests(unittest.TestCase):
@@ -48,7 +47,8 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(
             order_training_modes(ALL, [], self.modules),
             ["classic_shuffle", "twin", "count_bar", "count_classic", "count", "count_z", "dummy",
-             "excite", "head", "mogera", "punch", "rpm", "tag"])     # "twin" is named Command
+             "excite", "head", "higher_lower", "jokenpo", "look", "mogera", "punch", "rpm",
+             "tag"])   # "twin" is named Command
 
     def test_a_modules_own_training_comes_first_without_being_its_battle_minigame(self):
         """Owner, 2026-11-11: Classic Shuffle is the DMOG's and the DMC's
@@ -87,10 +87,19 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(order[1:5], ["classic_shuffle", "twin", "count_bar", "count_classic"])
 
 
-def ic_pet(stage=2, state="normal", hunger=4):
-    """A pet of the IC module, which the IC wire names as its own."""
+def ic_pet(stage=2, state="normal", hunger=4, burst_points=0):
+    """A pet of the IC module, which the IC wire names as its own: a 10X/20X
+    one, or with *burst_points* a Burst one (holding them all)."""
     return SimpleNamespace(module="IC", stage=stage, state=state, hunger=hunger, name="Agumon",
+                           burst_points=burst_points, bp=burst_points,
                            check_disturbed_sleep=lambda: None)
+
+
+#: The iC's Bonus minigames, and those every iC Digimon plays (no ``takes``:
+#: the 10X's, the 20X's and the Burst's Digi Press); the Air Signal takes a
+#: Digimon with Burst Points
+IC_GAMES = [key for key, spec in BONUS_MODES.items() if spec.get("module") == "IC"]
+EVERY_IC = [key for key in IC_GAMES if not BONUS_MODES[key].get("takes")]
 
 
 class SceneCase(unittest.TestCase):
@@ -203,7 +212,9 @@ class MenuTests(SceneCase):
 
         reopened = SceneTraining()
         self.assertEqual(self.current(reopened), last)
-        self.assertEqual(reopened.grid.current_page, reopened.grid.get_total_pages() - 1)
+        # the page it is on (RANDOM may have a page of its own after it)
+        self.assertEqual(reopened.grid.current_page, (len(reopened.grid.cards) - 2) // reopened.grid.items_per_page)
+        self.assertGreater(reopened.grid.current_page, 0)
 
     def test_returning_from_a_minigame_keeps_its_page(self):
         scene = SceneTraining()
@@ -254,21 +265,37 @@ class BonusTests(SceneCase):
         self.assertFalse(set(BONUS_MODES) & set(self.keys(SceneTraining())))
         self.party.append(ic_pet())
         keys = self.keys(SceneTraining())
-        self.assertLessEqual(set(BONUS_MODES), set(keys))
+        self.assertLessEqual(set(EVERY_IC), set(keys))
+        self.assertNotIn("air_signal", keys, "a 10X/20X Digimon has no Burst Points")
 
-    def test_the_six_ic_games_come_with_the_partys_own_in_device_order(self):
+    def test_the_seven_ic_games_come_with_the_partys_own_in_device_order(self):
         self.party.append(ic_pet())
         scene = SceneTraining()
         bonus = [card for card in scene.grid.cards if card.key in BONUS_MODES]
-        self.assertEqual([card.key for card in bonus], list(BONUS_MODES))
-        self.assertEqual(len(bonus), 6)
+        self.assertEqual([card.key for card in bonus], EVERY_IC)
+        self.assertEqual(len(bonus), 7)
         for card in bonus:
             self.assertTrue(card.featured, card.key)
         keys = self.keys(scene)
         first = keys.index(next(iter(BONUS_MODES)))
         rest = [card.key for card in scene.grid.cards[first:] if not card.featured]
-        self.assertEqual(keys[first:first + 6], list(BONUS_MODES), "together, before the others")
+        self.assertEqual(keys[first:first + 7], EVERY_IC, "together, before the others")
         self.assertEqual(rest[-1], "random")
+
+    def test_the_air_signal_comes_with_a_burst_digimon(self):
+        """The Burst's own minigame: its tile follows the seven while a
+        Digimon with Burst Points is in the party, and only they play it."""
+        ten_x = ic_pet()
+        self.party.append(ten_x)
+        self.party.append(ic_pet(stage=4, burst_points=200))
+        scene = SceneTraining()
+        bonus = [card.key for card in scene.grid.cards if card.key in BONUS_MODES]
+        self.assertEqual(bonus, IC_GAMES)
+        self.assertEqual(bonus[-1], "air_signal")
+        burst = ic_pet(stage=4, burst_points=200)
+        with mock.patch.object(scene_training, "training_targets", side_effect=list):
+            self.assertEqual(scene._takers([ten_x, burst], "air_signal"), [burst])
+            self.assertEqual(scene._takers([ten_x, burst], "gotcha"), [ten_x, burst])
 
     def test_only_ic_digimon_play_the_ic_games(self):
         """An iC Digimon in the party, a non-iC one selected: none of the
@@ -281,11 +308,48 @@ class BonusTests(SceneCase):
             self.assertEqual(scene._playable("gotcha"), "No Digimon can play it now")
             self.assertEqual(scene._takers([dmc], "dummy"), [dmc])
 
-    def test_only_ic_digimon_are_bonus_targets(self):
-        other = SimpleNamespace(module="DMC", stage=2, state="normal")
-        mine = ic_pet()
-        with mock.patch.object(training_modes, "get_training_targets", return_value=[other, mine]):
-            self.assertEqual(training_modes.bonus_targets(), [mine])
+    def test_jokenpo_is_every_modules_and_the_dinokuns_own(self):
+        """Owner D10, 2026-12-17: "jokenpo can become a real training for all
+        modules"; it is the DinoKun's Game, so it comes first for its pets,
+        and it is sold as the other trainings are."""
+        self.assertEqual(TRAINING_GAMEPLAY_IDS["jokenpo"], "b2c3d4e5-0002-4000-b000-00000000000d")
+        modules = {"DINOKUN": SimpleNamespace(battle_minigame="None")}
+        self.assertEqual(order_training_modes(ALL, [pet("DINOKUN")], modules)[0], "jokenpo")
+        self.party.append(SimpleNamespace(module="DMC", stage=2, state="normal"))
+        self.assertIn("jokenpo", self.keys(SceneTraining()))
+
+    def test_look_this_way_is_every_modules_and_the_tamagotchis_own(self):
+        """Owner, 2026-12-21: the Tamagotchi GEN1's game as a training for
+        every module; it comes first for its pets, and it is sold as the
+        other trainings are (Jokenpo too: a module's own training is not
+        free for its pets)."""
+        self.assertEqual(TRAINING_GAMEPLAY_IDS["look"], "b2c3d4e5-0002-4000-b000-00000000000e")
+        self.assertEqual(TRAINING_MODES["look"]["name"], "Look This Way!")
+        modules = {"TAMA": SimpleNamespace(battle_minigame="None"),
+                   "DINOKUN": SimpleNamespace(battle_minigame="None")}
+        self.assertEqual(order_training_modes(ALL, [pet("TAMA")], modules)[0], "look")
+        self.assertEqual(order_training_modes(ALL, [pet("DINOKUN")], modules)[0], "jokenpo")
+        self.party.append(SimpleNamespace(module="DMC", stage=2, state="normal"))
+        self.assertIn("look", self.keys(SceneTraining()))
+        self.assertTrue(scene_training.CARD_TEXT["look"])
+
+    def test_higher_or_lower_is_every_modules_and_first_for_the_p2(self):
+        """Owner, 2026-12-22: the Tamagotchi GEN2's game as a training for every
+        module, sold as the others; both Tamagotchi games are TAMA's own, the
+        GEN1 pets get Look This Way! first, the GEN2's HIGHER OR LOWER."""
+        self.assertEqual(TRAINING_GAMEPLAY_IDS["higher_lower"], "b2c3d4e5-0002-4000-b000-00000000000f")
+        self.assertEqual(len(set(TRAINING_GAMEPLAY_IDS.values())), len(TRAINING_GAMEPLAY_IDS))
+        self.assertEqual(TRAINING_MODES["higher_lower"]["name"], "Higher or Lower")
+        modules = {"TAMA": SimpleNamespace(battle_minigame="None")}
+        self.assertEqual(order_training_modes(ALL, [pet("TAMA", 1)], modules)[:2], ["look", "higher_lower"])
+        self.assertEqual(order_training_modes(ALL, [pet("TAMA", 2)], modules)[:2], ["higher_lower", "look"])
+        self.assertEqual(order_training_modes(ALL, [pet("TAMA", 2), pet("TAMA", 1)], modules)[:2],
+                         ["higher_lower", "look"], "the first pet's own leads")
+        self.party.append(SimpleNamespace(module="DMC", stage=2, state="normal"))
+        self.assertIn("higher_lower", self.keys(SceneTraining()))
+        self.assertTrue(scene_training.CARD_TEXT["higher_lower"])
+        from ui.minigame_icons import load_icon
+        self.assertIsNotNone(load_icon("higher_lower"))
 
     def test_bonus_minigames_are_neither_sold_nor_trained(self):
         for key in BONUS_MODES:
@@ -381,6 +445,63 @@ class BonusTests(SceneCase):
         self.assertEqual(self.current(SceneTraining()), "gotcha")
         runtime_globals.training_focus = "mogera"
         self.assertEqual(self.current(SceneTraining()), "mogera")
+
+
+def kun_pet(stage=2, state="normal"):
+    return SimpleNamespace(module="DINOKUN", stage=stage, state=state, hunger=4, name="Mochikun",
+                           check_disturbed_sleep=lambda: None, can_train=lambda: True,
+                           _is_blocked_by_sleep=lambda: False)
+
+
+class StudyTests(SceneCase):
+    """The DinoKun's Study (owner D11, 2026-12-17: "study in the training,
+    but works like the IC, only kun pets can participate on it"): a bonus
+    game named by its sprite format, `_kun`."""
+
+    def setUp(self):
+        super().setUp()
+        modules = {"DINOKUN": SimpleNamespace(name_format="$_kun", battle_minigame="None"),
+                   "DMC": SimpleNamespace(name_format="$_dmc", battle_minigame="None")}
+        patch = mock.patch.object(runtime_globals, "game_modules", modules)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_study_shows_only_with_a_dinokun_in_the_party(self):
+        dmc = SimpleNamespace(module="DMC", stage=2, state="normal")
+        self.party.append(dmc)
+        self.assertNotIn("study", self.keys(SceneTraining()))
+        self.party.append(kun_pet(stage=0))             # an egg does not count
+        self.assertNotIn("study", self.keys(SceneTraining()))
+        self.party.append(kun_pet())
+        scene = SceneTraining()
+        card = next(card for card in scene.grid.cards if card.key == "study")
+        self.assertTrue(card.featured)
+        self.assertEqual([p.module for p in card.pets], ["DINOKUN"])
+        self.assertFalse(set(IC_GAMES) & set(self.keys(scene)), "the iC's games stay the iC's")
+
+    def test_a_digimon_is_refused(self):
+        self.party.append(kun_pet())
+        dmc = SimpleNamespace(module="DMC", stage=2, state="normal", name="Agumon")
+        scene = SceneTraining()
+        blob = kun_pet()
+        with mock.patch.object(scene_training, "training_targets", side_effect=list):
+            self.assertEqual(scene._takers([dmc], "study"), [])
+            self.assertEqual(scene._takers([dmc, blob], "study"), [blob])
+            self.assertEqual(scene._takers([blob], "gotcha"), [], "nor does a DinoKun play the iC's")
+        with mock.patch.object(scene_training, "training_targets", return_value=[dmc]):
+            self.assertEqual(scene._playable("study"), "No DinoKun pet can play it now")
+        with mock.patch.object(scene, "_current_key", return_value="study"), \
+                mock.patch.object(scene_training, "training_cost_short", return_value=None):
+            self.assertEqual(scene._pet_note(dmc), "Only DinoKun pets play Study")
+        with mock.patch.object(scene, "_current_key", return_value="gotcha"), \
+                mock.patch.object(scene_training, "training_cost_short", return_value=None):
+            self.assertEqual(scene._pet_note(blob), "Only iC Digimon play Gotcha!")
+
+    def test_study_is_neither_sold_nor_a_training(self):
+        from training.study import Study
+        self.assertIs(BONUS_MODES["study"]["cls"], Study)
+        self.assertNotIn("study", TRAINING_GAMEPLAY_IDS)
+        self.assertNotIn("study", TRAINING_MODES)
 
 
 if __name__ == "__main__":

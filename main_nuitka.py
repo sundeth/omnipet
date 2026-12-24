@@ -7,10 +7,8 @@ The game logic is handled by the VirtualPetGame class in src/vpet.py
 import sys
 import os
 import pygame
-import json
 import platform
 import logging
-from datetime import datetime
 
 # Game Version: core.version's, imported once src/ is on the path (the __main__ block)
 VERSION = None
@@ -156,10 +154,10 @@ def setup_display():
 
     if fullscreen_requested:
         screen_mode = pygame.FULLSCREEN | pygame.DOUBLEBUF
-        logging.info(f"[Display] Running in fullscreen mode")
+        logging.info("[Display] Running in fullscreen mode")
     else:
         screen_mode = 0
-        logging.info(f"[Display] Running in windowed mode")
+        logging.info("[Display] Running in windowed mode")
 
     bit_depth = 32 if IS_PYGAME2 else 16
 
@@ -206,10 +204,10 @@ def main():
     
     # Setup pygame and display
     setup_pygame()
-    screen, screen_width, screen_height = setup_display()
+    setup_display()
     
     # Import game modules after pygame setup
-    from core import game_globals
+    from core import game_globals, update_apply
     from vpet import VirtualPetGame
     
     # Initialize and run the game
@@ -250,19 +248,23 @@ def main():
             from utils import display_utils
             game.draw(runtime_globals.render_surface, clock)
             display_utils.present()
+            update_apply.frame_ok()
 
             # Maintain framerate
             clock.tick(game_globals.configuration.frame_rate)
         
+        update_apply.closed()
         logging.info("[Game] Shutting down...")
         
-    except Exception as e:
+    except Exception:
         logging.critical("An unhandled exception occurred in the main loop.", exc_info=True)
         import traceback
         traceback.print_exc()
     finally:
         pygame.quit()
         logging.info("[Game] Goodbye!")
+
+    update_apply.restart_if_wanted()
 
 
 if __name__ == "__main__":
@@ -281,7 +283,7 @@ if __name__ == "__main__":
         '__compiled__' in globals(): '__compiled__' in globals()
     }
     
-    print(f"[Debug] Nuitka detection indicators:")
+    print("[Debug] Nuitka detection indicators:")
     for key, value in nuitka_indicators.items():
         print(f"[Debug]   {key}: {value}")
 
@@ -363,8 +365,12 @@ if __name__ == "__main__":
                 print(f"[Path] Added src directory (fallback): {potential_dir}")
                 break
         else:
-            print(f"[Error] Could not find src directory with core/ in any expected location")
+            print("[Error] Could not find src directory with core/ in any expected location")
     
+    # A downloaded update is installed before anything else of src/ is imported
+    from core import update_apply
+    update_apply.at_start()
+
     from core.version import VERSION
 
     # Debug output for troubleshooting
@@ -379,9 +385,6 @@ if __name__ == "__main__":
     logging.info("Application starting...")
     
     # Log system information
-    PYGAME_VERSION = tuple(map(int, pygame.version.ver.split('.')))
-    IS_PYGAME2 = PYGAME_VERSION >= (2, 0, 0)
-    
     logging.info(f"[System] Omnipet Virtual Pet v{VERSION}")
     logging.info(f"[System] Detected Pygame version: {pygame.version.ver}")
     logging.info(f"[System] Platform: {platform.system()} {platform.release()}")

@@ -136,23 +136,6 @@ class ShakeDetector:
         self.last_direction = None
         self.shake_cooldown = 15  # Prevent rapid re-triggering (about 0.5 seconds at 30fps)
 
-    def handle_pygame_event(self, event):
-        """Handle pygame events for shake detection."""
-        shake_detected = False
-
-        # Handle mouse movement
-        if event.type == pygame.MOUSEMOTION:
-            shake_detected = self.add_mouse_position(event.pos)
-
-        # Handle touch events (if available)
-        elif hasattr(pygame, 'FINGERMOTION') and event.type == pygame.FINGERMOTION:
-            # Convert normalized touch coordinates to screen coordinates
-            touch_x = int(event.x * runtime_globals.SCREEN_WIDTH)
-            touch_y = int(event.y * runtime_globals.SCREEN_HEIGHT)
-            shake_detected = self.add_mouse_position((touch_x, touch_y))
-
-        return shake_detected
-
 
 # ====================================================================== the family's drawing
 #: The effects step at 30 a second

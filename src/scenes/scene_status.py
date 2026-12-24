@@ -40,29 +40,18 @@ def can_take_part(pet):
 
 
 class StatusJogress(JogressView):
-    """JogressView's logic without its screen. Its widgets stay None (every
-    use of them is guarded), the selection is set by the scene, and what it
-    says with a slide, which this scene does not draw, comes back as a line
-    for the description bar."""
+    """JogressView's logic (it has no screen: its 1.0 one went on
+    2026-11-24), the selection set by the scene; what it says with a slide,
+    which this scene does not draw, comes back as a line for the
+    description bar."""
 
-    def __init__(self):                     # no JogressView.__init__: it builds the old screen
-        self.ui_manager = None
-        self.change_view = None
+    def __init__(self):
         self.selected_pets = []
         self.selectable_pets = []
-        self.selection_themes = list(PAIR_THEMES)
-        self.pet_theme_assignments = {}
         self.serial_available = False
         self.serial_partner = None
         self.serial_session = None
         self.dcom_controller = None
-        self.status_label = None
-        self.background = None
-        self.title_scene = None
-        self.pet_selector = None
-        self.jogress_display = None
-        self.confirm_button = None
-        self.back_button = None
         self.status_text = None
 
     def _set_serial_status(self, text):
@@ -136,10 +125,10 @@ class JogressFlow:
         self.adapter = logic.serial_available
         try:
             from battle.sim.jogress_session import can_jogress_over_serial
-            self.serial, self.serial_reason = can_jogress_over_serial(pet)
+            self.serial = can_jogress_over_serial(pet)[0]
         except Exception as exc:
             runtime_globals.game_console.log(f"[SceneStatus] serial jogress: {exc}")
-            self.serial, self.serial_reason = False, str(exc)
+            self.serial = False
         self.choices = [other for other, _info in self.options]
         if self.serial:
             self.choices.append("device")

@@ -225,12 +225,15 @@ HOOKS = (WORD_LEFT + 6 * WORD_DOT, WORD_LEFT + 18 * WORD_DOT)
 #: Small 3x5 letters for the button
 SMALL = {
     "A": (".#.", "#.#", "###", "#.#", "#.#"),
+    "B": ("##.", "#.#", "##.", "#.#", "##."),
     "C": (".##", "#..", "#..", "#..", ".##"),
     "I": ("###", ".#.", ".#.", ".#.", "###"),
     "K": ("#.#", "#.#", "##.", "#.#", "#.#"),
     "L": ("#..", "#..", "#..", "#..", "###"),
     "P": ("##.", "#.#", "##.", "#..", "#.."),
+    "S": (".##", "#..", ".#.", "..#", "##."),
     "T": ("###", ".#.", ".#.", ".#.", ".#."),
+    "Y": ("#.#", "#.#", ".#.", ".#.", ".#."),
 }
 KEY = (255, 0, 255)
 
@@ -879,13 +882,6 @@ class CountBar:
             y = RESULT_TOP + d - pad
             self._label_cache = (key, keyed(pic, s), x, y)
         return self._label_cache[1:]
-
-    def label_position(self, text=None):
-        """Where the count's picture lands on the screen (its top-left)."""
-        ui = self.ui_manager
-        s = max(1, int(ui.ui_scale))
-        _pic, x, y = self._label(s)
-        return ui.ui_offset_x + x * s, ui.ui_offset_y + y * s
 
     def _title(self, s):
         return _cached(("title", s), lambda: keyed(title_picture(), s))

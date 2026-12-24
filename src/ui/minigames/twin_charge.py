@@ -56,7 +56,20 @@ its own -- a Digimon and its stack are the Twin's 24 x 16 screen. The training
 draws one stack a lane, each beside its Digimon (``TwinTraining.draw_charge``).
 
 An opponent played by the game (or one whose presses come over a link) is
-driven with ``press()`` instead of events, or drawn from ``set_presses(n)``.
+driven with ``press()`` instead of events.
+
+**In Panic** (a battle's Digimon the last hit panicked: battle.sim.twin_wire,
+"Panic"; owner, 2026-12-07: "panic shows the panic sprite for a little bit
+then does show the minigame, but instead of pressing B, it asks for A
+presses and plays the same laughter sound each press as the ending of the
+training event communication, hitting 4 arrows avoids the enemies next
+attack"): Panic's mark in the call's place and time (no call sound), then
+the window as any, each press the Event's laugh (``PANIC_PRESS_SOUND``, the
+game's happy laugh that ends the Sandbag) instead of the ticking. 4 arrows
+(``ESCAPE_ARROWS``: 12 presses) escape it, and the shot that goes out is
+``battle_shot()``: a Hyper escaped, a Single not. The game's button stays
+the charge's own (A, a click, a tap): the device's two buttons are its
+layout.
 
 Drawn at 1x and scaled whole; every picture is made once a size and colour
 keyed (no per-pixel alpha): a stack is one blit (``stack_picture``, a picture
@@ -97,6 +110,9 @@ SHOT_DAMAGE = (1, 2, 3, 4)
 GRADE_FROM = (0, 3, 6, 9)
 #: The counter stops here (ours: nobody presses this often in two seconds)
 MAX_PRESSES = 99
+#: The arrows that escape Panic (owner, 2026-12-07: "hitting 4 arrows avoids
+#: the enemies next attack, anything les is a guaranted hit")
+ESCAPE_ARROWS = 4
 
 #: The presses for a Hyper, the same for every Digimon at every stage (owner,
 #: 2026-11-24). Measured 10 on the Children (Gaomon and Agumon in training,
@@ -285,6 +301,12 @@ class TwinCharge:
         #: device's parts alone over its own background (owner, 2026-11-08:
         #: what a minigame adds to the screen is training's only)
         self.in_training = False
+        #: A battle's charge with the prompt, the timer and the empty slots
+        #: (training's), with Flashy Effects on only: the device's parts
+        #: alone show nothing but a quarter second's call until a press, and
+        #: the owner saw no charge at all in his first battle with a real
+        #: Twin (2026-12-04). Flashy Effects off stays the device.
+        self.prompt = False
         #: Pixels a device dot at 1x: the Digimon's own (16 dots are 48)
         self.dot = 3
         self.hyper_at = int(hyper_at)
@@ -307,20 +329,40 @@ class TwinCharge:
     PRESS_SOUND = "twin_press"
     PRESS_HOLD_MS = 600
     CHARGED_SOUND = "twin_charged"
+    #: A press in Panic: the laugh that ends the Sandbag Event (the Event
+    #: view's "cheer"), again from its start each press
+    PANIC_PRESS_SOUND = "twin_happy"
 
-    def start(self, hyper_at=None, sound=True):
+    def start(self, hyper_at=None, sound=True, panicked=False):
         """Begin a charge now: the call, then the window. *sound*: whether
-        this charge sounds the call (one of a battle's two does)."""
+        this charge sounds (one of a battle's two does). *panicked*: a
+        battle's Digimon in Panic (battle.sim.twin_wire, "Panic"): Panic's
+        mark in the call's place and no call sound, then the window, each
+        press the laugh; ESCAPE_ARROWS escape it (``recovered``)."""
         if hyper_at is not None:
             self.hyper_at = int(hyper_at)
         self.presses = 0
         self._popped = -99
         self.start_ticks = pygame.time.get_ticks()
+        self.panicked = bool(panicked)
         self._sounding = self._voiced = bool(sound)
         self._ticking_until = None
         self._charged = False
-        if sound:
+        if sound and not self.panicked:
             runtime_globals.game_sound.play(self.CALL_SOUND)
+
+    @property
+    def recovered(self):
+        """Out of Panic (or never in it): ESCAPE_ARROWS escape it."""
+        return not self.__dict__.get("panicked") or self.arrows >= ESCAPE_ARROWS
+
+    def battle_shot(self):
+        """The shot a battle sends: the charge's, and in Panic a Hyper when
+        it escaped, a Single when not (twin_wire.TwinSide.turn reads a
+        panicked side's Hyper as the escape)."""
+        if self.__dict__.get("panicked"):
+            return HYPER if self.recovered else SINGLE
+        return self.shot()
 
     def stop_sound(self):
         """Cut the charge's sounds and sound no more (the play was left, or
@@ -332,10 +374,17 @@ class TwinCharge:
         if self.__dict__.get("_voiced"):
             self._voiced = False
             runtime_globals.game_sound.stop(self.CHARGED_SOUND)
+            if self.__dict__.get("panicked"):
+                runtime_globals.game_sound.stop(self.PANIC_PRESS_SOUND)
 
     def _tick(self):
-        """A press heard: the ticking starts, or runs on PRESS_HOLD_MS more."""
+        """A press heard: the ticking starts, or runs on PRESS_HOLD_MS more;
+        in Panic, the laugh from its start."""
         if not self.__dict__.get("_voiced"):
+            return
+        if self.__dict__.get("panicked"):
+            runtime_globals.game_sound.stop(self.PANIC_PRESS_SOUND)
+            runtime_globals.game_sound.play(self.PANIC_PRESS_SOUND)
             return
         if self.__dict__.get("_ticking_until") is None:
             runtime_globals.game_sound.play(self.PRESS_SOUND, loops=-1)
@@ -364,9 +413,6 @@ class TwinCharge:
         if t < ALERT_MS + WINDOW_MS + SETTLE_MS:
             return "settle"
         return "done"
-
-    def is_running(self):
-        return self.stage() in ("alert", "window", "settle")
 
     def is_open(self):
         """Whether presses count now."""
@@ -417,10 +463,6 @@ class TwinCharge:
             fx.ripple(pos)
         return True
 
-    def set_presses(self, count):
-        """Show *count* presses (a count that comes from elsewhere)."""
-        self.presses = max(0, min(MAX_PRESSES, int(count)))
-
     #: What counts as a press: A, a click or a tap, and a drag's end. A
     #: pointer that moves more than a few pixels between press and release
     #: makes a drag, not a click (the input manager's 5-pixel threshold), and
@@ -459,6 +501,17 @@ class TwinCharge:
         oy = getattr(ui, "ui_offset_y", 0) if ui is not None else 0
         return ox + self.PLACE[0] * s, oy + self.PLACE[1] * s
 
+    @staticmethod
+    def panic_mark(rect, towards="left", dot=3):
+        """Panic's mark for a Digimon drawn in *rect* (screen pixels) and
+        where it goes: at its shoulder on the side *towards* the opponent,
+        as the call's. Returns (picture, (x, y))."""
+        s = max(1, int(runtime_globals.UI_SCALE))
+        rect = pygame.Rect(rect)
+        mark = picture("panic", dot, s)
+        x = rect.left - mark.get_width() + s if towards == "left" else rect.right - s
+        return mark, (x, rect.top - s)
+
     def beside(self, rect, towards="left"):
         """Where the stack stands for a Digimon drawn in *rect* (screen
         pixels): its middle and foot, GAP_DOTS from the Digimon on the side
@@ -484,14 +537,17 @@ class TwinCharge:
         flair = flashy()
         if stage == "alert":
             # The call: the mark at the Digimon's shoulder, its edge level
-            # with the stack's (the device: the top left of its screen)
-            mark = picture("alert", d, s)
+            # with the stack's (the device: the top left of its screen); in
+            # Panic, Panic's mark there instead, then the minigame as any
+            mark = picture("panic" if self.__dict__.get("panicked") else "alert", d, s)
             surface.blit(mark, (cx + 3 * d * s - mark.get_width() + s, foot - 16 * d * s - s))
             return
         if stage == "settle" and not flair:
             return                                          # the device: the arrows go with the window
         arrows = self.arrows
-        ghosts = flair and self.in_training         # training with the flair on: the four slots
+        # Training's helpers: in training, or a prompted battle charge with the flair on
+        aided = self.in_training or (self.prompt and flair)
+        ghosts = flair and aided                    # with the flair on: the four slots
         if stage == "settle":
             look, part = "held", 0
         else:
@@ -501,7 +557,7 @@ class TwinCharge:
         if arrows or part or ghosts:
             stack = stack_picture(arrows, d, s, look, part, ghosts)
             surface.blit(stack, (cx - stack.get_width() // 2, foot + s - stack.get_height()))
-        if stage == "window" and self.in_training and helpers:
+        if stage == "window" and aided and helpers:
             self._draw_helpers(surface, cx, foot, s, flair)
         if flair and helpers:
             # The sparks off the first stack only: a party's others stay still

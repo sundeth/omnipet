@@ -3,14 +3,12 @@
 import pygame
 from battle.battle_encounter import BattleEncounter, GameBattle
 from battle.sim.battle_simulator import BattleSimulator, BattleProtocol
-from models.animation import PetFrame, frame_or_fallback
-from battle.sim.models import Digimon
 from battle.sim.dcom_battle_simulator import pet_to_digimon
 from battle.sim import protocol_constants
-import core.constants as constants
 from utils.scene_utils import change_scene
 from core import game_globals, runtime_globals
 import ui.ui_constants as ui_constants
+from ui.components import versus_intro
 from ui.components.versus_intro import VersusIntro
 
 class BattleEncounterVersus(BattleEncounter):
@@ -66,8 +64,6 @@ class BattleEncounterVersus(BattleEncounter):
             self.battle_player.team2_max_hp[0] = fixed_hp
             self.battle_player.team1_total_hp = fixed_hp
             self.battle_player.team2_total_hp = fixed_hp
-            self.battle_player.team1_max_total_hp = fixed_hp
-            self.battle_player.team2_max_total_hp = fixed_hp
         else:
             team1hp = pet1.get_hp()
             team2hp = pet2.get_hp()
@@ -77,8 +73,6 @@ class BattleEncounterVersus(BattleEncounter):
             self.battle_player.team2_max_hp[0] = team2hp
             self.battle_player.team1_total_hp = team1hp
             self.battle_player.team2_total_hp = team2hp
-            self.battle_player.team1_max_total_hp = team1hp
-            self.battle_player.team2_max_total_hp = team2hp
 
         # The VS screen for the alert phase, on the UI manager
         self.setup_alert_components()
@@ -123,14 +117,16 @@ class BattleEncounterVersus(BattleEncounter):
         runtime_globals.game_console.log(f"[BattleEncounterVersus] Loaded protocol turns for {len(self.global_battle_log.battle_log)} turns")
 
     def setup_alert_components(self):
-        """The VS screen for the alert phase (ui.components.versus_intro:
-        the VersusFrame bands, each pet's name on its band, pet2 on the left
-        facing right, pet1 on the right), on the UI manager, which scales
-        and draws it. It was an Image and Labels until 2026-11-24."""
+        """The VS screen for the alert phase (ui.components.versus_intro,
+        the owner's pick of 2026-11-25): pet2 on a GREEN plate in the top
+        left corner facing right, pet1 on a BLUE one in the bottom right,
+        each with its name; across the middle the chosen line's device,
+        "<line> DigiROM", VS and "1 v 1". On the UI manager, which draws
+        it; update_alert gives it the time."""
         self.alert_intro = VersusIntro(
-            "Battle_VersusFrame",
-            (getattr(self.pet2, 'name', ''), [self.pet2], True),
-            (getattr(self.pet1, 'name', ''), [self.pet1], False))
+            (getattr(self.pet2, 'name', ''), [self.pet2], True, versus_intro.GREEN),
+            (getattr(self.pet1, 'name', ''), [self.pet1], False, versus_intro.BLUE),
+            versus_intro.band_for(None, self.battle_format or getattr(self.pet1, 'module', None)))
         self.ui_manager.add_component(self.alert_intro)
 
     #: The device line each versus protocol builds its packets for. The
@@ -140,6 +136,7 @@ class BattleEncounterVersus(BattleEncounter):
         BattleProtocol.DMOG_BS: 'DMOG',
         BattleProtocol.PENOG_BS: 'PENOG',
         BattleProtocol.DMM_BS: 'DMM',
+        BattleProtocol.XWM_BS: 'XWM',
         BattleProtocol.IC_BS: 'IC',
         BattleProtocol.DM20_BS: 'DM20',
         BattleProtocol.PEN20_BS: 'PEN20',
@@ -209,10 +206,25 @@ class BattleEncounterVersus(BattleEncounter):
         """
         Handles the alert phase, transitioning to the battle phase.
         """
-        if self.frame_counter > game_globals.configuration.frame_rate * 3:  # Wait for 3 seconds
+        rate = game_globals.configuration.frame_rate
+        intro = getattr(self, 'alert_intro', None)
+        if intro is not None:
+            intro.show_at(self.frame_counter / max(1, rate))
+        if self.frame_counter > rate * 3:  # Wait for 3 seconds
             self.frame_counter = 0
             self.phase = "battle"
             self.calculate_combat_for_pairs()
+
+    #: The result: the device's WIN (DRAW) banner, then the VS screen as the
+    #: result for RESULT_SECONDS before the game returns to the main screen
+    RESULT_BANNER_SECONDS = 1.5
+    RESULT_SECONDS = 2.5
+
+    def _winner_side(self):
+        """The winner's plate on the VS screen: pet1 stands on the bottom
+        one, pet2 on the top one; None for a draw."""
+        winner = getattr(self.global_battle_log, 'winner', None)
+        return {"device1": "bottom", "device2": "top"}.get(winner)
 
     def update_result(self):
         """
@@ -220,8 +232,10 @@ class BattleEncounterVersus(BattleEncounter):
         """
         self.result_timer += 1
         if self.result_timer == 2:
-            runtime_globals.game_sound.play("happy")
-        if self.result_timer > 90:  # Wait for 1.5 seconds (assuming 60 FPS)
+            won = self._winner_side() is not None
+            runtime_globals.game_sound.play((self.theme.sound("win") if won else None) or "happy")
+        rate = max(1, game_globals.configuration.frame_rate)
+        if self.result_timer > int((self.RESULT_BANNER_SECONDS + self.RESULT_SECONDS) * rate):
             # Process the result
             winner = self.pet1 if self.global_battle_log.winner == "device1" else self.pet2
             loser = self.pet2 if winner == self.pet1 else self.pet1
@@ -279,68 +293,35 @@ class BattleEncounterVersus(BattleEncounter):
             runtime_globals.game_console.log(f"[Versus] connection unlocks failed: {exc}")
 
     def draw_result(self, surface: pygame.Surface):
-        """
-        Draws the result phase, showing the winner or indicating a draw with AnimatedSprite component.
-        """
-        # Start versus result animation if not already playing
-        if not self.animated_sprite.is_animation_playing():
-            self.animated_sprite.play_versus_result(duration_seconds=3.0)
-        
-        # Draw the animated sprite background
-        self.animated_sprite.draw(surface)
-        
-        # Determine which pet won and should be displayed
-        if self.global_battle_log.winner == "device1":
-            winner_pet = self.pet1
-        elif self.global_battle_log.winner == "device2":
-            winner_pet = self.pet2
-        else:
-            winner_pet = None  # Draw for tie case
-        
-        # Animate winner pet sprite centered on screen
-        # Toggle between IDLE1 and HAPPY every half second
-        anim_toggle = (self.frame_counter // (game_globals.configuration.frame_rate // 2)) % 2
-        
-        if winner_pet:
-            # Get the frame (IDLE1 or HAPPY)
-            frame_id = PetFrame.IDLE1.value if anim_toggle == 0 else PetFrame.HAPPY.value
-            pet_sprite = frame_or_fallback(winner_pet.get_sprite, frame_id)
-            
-            # Center the sprite on screen
-            pet_x = runtime_globals.SCREEN_WIDTH // 2 - pet_sprite.get_width() // 2
-            pet_y = runtime_globals.SCREEN_HEIGHT // 2 - pet_sprite.get_height() // 2
-            
-            surface.blit(pet_sprite, (pet_x, pet_y))
-        else:
-            # Draw both pets for a tie (smaller and side by side), snapped to
-            # the pixel-perfect ladder (PET//2 can land between steps).
-            from utils.sprite_utils import snap_pet_sprite_size
-            sprite_width = snap_pet_sprite_size(runtime_globals.PET_WIDTH // 2)
-            sprite_height = sprite_width
-            
-            # Both pets animate between IDLE1 and HAPPY
-            frame_id = PetFrame.IDLE1.value if anim_toggle == 0 else PetFrame.HAPPY.value
-            
-            # Position for pet1 (left side)
-            pet1_x = runtime_globals.SCREEN_WIDTH // 4 - sprite_width // 2
-            pet1_y = runtime_globals.SCREEN_HEIGHT // 2 - sprite_height // 2
-            pet1_sprite = frame_or_fallback(self.pet1.get_sprite, frame_id)
-            pet1_sprite = pygame.transform.scale(pet1_sprite, (sprite_width, sprite_height))
-            surface.blit(pet1_sprite, (pet1_x, pet1_y))
-            
-            # Position for pet2 (right side)
-            pet2_x = 3 * runtime_globals.SCREEN_WIDTH // 4 - sprite_width // 2
-            pet2_y = runtime_globals.SCREEN_HEIGHT // 2 - sprite_height // 2
-            pet2_sprite = frame_or_fallback(self.pet2.get_sprite, frame_id)
-            pet2_sprite = pygame.transform.scale(pet2_sprite, (sprite_width, sprite_height))
-            surface.blit(pet2_sprite, (pet2_x, pet2_y))
+        """The result (UI rework, 2026-11-29; it was the static
+        Combat_VersusResult band with the winner in the middle): the battle
+        device's WIN banner (DRAW for a tie, ui.battle_banners), then the VS
+        screen again as the result (VersusIntro.show_result: the winner's
+        plate lit and its Digimon cheering, the loser's grey on its LOSE
+        frame, "<name> WINS!" where VS was)."""
+        if not self.result_animation_started:
+            self.animated_sprite.stop()
+            self._play_banner("WIN" if self._winner_side() else "DRAW", self.RESULT_BANNER_SECONDS)
+            self.result_animation_started = True
+        if self.animated_sprite.is_playing:
+            self.animated_sprite.draw(surface)
+            return
+        intro = getattr(self, 'alert_intro', None)
+        if intro is None:
+            return
+        if intro.result is None:
+            intro.show_result(self._winner_side())
+            self._result_shown_at = self.result_timer
+        rate = max(1, game_globals.configuration.frame_rate)
+        intro.show_at((self.result_timer - self._result_shown_at) / rate)
+        surface.fill(intro.background)
+        self.ui_manager.draw(surface)
 
     def draw_alert(self, surface):
         """
         Draws the alert phase overlay.
         """
-        # Fill the entire screen (or UI area) with the combat blue color.
-        # The UI manager will draw the persistent Image and Label components
-        # that were registered in `setup_alert_components`.
-        surface.fill(ui_constants.COMBAT_BLUE)
+        # The screen around the UI square in the intro's background; the UI
+        # manager draws the VS screen (`setup_alert_components`).
+        surface.fill(getattr(getattr(self, 'alert_intro', None), 'background', ui_constants.COMBAT_BLUE))
         self.ui_manager.draw(surface)

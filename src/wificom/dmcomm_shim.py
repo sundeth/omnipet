@@ -17,8 +17,8 @@ so this module carries those names. Omnipet installs the parser with
 `set_parser()` once it has one. Until then `parse_command` raises
 `CommandError` rather than returning something that only looks parsed -- a
 WiFiCom that cannot read the DigiROM the server sent has to say so, and the
-callers in `realtime.py` already treat `CommandError` as the normal way a bad
-ROM is reported.
+callers in upstream's `realtime.py` (not vendored here) already treat
+`CommandError` as the normal way a bad ROM is reported.
 
 The parser is `wificom/digirom.py`; `services/wificom_service.py` installs it
 when it starts. See utilities/wificom/UPSTREAM.md.

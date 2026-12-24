@@ -5,8 +5,6 @@ BattleEncounterDCom - DCom-specific battle logic
 Extends BattleEncounter to handle real physical device battles via serial connection.
 """
 
-import pygame
-import traceback
 from typing import Optional
 from battle.battle_encounter import BattleEncounter
 from battle.game_battle import GameBattle
@@ -16,6 +14,21 @@ from battle.sim.models import Digimon, BattleResult
 from battle.sim.dcom_battle_simulator import DComBattleSimulator, pet_to_digimon
 from battle.sim import protocol_constants
 from core import runtime_globals
+
+
+def connection_format(encounter, pvp_data):
+    """The format a DCom battle's connection counts as: the other device's
+    own line when the exchange said it is not the battle's (a Twin's D-VICE
+    link on the IC line, ``connection_format`` "TWIN"), else the battle's.
+    *encounter* only needs to carry ``dcom_simulator`` and ``battle_format``
+    (the result path is run on stand-ins in tests)."""
+    data = pvp_data if isinstance(pvp_data, dict) else {}
+    simulator = getattr(encounter, 'dcom_simulator', None)
+    return (data.get('connection_format')
+            or getattr(simulator, 'connection_format', None)
+            or getattr(simulator, 'battle_format', None)
+            or getattr(encounter, 'battle_format', None)
+            or data.get('battle_format'))
 
 
 class BattleEncounterDCom(BattleEncounter):
@@ -56,19 +69,6 @@ class BattleEncounterDCom(BattleEncounter):
             
         runtime_globals.game_console.log("[BattleEncounterDCom] Initialized DCom battle encounter")
 
-    def _on_dcom_connected(self, controller: DComController, protocol: ProtocolType):
-        """
-        Callback when DCom device is connected and protocol selected.
-        """
-        self.dcom_controller = controller
-        self.dcom_protocol = protocol
-        self.dcom_mode = True
-        
-        runtime_globals.game_console.log(f"[BattleEncounterDCom] DCom connected with protocol: {protocol.display_name}")
-        
-        # Setup simulator now that we have controller and protocol
-        self._setup_simulator()
-    
     def _setup_simulator(self):
         """Initialize the DCom battle simulator."""
         # The connection view normally finishes the exchange before this scene
@@ -141,9 +141,7 @@ class BattleEncounterDCom(BattleEncounter):
             self.battle_player.team2_max_hp[i] = enemy_hp
 
         self.battle_player.team1_total_hp = player_hp * len(self.battle_player.team1_hp)
-        self.battle_player.team1_max_total_hp = self.battle_player.team1_total_hp
         self.battle_player.team2_total_hp = enemy_hp * len(self.battle_player.team2_hp)
-        self.battle_player.team2_max_total_hp = self.battle_player.team2_total_hp
 
         if getattr(self, 'hp_bar', None):
             self.hp_bar.set_totals(self.battle_player.team2_total_hp,
@@ -221,7 +219,7 @@ class BattleEncounterDCom(BattleEncounter):
         This method creates a new BattleResult with swapped device labels so the
         animations in draw_pets() and draw_enemies() work correctly.
         """
-        from battle.sim.models import BattleResult, TurnLog, AttackLog, DigimonStatus
+        from battle.sim.models import BattleResult, TurnLog, AttackLog
         
         remapped_log = []
         for turn_log in result.battle_log:
@@ -371,9 +369,7 @@ class BattleEncounterDCom(BattleEncounter):
             self.battle_player.team2_hp[i] = fixed_hp
             self.battle_player.team2_max_hp[i] = fixed_hp
         self.battle_player.team1_total_hp = fixed_hp * len(my_pets)
-        self.battle_player.team1_max_total_hp = self.battle_player.team1_total_hp
         self.battle_player.team2_total_hp = fixed_hp * len([enemy])
-        self.battle_player.team2_max_total_hp = self.battle_player.team2_total_hp
         
         # Update HP bar with correct fixed HP values
         if hasattr(self, 'hp_bar') and self.hp_bar:
@@ -406,9 +402,10 @@ class BattleEncounterDCom(BattleEncounter):
         if self.result_timer < int(120 * (constants.FRAME_RATE / 30)):
             return
         
-        # Play appropriate sound
-        runtime_globals.game_sound.play("happy" if self.victory_status == "Victory" else "fail")
-        
+        # The result's tune, the battle device's own (twin_happy/twin_lose on
+        # the TWIN line; it was always the game's happy/fail here), sounded
+        # with the WIN!/LOSE banner (BattleEncounter.draw_result).
+
         # Update PvP counters (same as parent)
         connection_results = []
         for i, pet in enumerate(self.battle_player.team1):
@@ -438,8 +435,7 @@ class BattleEncounterDCom(BattleEncounter):
             opponent = getattr(self.dcom_simulator, 'opponent_device_version', None)
             if opponent is None:
                 opponent = pvp_data.get('opponent_device_version')
-            battle_format = (getattr(self.dcom_simulator, 'battle_format', None)
-                             or getattr(self, 'battle_format', None) or pvp_data.get('battle_format'))
+            battle_format = connection_format(self, pvp_data)
             after_connection(connection_results, opponent, battle_format=battle_format)
         except Exception as exc:
             runtime_globals.game_console.log(f"[Events] connection trigger failed: {exc}")
@@ -487,7 +483,7 @@ class BattleEncounterDCom(BattleEncounter):
                     self.module.name,
                     [(own, {"device_version": opp, "version": None, "name": getattr(foe, 'name', None)},
                       self.victory_status == "Victory")],
-                    self.battle_format)
+                    connection_format(self, getattr(runtime_globals, 'pvp_battle_data', None) or {}))
 
                 # Battle-type unlocks: triggered by OEM DCom victories
                 if self.victory_status == "Victory":

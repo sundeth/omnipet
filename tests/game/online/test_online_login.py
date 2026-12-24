@@ -24,7 +24,7 @@ sys.path.insert(0, HERE)
 MODULES = os.path.join(REPO_ROOT, "modules")
 
 from fake_omninet import EMAIL_CODE, FakeOmninet, isolate_client, reset_service, wait_for  # noqa: E402
-from online_ui import (button, labels, login_messages, login_tab, progress_mode, scene_name,  # noqa: E402
+from online_ui import (button, login_messages, login_tab, progress_mode, scene_name,  # noqa: E402
                        settle, tap_button, type_into, until_routed)
 
 

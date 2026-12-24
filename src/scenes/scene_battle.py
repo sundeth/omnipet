@@ -122,7 +122,6 @@ class SceneBattle(BaseScene):
     def __init__(self) -> None:
         self.current_view = None
         self.current_view_name = None
-        self.view_kwargs = {}
         self._frame_parts = []
         self._frame_shown = True
         #: The Discord client (link_net_views.scene_discord), made when needed
@@ -199,7 +198,6 @@ class SceneBattle(BaseScene):
             runtime_globals.game_console.log(f"[SceneBattle] ERROR: Unknown view '{view_name}'")
             return
         self.current_view_name = view_name
-        self.view_kwargs = kwargs
         framed = view_name in self.FRAMED_VIEWS
         self._show_frame(framed)
         try:

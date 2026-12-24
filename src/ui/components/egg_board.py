@@ -13,7 +13,7 @@ or a tap on a tab opens it, on a door opens the module.
 
 A MODULE (its own page; the scene's title is the module, BACK): its head (the
 logo, the version, Digidex / Backgrounds / Secrets / Adventure in the old
-page's colours) and then a row a device: the device's art in a well (its
+page's colours; no Adventure for a module without one) and then a row a device: the device's art in a well (its
 sprite over its screen background at 1x; a DIM card or a disc smoothly) with
 the focused egg on the device's own screen, the device's name and its eggs in
 cells beside it, three to a line. L/R turn to the module before / after in the
@@ -41,7 +41,9 @@ from ui import pixel_art, press, scene_backdrop
 from ui.components.component import UIComponent
 from ui.components.shop_board import fit, palette
 from ui import lcd_font
+from utils import pet_formats
 from utils.asset_utils import image_load
+from utils.egg_rules import is_egg, starting_forms
 
 #: The progress figures' percent sign in the devices' dots (ours, in their hand)
 lcd_font.GLYPHS.setdefault("%", ("#...", "#..#", "...#", "..#.", ".#..", "#...", "#..#", "...."))
@@ -189,7 +191,7 @@ class EggBoard(UIComponent):
         keys = {self._egg_key(e) for e in available}
         if SHOW_LOCKED:
             from utils.data_compat import availability
-            shown = [e for e in module.get_monsters_by_stage(0) if availability(e) != "Unobtainable"]
+            shown = [e for e in starting_forms(module) if availability(e) != "Unobtainable"]
         else:
             shown = list(available)
         unlocks = {u.get("name"): u for u in (getattr(module, "unlocks", []) or []) if isinstance(u, dict)}
@@ -222,7 +224,7 @@ class EggBoard(UIComponent):
         for d in devices:
             d["open"] = any(not e["locked"] for e in d["eggs"])
         page = {"name": name, "module": module, "devices": devices, "version": str(getattr(module, "version", "")),
-                "n_eggs": len(available), "logo": _load(os.path.join(module.folder_path, "logo.png")),
+                "n_eggs": len(available), "has_eggs": any(is_egg(e) for e in shown), "logo": _load(os.path.join(module.folder_path, "logo.png")),
                 "stats": None, "art_loaded": False}
         self.mods[name] = page
         return page
@@ -246,8 +248,12 @@ class EggBoard(UIComponent):
         except Exception as exc:
             runtime_globals.game_console.log(f"[EggBoard] progress of {page['name']}: {exc}")
             stats = {}
-        page["stats"] = [int(round(stats.get(key, 0) or 0)) for _w, key, _c in STATS]
-        from utils.sprite_utils import load_pet_sprites
+        # A figure of None is one the module does not have (no adventure): left out
+        page["stats"] = [(word, int(round(stats.get(key, 0))), color) for word, key, color in STATS
+                         if stats.get(key, 0) is not None]
+        from utils import pet_formats
+        from utils.sprite_utils import load_pet_sprites_resolved
+        fmt = pet_formats.of(module.name_format)
         for d in page["devices"]:
             raw = d["raw"]
             if raw is not None:
@@ -270,15 +276,22 @@ class EggBoard(UIComponent):
             for e in d["eggs"]:
                 if e["art"] is not None:
                     continue
+                own = {} if fmt else None
                 try:
-                    sprites = load_pet_sprites(
+                    sprites, _fmt = load_pet_sprites_resolved(
                         e["name"], module.folder_path, module.name_format,
                         primary_sprite_format=getattr(module, "primary_sprite_format", "Color"),
-                        secondary_sprite_format=getattr(module, "secondary_sprite_format", "HD"))
+                        secondary_sprite_format=getattr(module, "secondary_sprite_format", "HD"),
+                        own=own)
                 except Exception as exc:
                     runtime_globals.game_console.log(f"[EggBoard] egg {e['name']}: {exc}")
                     sprites = {}
-                frames = [f for f in (sprites.get(k, sprites.get(str(k))) for k in (0, 1)) if f is not None]
+                if own:
+                    # an egg wobbles as its device does (a `_kun` one narrow
+                    # twice, then wide twice: kun_format POSES "idle")
+                    frames = fmt.play(own, "idle")
+                else:
+                    frames = [f for f in (sprites.get(k, sprites.get(str(k))) for k in (0, 1)) if f is not None]
                 e["art"] = self._egg_frames(frames)
 
     @staticmethod
@@ -612,7 +625,7 @@ class EggBoard(UIComponent):
                 break
         self.open(name, key)
         egg = self.egg()[1]
-        self.say(f"RANDOM: {egg['name']}. A hatches it")
+        self.say(f"RANDOM: {egg['name']}. A {'hatches' if is_egg(egg['data']) else 'takes'} it")
 
     # ------------------------------------------------------------ what the bar says
     def describe(self):
@@ -633,12 +646,17 @@ class EggBoard(UIComponent):
             devices = f"{n} device{'s' if n != 1 else ''}"
             if self.recommended and CATS[self.cat][0] == "Modern":
                 return f"{self.key[1]}: {devices}. Recommended"
-            return f"{self.key[1]} {page['version']}: {devices}, {page['n_eggs']} egg{'s' if page['n_eggs'] != 1 else ''}"
+            n = page["n_eggs"]
+            # a module whose devices give their first Digimon at once
+            # (egg_rules.starting_forms) counts those, in its own words
+            word = ("egg", "eggs") if page["has_eggs"] else pet_formats.module_words(self.key[1])
+            return f"{self.key[1]} {page['version']}: {devices}, {n} {word[0] if n == 1 else word[1]}"
         _d, e = self.egg()
         if e["locked"]:
             return f"? ? ?  {e['why']}"
         party = len(game_globals.pet_list)
-        return f"{e['name']}: hatch as {party + 1} of {game_globals.configuration.max_pets}"
+        verb = "hatch" if is_egg(e["data"]) else "join"
+        return f"{e['name']}: {verb} as {party + 1} of {game_globals.configuration.max_pets}"
 
     # ------------------------------------------------------------ input
     zone = "main"                       # "main" or "tabs" (the front's tab row)
@@ -1011,9 +1029,10 @@ class EggBoard(UIComponent):
             canvas.blit(pic, (r.x + 53 - pic.get_width() // 2, r.y + 4 + (30 - pic.get_height()) // 2))
         if page["version"]:
             kit.L(canvas, page["version"], r.x + 53, r.y + 37, kit.mix(P["text"], P["background"], 0.35), "c")
-        for k, (word, _key, color) in enumerate(STATS):
-            v = (page["stats"] or [0, 0, 0, 0])[k]
-            yy = r.y + 5 + k * 10
+        rows = page["stats"] or []
+        top = 5 + (len(STATS) - len(rows)) * 5           # fewer figures: centred in the head
+        for k, (word, v, color) in enumerate(rows):
+            yy = r.y + top + k * 10
             kit.T(canvas, word, r.x + 103, yy, P["text"])
             bar = pygame.Rect(r.x + 184, yy + 3, 20, 2)
             canvas.fill(P["panel_shadow"], bar)

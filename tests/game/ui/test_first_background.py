@@ -83,18 +83,15 @@ class FirstBackground(unittest.TestCase):
                 self.assertTrue(all(scene.rules._compose_device_sprite(module, d) is not None for d in devices))
 
 
-    def test_held_back_versions_are_not_offered(self):
-        """DMM Ver.3.0 lacks data (owner, 2026-10-15): its egg is
-        Unobtainable, so neither the egg nor its device is offered."""
-        for name, device_name in (("DMM", "Ver.3.0"),):
-            module = self.env.rg.game_modules.get(name)
-            if module is None:
-                continue
-            with self.subTest(module=name):
-                scene = self.env.game("egg").scene
-                self.assertFalse([e["name"] for e in scene.rules._get_available_eggs(module) if e.get("version") == 3])
-                self.assertNotIn(device_name, [d.get("name") for d in scene.rules._get_selectable_devices(module)])
-                self.assertTrue([e for e in scene.rules._get_available_eggs(module) if e.get("version") in (1, 2)])
+    def test_every_digimon_mini_is_offered(self):
+        """Ver.3.0 too since 1.1 (owner, 2026-12-24: playable on guesses,
+        utilities/DMM/guesses_1.1.json; held back in 1.0)."""
+        module = self.env.rg.game_modules.get("DMM")
+        if module is None:
+            return
+        scene = self.env.game("egg").scene
+        self.assertEqual({e.get("version") for e in scene.rules._get_available_eggs(module)}, {1, 2, 3})
+        self.assertIn("Ver.3.0", [d.get("name") for d in scene.rules._get_selectable_devices(module)])
 
     def test_the_digivice_burst_is_offered(self):
         """The Burst's egg and device can be chosen (owner, 2026-11-23)."""

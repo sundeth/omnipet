@@ -59,6 +59,7 @@ from ui.minigames.dmc_power import PowerMash, PowerPercent, PowerSweep
 from ui.minigames.dmc_shadow import HIGH, LOW, ShadowAim
 from ui.ui_manager import UIManager
 from utils.pygame_utils import blit_with_cache
+from utils.sprite_utils import slot_pos
 
 #: The trainings by version: the play, and what the attack is thrown at
 #: (assets/minigames/dmc: whole, and what the max leaves)
@@ -367,7 +368,7 @@ class ClassicShuffleTraining(Training):
             if since is not None and flashy() and since < len(self.ROCK):
                 x -= int(abs(self.ROCK[since]) * s)             # struck: knocked back
             self.fx.shadow(surface, x + off + size // 2, y + off + size + int(s), int(size * 0.6))
-            blit_with_cache(surface, sprite, (x + off, y + off))
+            blit_with_cache(surface, sprite, slot_pos(sprite, (x + off, y + off), (size, size)))
             if orb is not None:
                 surface.blit(orb, (self.guard_x(i), self.half_y(i, self.guard) - orb.get_height() // 2))
 

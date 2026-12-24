@@ -39,6 +39,7 @@ no protocol: compatibility). Known defects are expectedFailure
 battle) and BAT-F8 (TWIN is still offered). Ported 2026-11-21 from the old
 Connect scene (removed) to the Battle scene's D-COM screens.
 """
+import copy
 import os
 import sys
 import unittest
@@ -67,11 +68,11 @@ class DComFakeDevice(unittest.TestCase):
         bf.FakeAdapter.device = None
 
     # ------------------------------------------------------------ the flow
-    def open_dcom(self, battle_format, player_module, device_module, seed=5, debug=False):
+    def open_dcom(self, battle_format, player_module, device_module, seed=5, debug=False, device=None):
         """The Battle scene's D-COM link screen open on a pet of
         *player_module* and *battle_format* (as the D-COM screen hands them
-        over), a device of *device_module* on the far side. Returns (game,
-        pet, device)."""
+        over), a device of *device_module* on the far side (or *device*, a
+        fake of the test's own). Returns (game, pet, device)."""
         from battle.sim.dcom_battle_simulator import pet_to_digimon
         for name in {player_module, device_module} - {None}:
             if bf.installed(name) is None:
@@ -80,7 +81,6 @@ class DComFakeDevice(unittest.TestCase):
         bf.fresh(env, seed=seed, input_mode=env.rg.TOUCH_MODE)
         env.gg.configuration.debug_mode = debug
         pet = bf.ensure_battle_record(bf.battle_pet(player_module))      # BAT-F1
-        device = None
         if device_module:
             other = bf.battle_pet(device_module, skip=(pet.name,))
             device = bf.FakeDevice(battle_format, pet_to_digimon(other, battle_format, 2))
@@ -173,6 +173,7 @@ class DComFakeDevice(unittest.TestCase):
             adapter = bf.FakeAdapter.made[-1]
             self.assertEqual(len(adapter.commands), 1, adapter.commands)
             wire = protocol_constants.get_wire(battle_format)
+            # The wait's role: the stock cable's.
             turn = 1 if PacketExchange.cable_opens(battle_format) else 2
             op = getattr(wire, "DCOM_OP", protocol_constants.DCOM_OP)
             self.assertTrue(adapter.commands[0].startswith(f"{op}{turn}-"), adapter.commands[0])
@@ -227,16 +228,30 @@ class DComFakeDevice(unittest.TestCase):
         """TWIN (2026-11-24): the header in the D-Com view, then the battle
         screen keeps the adapter, plays the Command charge before every turn
         and waits for the Twin's turn (battle/twin_live.py). The fake Twin
-        opens, and answers a turn ROM only once our charge has re-armed it
-        (the ROM sent straight after a turn is the Single kept ready)."""
+        opens and answers each turn ROM: the adapter is paused from the
+        header on, so every one is a charge's, turn 1's too (2026-12-05)."""
         from battle.sim import twin_wire
         from scenes.scene_battle_pvp import SceneBattlePvP
         from scenes.scene_maingame import SceneMainGame
         from harness import quiet
         import battle.twin_live as twin_live
         # The live battle's clock is the harness's too: real turns come 8 s
-        # or more apart, and a packet repeated sooner is a resend.
-        patches = self.patched() + [patch.object(twin_live, "time", bf.FakeClock(self.env))]
+        # or more apart, and a packet repeated sooner is a resend. The
+        # harness steps 33 ms a frame, the game's cooldowns count frames at
+        # FRAME_RATE (60): a turn plays twice as long on the harness clock,
+        # so the late-charge deadline is stretched the same.
+        from core import constants
+        from harness import FRAME_MS
+        stretch = constants.FRAME_RATE * FRAME_MS / 1000.0
+        patches = self.patched() + [
+            patch.object(twin_live, "time", bf.FakeClock(self.env)),
+            # No Panic here (a Hyper's hit panics 3 times in 4): the Panic
+            # tests below play it
+            patch.object(twin_wire, "panic_chance", lambda *a: 0.0),
+            patch.object(twin_live.TwinDComTransport, "ANSWER_DEADLINE",
+                         twin_live.TwinDComTransport.ANSWER_DEADLINE * stretch),
+            patch.object(twin_live.TwinDComTransport, "FIRST_ANSWER_DEADLINE",
+                         twin_live.TwinDComTransport.FIRST_ANSWER_DEADLINE * stretch)]
         for p in patches:
             p.start()
         try:
@@ -256,10 +271,13 @@ class DComFakeDevice(unittest.TestCase):
             live = encounter.turn_source
             self.assertIsNotNone(live)
             charges = 0
+            seen = []           # every charge the screen opened, in order
             for frame in range(BATTLE_FRAMES):
                 if not isinstance(game.scene, SceneBattlePvP):
                     break
                 if encounter.turn_charge is not None:
+                    if not seen or seen[-1] is not encounter.turn_charge:
+                        seen.append(encounter.turn_charge)
                     charges += frame % bf.PRESS_EVERY == 0
                     if frame % bf.PRESS_EVERY == 0:
                         with quiet():
@@ -280,8 +298,277 @@ class DComFakeDevice(unittest.TestCase):
             self.assertEqual(pet.pvp_battles, before + 1)
             adapter = bf.FakeAdapter.made[-1]
             self.assertFalse(adapter.connected, "the adapter was left open")
-            self.assertTrue(all(twin_wire.parse_turn(c.split("-")[1])
-                                for c in adapter.commands[2:]), adapter.commands)    # two headers
+            # Two headers, then turn ROMs and the pauses between turns, and the
+            # pause the battle ends with (the adapter would go on running its
+            # last ROM). Every turn was charged: none answered by a deadline
+            # Single, each charge's ROM answered.
+            self.assertEqual(adapter.commands[-1], "P", adapter.commands)
+            turn_roms = [c for c in adapter.commands[2:] if c != "P"]
+            self.assertTrue(all(twin_wire.parse_turn(c.split("-")[1]) for c in turn_roms),
+                            adapter.commands)
+            self.assertEqual(len(turn_roms), len(twin.side.turns), adapter.commands)
+            self.assertEqual(len(seen), len(twin.side.turns), (
+                "a charge for every turn", [c.presses for c in seen], adapter.commands,
+                [(t.our_packet, t.their_packet) for t in twin.side.turns]))
+            self.assertTrue(all(c.presses for c in seen), [c.presses for c in seen])
+            # The intro was the device's OK! alone (the Twin keeps its own
+            # time), and no turn was left to a deadline Single
+            self.assertTrue(any("Live battle: OK for 1.00 s, READY for" in l for l in self.env.logs),
+                            "not the device's OK! and READY")
+            self.assertIn("twin_ready", self.env.sounds)
+            self.assertFalse(any("our charge is not over" in l for l in self.env.logs))
+            # Each turn went out with its own charge's shot, turn 1's too (no
+            # stock Single, no deadline Single: 2026-12-05)
+            self.assertEqual([twin_wire.parse_turn(c.split("-")[1])["shot"] for c in turn_roms],
+                             [c.shot() for c in seen], adapter.commands)
+        finally:
+            for p in patches:
+                p.stop()
+
+    def twin_battle_in_panic(self, panic_presses):
+        """A Twin battle where every hit that leaves a side standing panics
+        it (twin_wire.panic_chance forced to 100). Our charges press 2 times,
+        *panic_presses* in Panic. Returns (live, turns, the charges seen)."""
+        from battle.sim import twin_wire
+        from scenes.scene_battle_pvp import SceneBattlePvP
+        from scenes.scene_maingame import SceneMainGame
+        from harness import quiet
+        import battle.twin_live as twin_live
+        from core import constants
+        from harness import FRAME_MS
+        stretch = constants.FRAME_RATE * FRAME_MS / 1000.0
+        patches = self.patched() + [
+            patch.object(twin_live, "time", bf.FakeClock(self.env)),
+            patch.object(twin_wire, "panic_chance", lambda *a: 100.0),
+            patch.object(twin_live.TwinDComTransport, "ANSWER_DEADLINE",
+                         twin_live.TwinDComTransport.ANSWER_DEADLINE * stretch),
+            patch.object(twin_live.TwinDComTransport, "FIRST_ANSWER_DEADLINE",
+                         twin_live.TwinDComTransport.FIRST_ANSWER_DEADLINE * stretch)]
+        for p in patches:
+            p.start()
+        try:
+            game, pet, _ = self.open_dcom("TWIN", "TWIN", None)
+            twin = FakeTwin(seed=3)
+            bf.FakeAdapter.device = twin
+            core = game.scene.current_view.core
+            core._send_packets()
+            self.charge_and_connect(game, "TWIN")
+            self.assertIsInstance(game.scene, SceneBattlePvP, bf.battle_errors(self.env))
+            encounter = game.scene.battle_encounter
+            live = encounter.turn_source
+            seen = []
+            for frame in range(BATTLE_FRAMES):
+                if not isinstance(game.scene, SceneBattlePvP):
+                    break
+                charge = encounter.turn_charge
+                if charge is not None:
+                    if not seen or seen[-1] is not charge:
+                        seen.append(charge)
+                    wanted = panic_presses if charge.panicked else 2
+                    if frame % 2 == 0 and charge.presses < wanted:
+                        with quiet():
+                            game.scene.handle_event(("A", None))
+                self.env.frames(game, 1)
+            self.assertIsInstance(game.scene, SceneMainGame, encounter.phase)
+            self.assertEqual(bf.battle_errors(self.env), [])
+            return live, live.side.turns, seen
+        finally:
+            for p in patches:
+                p.stop()
+
+    def test_a_twin_battle_in_panic(self):
+        """Panic (owner, 2026-12-07): less than 4 arrows does not escape it.
+        Each turn in Panic shows the mark in place of the call and sends a
+        Single with bit 3; we are hit, and our Digimon fires nothing (the
+        log's turn has no shot of ours and names us)."""
+        from battle.sim import twin_wire
+        live, turns, seen = self.twin_battle_in_panic(3)
+        self.assertTrue([t for t in turns if t.our_panic], [(t.hit, t.our_hp) for t in turns])
+        for index, turn in enumerate(turns):
+            charge = seen[index]
+            self.assertEqual(charge.panicked, turn.our_panic, index)
+            read = twin_wire.parse_turn(turn.our_packet)
+            logged = live.battle_log[index]
+            self.assertEqual(read["panic"], turn.our_panic, turn)
+            if turn.our_panic:
+                self.assertFalse(charge.recovered)
+                self.assertEqual(read["shot"], twin_wire.SINGLE, turn)
+                self.assertEqual(turn.hit, "us", "a guaranteed hit")
+                self.assertIn("device2", logged.panicked)
+                self.assertFalse([a for a in logged.attacks if a.device == "device2"])
+            else:
+                self.assertEqual(read["shot"], charge.shot(), turn)
+                self.assertNotIn("device2", logged.panicked)
+            # A hit that left us standing put us in Panic for the next
+            self.assertEqual(turn.panic_next, turn.hit == "us" and turn.our_hp > 0)
+        self.assertTrue(any("(Panic: not escaped)" in l for l in self.env.logs))
+        self.assertFalse(any("(Panic: escaped)" in l for l in self.env.logs))
+        # The panicked charge has no call: one call a charge not in Panic
+        calls = self.env.sounds.count("twin_call")
+        self.assertEqual(calls, len([t for t in turns if not t.our_panic]))
+        self.assertIn("twin_happy", self.env.sounds, "the laugh a press in Panic")
+
+    def test_a_twin_battle_escaping_panic(self):
+        """4 arrows (12 presses) escape it: a Hyper with bit 3 goes out, it
+        lands and the Twin's shot misses; both shots fly on the screen."""
+        from battle.sim import twin_wire
+        live, turns, seen = self.twin_battle_in_panic(13)
+        escaped = [t for t in turns if t.our_escaped]
+        self.assertTrue(escaped, [(t.hit, t.our_hp) for t in turns])
+        for index, turn in enumerate(turns):
+            self.assertFalse(turn.our_panic, "never a failed escape")
+            if not turn.our_escaped:
+                continue
+            self.assertTrue(seen[index].panicked and seen[index].recovered)
+            read = twin_wire.parse_turn(turn.our_packet)
+            self.assertEqual((read["shot"], read["panic"]), (twin_wire.HYPER, True))
+            self.assertEqual(turn.hit, "them")
+            logged = live.battle_log[index]
+            self.assertNotIn("device2", logged.panicked)
+            self.assertEqual({a.device: a.hit for a in logged.attacks},
+                             {"device1": False, "device2": True})
+        self.assertTrue(any("(Panic: escaped)" in l for l in self.env.logs))
+
+    def test_a_twin_pet_links_with_an_ic_by_d_vice(self):
+        """A Twin pet on the IC line links as its device's D-VICE menu does
+        (2026-12-05, battle/dcom/twin_dvice.py): the iC opens, the pet's side
+        answers with the Twin's captured code (P1 the opener's index plus
+        0x40, 1467 against a Burst's 6, as the owner's Twin answered the
+        game's 0x01 with 0x41 on 2026-12-06; P2-P5 the iC's echoed, the check
+        making 3), no battle is fought, the pet receives
+        the Bomb, counted at once, and the screen plays what the Twin's does:
+        the Event's Bomb and nothing else (owner, 2026-12-05), BACK to D-COM."""
+        from battle.dcom import twin_dvice
+        from utils.inventory_utils import get_inventory_value, get_item_by_name
+        if bf.installed("IC") is None:
+            self.skipTest("IC not installed")
+        patches = self.patched()
+        for p in patches:
+            p.start()
+        try:
+            ic = FakeIC()
+            game, pet, _ = self.open_dcom("IC", "TWIN", None, device=ic)
+            bomb = get_item_by_name("TWIN", "Bomb")
+            self.assertIsNotNone(bomb, "the TWIN module has no Bomb")
+            held = get_inventory_value(bomb.id)
+            counted = dict(getattr(pet, "item_uses", None) or {}).get("Bomb", 0)
+            view = game.scene.current_view.core
+            self.assertTrue(view._dvice_link, "a Twin pet on the IC line did not link by D-VICE")
+            self.assertIsNone(view.dvice_gift, "the counts above were read after the link")
+            for _ in range(CONNECT_FRAMES):
+                if game.scene.current_view_name != "dcom_link":
+                    break
+                self.env.frames(game, 1)
+            self.assertEqual(game.scene.current_view_name, "event_communication",
+                             f"no link: {view.status_label.text}")
+
+            adapter = bf.FakeAdapter.made[-1]
+            self.assertEqual(adapter.commands[0], twin_dvice.ANSWER_ROM)
+            self.assertFalse(adapter.connected, "the adapter was left connected")
+            sent = ic.exchanges[-1]["sent"]
+            theirs = ic.exchanges[-1]["received"]
+            self.assertEqual(sent[0], "1%02X7" % (int(theirs[0][1:3], 16) | 0x40),
+                             "P1: the opener's index plus 0x40")
+            self.assertEqual(sent[1:4], theirs[1:4], "the Twin echoes the iC's P2-P4")
+            self.assertEqual(sent[4][1:], theirs[4][1:3] + "7", "the Twin echoes the iC's hits")
+            self.assertEqual(sum(int(d, 16) for p in sent for d in p) % 16, 3)
+
+            self.assertEqual(view.dvice_gift, "Bomb")
+            self.assertEqual(get_inventory_value(bomb.id), held + 1)
+            self.assertEqual(pet.item_uses.get("Bomb", 0), counted + 1, "the Bomb counts when received")
+
+            shown = game.scene.current_view
+            self.assertTrue(shown.dvice, "the Event view was not opened for D-VICE")
+            self.assertIsNone(shown._partner, "no Twin stands opposite on a D-VICE link")
+            self.assertEqual((shown.result.outcome, shown.result.items), ("item", ("Bomb",)))
+            self.assertEqual(shown.phase, "show", "no ACCESS, no OK!: the Bomb at once")
+            from core import constants
+            for _ in range(int(20 * constants.FRAME_RATE) // 30 + 1):
+                if shown.phase == "result":
+                    break
+                self.env.frames(game, 30)
+            self.assertEqual(shown.phase, "result")
+            self.assertEqual(shown.result_labels, ["D-VICE!", f"{pet.name}: Bomb"])
+            self.assertIsNone(shown.again_button, "another link is the iC's to start")
+            self.assertEqual(get_inventory_value(bomb.id), held + 1, "the show gave a second Bomb")
+            game.scene.on_back()
+            self.env.frames(game, 3)
+            self.assertEqual(game.scene.current_view_name, "dcom", "BACK: the D-COM screen")
+            self.assertEqual(bf.battle_errors(self.env), [])
+        finally:
+            for p in patches:
+                p.stop()
+
+    def test_an_ic_pet_opens_for_a_twin_d_vice(self):
+        """START on the IC line opens as an iC does (2026-12-05, the owner:
+        "the ic indeed seem to have to start the battle"): one IC1 command
+        after the wait's IC2, P1's flags 11 and the check making 3 plus 12,
+        our hits pre-rolled in P5. A Twin in D-VICE (FakeDviceTwin) answers with
+        our index plus 0x40 and our P2-P5 echoed; the battle is read with its hits the complement of ours
+        (it lands where we miss), and the verdict follows."""
+        from battle.sim import protocol_constants
+        from battle.sim.battle_simulator import ICDevice
+        from scenes.scene_battle_pvp import SceneBattlePvP
+        if bf.installed("IC") is None:
+            self.skipTest("IC not installed")
+        patches = self.patched()
+        for p in patches:
+            p.start()
+        try:
+            twin = FakeDviceTwin()
+            game, pet, _ = self.open_dcom("IC", "IC", None, device=twin)
+            view = game.scene.current_view.core
+            self.assertFalse(view._dvice_link, "an iC pet is not a Twin")
+            self.assertIsNotNone(view.start_button, "no START on the IC line")
+            for _ in range(600):
+                if view.start_button.enabled and view.start_button.visible:
+                    break
+                self.env.frames(game, 1)
+            view._on_start()
+            for _ in range(CONNECT_FRAMES):
+                if isinstance(game.scene, SceneBattlePvP):
+                    break
+                self.env.frames(game, 1)
+            self.assertIsInstance(game.scene, SceneBattlePvP,
+                                  f"the opener never reached the battle: {view.status_label.text}, "
+                                  f"{bf.battle_errors(self.env)}")
+
+            # The wait listens (IC2, a device that opens); START sends one opener.
+            adapter = bf.FakeAdapter.made[-1]
+            openers = [c for c in adapter.commands if c.startswith("IC1-")]
+            self.assertEqual(len(openers), 1, adapter.commands)
+            self.assertEqual(adapter.commands[-1], openers[0], "nothing was sent after the opener")
+            self.assertNotIn("@", openers[0], "the opener is fixed: no operator to resolve mid-exchange")
+            self.assertNotIn("^", openers[0])
+            ours = twin.exchanges[-1]["received"]
+            self.assertEqual(int(ours[0], 16) >> 14, protocol_constants.IC.OPENER_FLAGS)
+            self.assertEqual(sum(int(d, 16) for p in ours for d in p) % 16, (3 + 12) % 16)
+            answer = twin.exchanges[-1]["sent"]
+            self.assertEqual(answer[0], "1%02X7" % (int(ours[0][1:3], 16) | 0x40),
+                             "the Twin's D-VICE answer: our index plus 0x40")
+            hits = ICDevice.parse([bytes.fromhex(p) for p in ours])["hits"]
+
+            data = self.env.rg.pvp_battle_data
+            self.assertEqual(data["connection_format"], "TWIN")
+            log = data["original_battle_log"]
+            self.assertTrue(log.battle_log, "no rounds")
+            for turn in log.battle_log[:protocol_constants.IC.TURNS]:
+                landed = {a.device: a.hit for a in turn.attacks}
+                bit = bool((hits >> (turn.turn - 1)) & 1)
+                self.assertEqual(landed["device2"], bit, f"round {turn.turn}: our hits {hits:05b}")
+                self.assertEqual(landed["device1"], not bit,
+                                 f"round {turn.turn}: the Twin lands where we miss ({hits:05b})")
+            mine, theirs = log.device2_final[0].hp, log.device1_final[0].hp
+            if mine != theirs:
+                self.assertEqual(log.winner, "device2" if mine > theirs else "device1")
+
+            from scenes.scene_maingame import SceneMainGame
+            for _ in range(BATTLE_FRAMES):
+                if not isinstance(game.scene, SceneBattlePvP):
+                    break
+                self.env.frames(game, 1)
+            self.assertIsInstance(game.scene, SceneMainGame, f"still in the battle after {BATTLE_FRAMES} frames")
+            self.assertEqual(bf.battle_errors(self.env), [])
         finally:
             for p in patches:
                 p.stop()
@@ -328,9 +615,9 @@ class DComFakeDevice(unittest.TestCase):
 class FakeTwin:
     """A Digimon Twin held to the fake adapter: it opens (the adapter's
     IC2 listens), sends its header, then a turn packet a turn with its own
-    roll (twin_wire.TwinSide). A turn ROM is answered every second time: the
-    first after each turn is the Single our link keeps ready while the turn
-    is charged, and the Twin is still charging too."""
+    roll (twin_wire.TwinSide). The adapter is paused from the header on
+    (2026-12-04, turn 1 too since 2026-12-05), so every turn ROM is our
+    charge's and is answered."""
 
     def __init__(self, seed=11):
         import random
@@ -349,11 +636,77 @@ class FakeTwin:
             self.side.take_header(packets)
             return " ".join(f"r:{t} s:{o}" for t, o in zip(theirs, packets)) + " t"
         self.turn_roms += 1
-        if self.side.finished or self.turn_roms % 2:
+        if self.side.finished:
             return "t"
         mine = self.side.turn(self.rng.randrange(4))
         self.side.take_turn(packets[0], our_packet=mine)
         return f"r:{mine} s:{packets[0]} t"
+
+
+class FakeIC:
+    """A Digivice iC held to the fake adapter: it opens (the adapter's IC2
+    answers) with a 20X's five packets, Omnipet's own iC opener
+    (PacketExchange), and the adapter resolves our ^/@ against them as the
+    stock firmware does."""
+
+    def __init__(self):
+        import sys as _sys
+        _sys.path.insert(0, os.path.join(bf.REPO_ROOT, "tests", "unit", "battle"))
+        from test_protocol_exchange_regressions import mon
+        self.digimon = mon("Agumon Expert", index=27, power=4)
+        self.digimon.version = 2
+        self.exchanges = []
+
+    def answer(self, command):
+        import types
+        from battle.sim.exchange import PacketExchange
+        op, *templates = command.split("-")
+        if op != "IC2" or len(templates) != 5:
+            return "t"
+        device = PacketExchange("IC", copy.deepcopy(self.digimon), opens=True)
+        theirs, ours, tokens = [], [], []
+        for index, template in enumerate(templates):
+            packet = device.next_packet()
+            theirs.append(packet)
+            tokens.append("r:" + packet.hex().upper())
+            context = types.SimpleNamespace(sent=theirs, received=ours)
+            mine = bytes.fromhex(PacketExchange._resolve_incoming(context, template.upper(), index))
+            ours.append(mine)
+            device.receive(mine)
+            tokens.append("s:" + mine.hex().upper())
+        self.exchanges.append({"command": command, "sent": [p.hex().upper() for p in ours],
+                               "received": [p.hex().upper() for p in theirs]})
+        return " ".join(tokens)
+
+
+class FakeDviceTwin:
+    """A Digimon Twin in its D-VICE link held to the fake adapter: it never
+    opens, and answers an iC's five packets with its captured code
+    (twin_dvice.ANSWER_ROM: P1 the opener's index plus 0x40, P2-P5 the
+    iC's echoed, the check making 3), resolved against ours as its firmware does."""
+
+    def __init__(self):
+        self.exchanges = []
+
+    def answer(self, command):
+        import types
+        from battle.dcom import twin_dvice
+        from battle.sim.exchange import PacketExchange
+        op, *packets = command.split("-")
+        if op != "IC1" or len(packets) != 5:
+            return "t"
+        templates = twin_dvice.ANSWER_ROM.split("-")[1:]
+        ours, theirs, tokens = [], [], []
+        for index, (packet, template) in enumerate(zip(packets, templates)):
+            ours.append(bytes.fromhex(packet))
+            tokens.append("s:" + packet.upper())
+            context = types.SimpleNamespace(sent=ours, received=theirs)
+            mine = bytes.fromhex(PacketExchange._resolve_incoming(context, template.upper(), index))
+            theirs.append(mine)
+            tokens.append("r:" + mine.hex().upper())
+        self.exchanges.append({"command": command, "received": [p.hex().upper() for p in ours],
+                               "sent": [p.hex().upper() for p in theirs]})
+        return " ".join(tokens)
 
 
 def _dcom_test(battle_format, compatibility):
@@ -361,6 +714,14 @@ def _dcom_test(battle_format, compatibility):
         natives = bf.native_modules_of(battle_format)
         if not natives:
             self.skipTest(f"no module native to {battle_format} installed")
+        from battle.sim import protocol_constants
+        try:
+            protocol_constants.get_wire(battle_format)
+        except ValueError:
+            # No common packet layout to fake (the Twin's battle is its own
+            # header exchange; a 1.1 module since 2026-12-22): covered by
+            # the TWIN tests above (header, D-VICE, Bomb)
+            self.skipTest(f"{battle_format} has no common wire; its own tests cover it")
         self.fight(battle_format, "VB" if compatibility else natives[0], natives[0])
     who = "a VB pet (compatibility)" if compatibility else "a native pet"
     test.__doc__ = f"{battle_format}: {who} fights a device of the line over the fake adapter."

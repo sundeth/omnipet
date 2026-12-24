@@ -1,6 +1,6 @@
 """AND-10 (BLD-06): a closed app progresses as an open one, module by module.
 
-For every release module (RELEASE_MODULES in tests/release/module_audit.py)
+For every module of the release in the making (NEXT_RELEASE_MODULES in tests/release/module_audit.py)
 the same party, built from that module's own monster.json and module.json, is
 lived twice from one checkpoint: by GamePet.update() minute by minute on a
 virtual clock (the app left open on the main screen), and by
@@ -186,7 +186,14 @@ class ModuleParityBase(unittest.TestCase):
     def day_traits(self, module, world, fg):
         pets = {p.android_id: p for p in world.pet_list}
         start = {p.android_id: p for p in fg.snapshot_pets}
-        self.assertNotIn('dying', pets, 'the sick Perfect died and was removed')
+        dying = pets.get('dying')
+        if dying is not None and any(r.get('at_death') for r in start['dying'].evolve or []):
+            # A death route catches the death (XWM: neglect undoes the
+            # DigiXros, back to the starter): it lives on as the route's form
+            self.assertIn(dying.name, {r.get('to') for r in start['dying'].evolve if r.get('at_death')},
+                          'the sick Perfect took its death route')
+        else:
+            self.assertNotIn('dying', pets, 'the sick Perfect died and was removed')
         self.assertTrue(any(e['kind'] == 'evolution' for e in world.effects), 'nobody evolved or hatched')
         self.assertTrue(world.poop_list, 'nobody pooped')
         neglected, failing = pets.get('neglected'), pets.get('failing')

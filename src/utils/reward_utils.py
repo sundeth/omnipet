@@ -27,6 +27,13 @@ from utils.module_names import reward_key_name
 
 
 def _claim(event_type: str, idempotency_key: str) -> None:
+    # Nothing is earned in the tutorial: its battle cleared the Tutorial's
+    # area and adventure (11 coins in Progress Mode) until 2026-12-01, when
+    # the owner had it leave the save untouched (core.game_globals.progress_held)
+    from core import game_globals
+    if game_globals.progress_held():
+        runtime_globals.game_console.log(f"[Reward] not claimed in the tutorial ({event_type})")
+        return
     try:
         from services.omninet_service import omninet_service
         omninet_service.claim_reward(event_type, idempotency_key)

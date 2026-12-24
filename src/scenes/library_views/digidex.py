@@ -342,7 +342,6 @@ class DexPane(Pane):
     def press(self):
         if not self.ready():
             return
-        self.press_t = self.t
         self.busy()
         if self.level == "mods":
             self.level, self.sel, self.open_t = "grid", 0, self.t

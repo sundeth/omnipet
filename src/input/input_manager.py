@@ -235,14 +235,6 @@ class InputManager:
         self.display_width = None
         self.display_height = None
 
-        # Global click region registry (screen-space rectangles for hit-testing).
-        # These rects are in the same coordinate system as mouse_position
-        # (runtime_globals.SCREEN_WIDTH / SCREEN_HEIGHT), after any scaling
-        # done by the platform-specific entry point (e.g. Android main).
-        #
-        # Each entry: {"name": str, "rect": pygame.Rect, "priority": int}
-        self.click_regions = []
-
         # Android accelerometer support (using plyer) for shake detection
         self.android_accel_enabled = False
         self.android_accel_previous_x = None
@@ -268,7 +260,6 @@ class InputManager:
         # --- State tracking sets (GPIO + joystick + mouse unified) ---
         self.just_pressed_gpio = set()
         self.active_gpio_inputs = set()
-        self._gpio_last_fire = {}   # action -> timestamp for release-cooldown debounce
 
         #: Directions from a hat or an axis, in the order pressed: no event
         #: of their own is returned for them (one hat event can press two),
@@ -499,95 +490,10 @@ class InputManager:
             self.mouse_enabled = self._detect_mouse_support()
             self.mouse_detection_done = True
     
-    def is_mouse_enabled(self):
-        """Check if mouse/touch input is enabled."""
-        self._ensure_mouse_detection()
-        return self.mouse_enabled
-
-    def force_disable_mouse(self, disabled=True):
-        """Deprecated - use runtime_globals.INPUT_MODE_FORCED instead."""
-        from core import runtime_globals
-        if disabled:
-            runtime_globals.INPUT_MODE = runtime_globals.KEYBOARD_MODE
-            runtime_globals.INPUT_MODE_FORCED = True
-        else:
-            runtime_globals.INPUT_MODE_FORCED = False
-        return not disabled
-
     def is_dragging(self):
         """Check if currently dragging."""
         return self.mouse_dragging
 
-    def get_drag_start(self):
-        """Get the starting position of current drag."""
-        return self.mouse_drag_start
-
-    def get_drag_distance(self):
-        """Get the distance dragged from start position."""
-        if not self.mouse_dragging or not self.mouse_drag_start:
-            return 0
-        dx = self.mouse_position[0] - self.mouse_drag_start[0]
-        dy = self.mouse_position[1] - self.mouse_drag_start[1]
-        return (dx ** 2 + dy ** 2) ** 0.5
-
-    def is_mouse_in_rect(self, rect):
-        """Check if mouse position is inside a rectangle (x, y, width, height)."""
-        if not self.mouse_enabled:
-            return False
-        mouse_x, mouse_y = self.mouse_position
-        x, y, width, height = rect
-        return x <= mouse_x <= x + width and y <= mouse_y <= y + height
-
-    def is_mouse_hovering_option(self, options_rects):
-        """
-        Check which option the mouse is hovering over.
-        options_rects: List of tuples (x, y, width, height) for each option
-        Returns: Index of hovered option or -1 if none
-        """
-        if not self.mouse_enabled:
-            return -1
-        for i, rect in enumerate(options_rects):
-            if self.is_mouse_in_rect(rect):
-                return i
-        return -1
-
-    # ------------------------------------------------------------------
-    # Global click-region registry (screen-space hitboxes)
-    # ------------------------------------------------------------------
-    def clear_click_regions(self, name: str | None = None) -> None:
-        """Clear registered click regions.
-
-        If name is None, clears all regions. Otherwise removes only regions
-        with the given name (useful for scenes/windows cleaning up their
-        own hitboxes without affecting others).
-        """
-        if name is None:
-            self.click_regions.clear()
-        else:
-            self.click_regions = [r for r in self.click_regions if r.get("name") != name]
-
-    def register_click_region(self, name: str, rect, priority: int = 0) -> None:
-        """Register a screen-space click region.
-
-        Args:
-            name: Logical identifier for the region (e.g. "main_menu_0").
-            rect: pygame.Rect or (x, y, w, h) in screen/game coordinates.
-            priority: Higher values are returned first from hit tests.
-        """
-        if not isinstance(rect, pygame.Rect):
-            rect = pygame.Rect(*rect)
-        self.click_regions.append({"name": name, "rect": rect, "priority": priority})
-
-    def hit_test_click_regions(self, pos):
-        """Return a list of regions whose rect contains pos, sorted by priority.
-
-        pos is expected to be in the same coordinate system as mouse_position
-        (SCREEN_WIDTH/SCREEN_HEIGHT). Returns a list of region dicts.
-        """
-        hits = [r for r in self.click_regions if r["rect"].collidepoint(pos)]
-        hits.sort(key=lambda r: r.get("priority", 0), reverse=True)
-        return hits
-    
     def poll_accelerometer(self):
         """
         Poll Android accelerometer for shake detection.
@@ -626,9 +532,101 @@ class InputManager:
             self.android_accel_previous_x = x
             return None
             
-        except Exception as e:
+        except Exception:
             # Silently ignore errors to avoid spamming console
             return None
+
+    # ------------------------------------------------------------------
+    # Android light sensor: the Digivice Burst's Air Signal
+    # ------------------------------------------------------------------
+    #: A wave: the light falls under LIGHT_DROP of the brightest of the last
+    #: LIGHT_WINDOW seconds; the next one once it is back over LIGHT_RISE. In
+    #: a room darker than LIGHT_MIN lux nothing is read (no light to shade).
+    LIGHT_DROP = 0.55
+    LIGHT_RISE = 0.75
+    LIGHT_WINDOW = 1.5
+    LIGHT_MIN = 4.0
+    #: Seconds the sensor stays on after the last want_light()
+    LIGHT_LEASE = 1.0
+
+    def want_light(self):
+        """Keep the light sensor on a moment longer (the Air Signal asks
+        every frame it plays; with no asking it turns itself off). Android
+        only: the ambient light sensor beside the front camera, which needs
+        no permission; the proximity sensor where a phone has no light
+        sensor. A hand over the phone's top is the hand over the Burst's
+        sensor."""
+        from core import runtime_globals
+        if not runtime_globals.IS_ANDROID:
+            return
+        import time
+        self.light_wanted_until = time.time() + self.LIGHT_LEASE
+        if getattr(self, "light_sensor", None) is None and not getattr(self, "light_failed", False):
+            self._light_on()
+
+    def _light_on(self):
+        self.light_samples = []
+        self.light_armed = True
+        try:
+            from plyer import light  # type: ignore
+            light.enable()
+            self.light_sensor = ("light", light)
+            return
+        except Exception as e:
+            print(f"[Input] No light sensor ({e}); trying proximity")
+        try:
+            from plyer import proximity  # type: ignore
+            proximity.enable()
+            self.light_sensor = ("proximity", proximity)
+        except Exception as e:
+            print(f"[Input] No proximity sensor either ({e}): the Air Signal takes taps and shakes")
+            self.light_sensor = None
+            self.light_failed = True
+
+    def _light_off(self):
+        kind_sensor = getattr(self, "light_sensor", None)
+        self.light_sensor = None
+        if kind_sensor is not None:
+            try:
+                kind_sensor[1].disable()
+            except Exception:
+                pass
+
+    def poll_light(self):
+        """'WAVE' when a hand shades the sensor (once a shading), else None.
+        Turns the sensor off once nothing has wanted it for LIGHT_LEASE."""
+        kind_sensor = getattr(self, "light_sensor", None)
+        if kind_sensor is None:
+            return None
+        import time
+        now = time.time()
+        if now > getattr(self, "light_wanted_until", 0):
+            self._light_off()
+            return None
+        kind, sensor = kind_sensor
+        try:
+            if kind == "proximity":
+                near = bool(sensor.proximity)
+                wave = near and self.light_armed
+                self.light_armed = not near
+                return "WAVE" if wave else None
+            lux = sensor.illumination
+        except Exception:
+            return None
+        if lux is None:
+            return None
+        lux = float(lux)
+        self.light_samples = [(t, v) for t, v in self.light_samples if now - t <= self.LIGHT_WINDOW]
+        self.light_samples.append((now, lux))
+        bright = max(v for _t, v in self.light_samples)
+        if bright < self.LIGHT_MIN:
+            return None
+        if self.light_armed and lux < bright * self.LIGHT_DROP:
+            self.light_armed = False
+            return "WAVE"
+        if lux > bright * self.LIGHT_RISE:
+            self.light_armed = True
+        return None
 
     # ------------------------------------------------------------------
     # Event processing
@@ -806,19 +804,11 @@ class InputManager:
                     self.is_touching = False
                     self.touch_start_pos = None
 
-                    # Attach any matching global click regions (if registered)
-                    hits = self.hit_test_click_regions(pos)
-                    extra = {}
-                    if hits:
-                        extra["hit_regions"] = [h["name"] for h in hits]
-                        extra["hit"] = hits[0]["name"]
-                    return create_click_event(InputEventType.LCLICK, pos, extra)
+                    return create_click_event(InputEventType.LCLICK, pos)
 
                 elif event.button == 3:  # Right click release
                     from core import runtime_globals
                     runtime_globals.game_console.log(f"[Input] RCLICK at {pos}")
-                    # Right-click currently does not use global regions, but we
-                    # keep the same extension point for future use.
                     return create_click_event(InputEventType.RCLICK, pos)
             return None
 
@@ -959,12 +949,7 @@ class InputManager:
             
             # Return as left click event
             runtime_globals.game_console.log(f"[Input] Touch LCLICK: display=({display_x},{display_y}) game=({game_x},{game_y})")
-            hits = self.hit_test_click_regions((game_x, game_y))
-            extra = {}
-            if hits:
-                extra["hit_regions"] = [h["name"] for h in hits]
-                extra["hit"] = hits[0]["name"]
-            return create_click_event(InputEventType.LCLICK, (game_x, game_y), extra)
+            return create_click_event(InputEventType.LCLICK, (game_x, game_y))
         
         elif event.type == pygame.FINGERMOTION:
             # Handle touch motion as mouse motion

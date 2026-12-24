@@ -7,6 +7,13 @@ device's picture over its screen, and the hatch itself (``select_egg``: the
 pet with its device's device_version, the Digidex, traited and G-Cell eggs,
 the first pet's background, the egg's unlocks and plates, then the main
 screen). No screen of its own.
+
+What a device offers is its devices.json `eggs`: stage-0 eggs, or a form it
+gives at once (``starting_forms``): a device with no egg names its first
+Digimon there (the Mini Xros Wars: its starter is there as soon as the clock
+is set; owner, 2026-12-22: "this module is supposed to NOT have eggs, it
+should go straight to the first digimon"). Choosing one makes that form,
+with no hatch.
 """
 import os
 
@@ -24,6 +31,39 @@ from utils.scene_utils import change_scene
 from utils.utils_unlocks import get_unlocked_backgrounds, is_unlocked, unlock_item
 
 
+def _version(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def starting_forms(module):
+    """What *module* may start a pet as: its eggs (stage 0), then the
+    hatched forms its devices.json names among a device's `eggs` (a device
+    with no egg gives that form at once). Each record carries its `module`,
+    as ``get_monsters_by_stage`` gives them."""
+    forms = list(module.get_monsters_by_stage(0))
+    named = {(r.get("name"), _version(r.get("version")))
+             for d in getattr(module, "devices", None) or [] if isinstance(d, dict)
+             for r in d.get("eggs") or [] if isinstance(r, dict) and r.get("name")}
+    seen = {(m.get("name"), _version(m.get("version"))) for m in forms}
+    every = getattr(module, "get_all_monsters", None)
+    if named - seen and callable(every):
+        for record in every():
+            key = (record.get("name"), _version(record.get("version")))
+            if record.get("stage") and key in named and key not in seen:
+                seen.add(key)
+                forms.append(dict(record, module=module.name))
+    return forms
+
+
+def is_egg(record) -> bool:
+    """Whether a starting form (``starting_forms``) is an egg that hatches,
+    not a form given at once."""
+    return not (record or {}).get("stage")
+
+
 class EggRules:
     """The egg screen's rules: the module lists, the eggs a player may
     hatch, the devices, the progress figures and the hatch (select_egg)."""
@@ -31,8 +71,6 @@ class EggRules:
     def __init__(self):
         self.selected_device = None
         self.available_modules = []
-        self.current_module_index = 0
-        self.selected_category = None
         self.module_stats_cache = {}  # Cache for calculated percentages
         self.is_first_pet = len(game_globals.pet_list) == 0
 
@@ -61,8 +99,9 @@ class EggRules:
                 (category.lower() == 'conversions' and module_category.lower() in ['conversion', 'conversions']) or
                 (category.lower() == 'custom' and module_category.lower() in ['custom', 'customs', 'other', ''])):
                 
-                # Check if module has any eggs (stage 0 monsters)
-                eggs = module.get_monsters_by_stage(0)
+                # Check if module has anything to start from (eggs, or a
+                # device's first Digimon)
+                eggs = starting_forms(module)
                 if eggs:
                     return True
         return False
@@ -80,7 +119,7 @@ class EggRules:
             # Skip the Tutorial module — it is not a real playable module
             if module_name.lower() == "tutorial":
                 continue
-            eggs = module.get_monsters_by_stage(0)
+            eggs = starting_forms(module)
             if eggs:
                 return True
         return False
@@ -106,7 +145,7 @@ class EggRules:
                 (category.lower() == 'conversions' and module_category.lower() in ['conversion', 'conversions']) or
                 (category.lower() == 'custom' and module_category.lower() in ['custom', 'customs', 'other', ''])):
                 
-                eggs = module.get_monsters_by_stage(0)
+                eggs = starting_forms(module)
                 if eggs:  # Only include modules that have eggs
                     self.available_modules.append(module_name)
         
@@ -127,12 +166,11 @@ class EggRules:
                     continue
                 if game_globals.is_progress_mode() and not game_globals.purchases.owns_module_name(module_name):
                     continue
-                eggs = module.get_monsters_by_stage(0)
+                eggs = starting_forms(module)
                 if eggs:  # Only include modules that have eggs
                     self.available_modules.append(module_name)
                     self.module_stats_cache[module_name] = self.calculate_module_stats(module_name)
-        
-        self.current_module_index = 0
+
         runtime_globals.game_console.log(f"[SceneEggSelection] Loaded {len(self.available_modules)} modules for category '{category}'")
 
     def calculate_module_stats(self, module_name):
@@ -192,17 +230,18 @@ class EggRules:
                 runtime_globals.game_console.log(f"[SceneEggSelection] Error calculating adventure progress for {module_name}: {e}")
                 adventure_percentage = 0.0
         else:
-            adventure_percentage = 0.0
+            adventure_percentage = None        # no adventure: the page shows no figure
         
         stats['adventure_percentage'] = adventure_percentage
         
-        runtime_globals.game_console.log(f"[SceneEggSelection] Stats for {module_name}: Digidex={stats['digidex_percentage']:.1f}%, Backgrounds={stats['backgrounds_percentage']:.1f}%, Secrets={stats['secrets_percentage']:.1f}%, Adventure={stats['adventure_percentage']:.1f}%")
+        runtime_globals.game_console.log(f"[SceneEggSelection] Stats for {module_name}: Digidex={stats['digidex_percentage']:.1f}%, Backgrounds={stats['backgrounds_percentage']:.1f}%, Secrets={stats['secrets_percentage']:.1f}%, Adventure={'none' if adventure_percentage is None else f'{adventure_percentage:.1f}%'}")
         return stats
 
     def _get_available_eggs(self, module):
-        """Return stage-0 eggs the player may currently hatch from ``module``."""
+        """Return the eggs (and a device's first Digimon, ``starting_forms``)
+        the player may currently start a pet from in ``module``."""
         available_eggs = []
-        for egg in module.get_monsters_by_stage(0):
+        for egg in starting_forms(module):
             # An Unobtainable egg is held back: DMM Ver.3, its data
             # incomplete (owner, 2026-10-15).
             if read_availability(egg) == "Unobtainable":

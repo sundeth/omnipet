@@ -22,6 +22,7 @@ from core import constants, pet_stats, runtime_globals
 from ui import library_kit as kit
 from ui import pixel_art
 from ui.components.component import UIComponent
+from utils import art_overrides
 from utils.asset_utils import image_load
 
 ICON_FOLDER = "assets/ui/status_icons"
@@ -186,13 +187,20 @@ class PetStats(UIComponent):
         return pet_stats.shows_stat(self.stats, name)
 
     def _read(self):
-        """[(label, value, colour or None)] and [(icon, (value, hearts, factor), layered)]."""
+        """[(label, value, colour or None)] and [(icon, (value, hearts, factor), layered,
+        the meter's own pictures or None)]."""
         pet, module = self.pet, self.module
         pairs = []
         if self._shows("Age"):
             pairs.append(("AGE", f"{pet.age}d", None))
         if self._shows("Weight"):
-            pairs.append(("WEIGHT", f"{pet.weight}g", None))
+            pairs.append(("WEIGHT", pet_stats.weight_text(pet.weight, module), None))
+        if self._shows("Education") and module is not None:
+            from utils import education
+            pairs.append(("EDUCATION", education.label(pet, module), None))
+        if self._shows("Discipline") and module is not None:
+            from utils import discipline
+            pairs.append(("DISCIPLINE", discipline.label(pet), None))
         if self._shows("Level"):
             pairs.append(("LEVEL", str(pet.level), None))
         if self._shows("Trophies"):
@@ -217,11 +225,15 @@ class PetStats(UIComponent):
         stomach = getattr(pet, "stomach", 4)
         fixed = getattr(module, "care_fixed_4_hearts", True) if module else True
         for stat, icon, value in (("hunger", "hunger", pet.hunger), ("strength", "vitamin", pet.strength),
+                                  ("thirst", "thirst", getattr(pet, "thirst", 0)),
+                                  ("happiness", "happiness", getattr(pet, "happiness", 0)),
                                   ("effort", "effort", pet.effort)):
             meter = pet_stats.heart_meter(stat, value, stomach, self.stats, fixed_four=fixed,
-                                          strength_max=getattr(module, "strength_max", 0) if module else 0)
+                                          strength_max=getattr(module, "strength_max", 0) if module else 0,
+                                          meter_max=getattr(module, f"care_{stat}_max", 0) if module else 0)
             if meter and meter[1]:
-                meters.append((icon, meter, stat == "hunger" and pet_stats.shows_stomach(self.stats)))
+                meters.append((icon, meter, stat == "hunger" and pet_stats.shows_stomach(self.stats),
+                               art_overrides.meter_art(stat, pet)))
         return pairs, meters
 
     def handle_event(self, event):
@@ -256,10 +268,10 @@ class PetStats(UIComponent):
             if label == "POWER" and self.star:
                 star_icon(canvas, x + col - 4 - vw - 7, yy + 1, STAR)    # its star, as on Status
         y += ((len(self.pairs) + 1) // 2) * self.PAIR_H + 2
-        for icon_name, meter, layered in self.meters:
+        for icon_name, meter, layered, art in self.meters:
             icon = _icon(icon_name)
             if icon is not None:
                 canvas.blit(icon, (box.x + 8, y))
-            draw_hearts(canvas, box.x + 30, y, meter, 16, layered)
+            draw_hearts(canvas, box.x + 30, y, meter, 16, layered, art)
             y += self.HEART_H
         return pixel_art.upscale(canvas, scale)

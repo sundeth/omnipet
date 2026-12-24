@@ -28,11 +28,10 @@ from core import runtime_globals  # noqa: E402
 
 
 class FakeUI:
-    """Just what the view asks of a UI manager."""
+    """A UI manager the view is given (it draws nothing since 2026-11-29:
+    the D-COM screen offers the items as tiles and calls _on_battle_item)."""
 
     def __init__(self):
-        self.active_menu = None
-        self.show_external_border = True
         self.components = []
 
     def add_component(self, component):
@@ -41,11 +40,6 @@ class FakeUI:
     def remove_component(self, component):
         if component in self.components:
             self.components.remove(component)
-
-    def set_active_menu(self, menu):
-        self.active_menu = menu
-        if menu is not None:
-            menu.manager = self
 
 
 def _quiet():
@@ -65,7 +59,6 @@ class DComWeaponTests(unittest.TestCase):
         view.selected_pets = [SimpleNamespace(module="IC", digisoul="Dragon", stage=3)]
         view.battle_format = battle_format
         view.simulator = SimpleNamespace()
-        view.items_menu = None
         view.phase = "protocol_select"
         view.status_label = SimpleNamespace(set_text=Mock())
         view._start_minigame = Mock()
@@ -90,8 +83,7 @@ class DComWeaponTests(unittest.TestCase):
             view._offer_battle_items()
             self.assertEqual(view.phase, "battle_items")
             view._start_minigame.assert_not_called()
-            view.items_menu.set_selected_index(1)
-            view.items_menu.handle_event(("A", None))
+            view._on_battle_item(1)                 # the D-COM screen's first item tile
         used.assert_called_once()
         view._start_minigame.assert_called_once()   # nothing left: straight to the charge
 

@@ -32,7 +32,6 @@ from services.shop_image_cache import shop_image_cache
 from utils import currency_utils
 
 COINS, POINTS = "coins", "contribution_points"
-ONLINE = ("modules", "items", "gameplay", "cosmetics", "specials")
 NAMES = {"modules": "MODULES", "items": "ITEMS", "gameplay": "GAMEPLAY", "cosmetics": "COSMETICS",
          "specials": "SPECIALS"}
 BLURBS = {"modules": "new devices to raise", "items": "items for your Digimon", "gameplay": "minigames",
@@ -278,12 +277,28 @@ class ModuleShelf(Shelf):
         return 0 if game_globals.is_free_mode() else good.price
 
     def _state(self, good):
+        from utils import game_version
+        from utils.module_utils import needs_newer_game_text
+        data = good.data if isinstance(good.data, dict) else {}
+        good.why = ""
         installed = runtime_globals.game_modules.get(good.name)
         owned = game_globals.is_free_mode() or game_globals.purchases.owns_module(good.id)
+        # No version of it this game can run (Omninet's ``compatible``, or
+        # a minimum the game does not meet): greyed with the game it needs,
+        # not hidden, so the player learns an update is worth having.
+        if data.get("compatible") is False or not game_version.satisfies(data.get("min_game_version")):
+            good.why = needs_newer_game_text(data.get("min_game_version")
+                                             or data.get("latest_min_game_version"))
+            return "owned" if owned and installed is not None else "closed"
         if not owned:
             return "buy"
         if installed is None:
             return "get"
+        latest = data.get("latest_version")
+        if latest and str(latest) != str(good.version) \
+                and not game_version.satisfies(data.get("latest_min_game_version")):
+            # A newer version, made for a newer game
+            good.why = f"{latest}: {needs_newer_game_text(data.get('latest_min_game_version'))}"
         return "owned" if str(installed.version) == str(good.version) else "update"
 
     def load(self):
@@ -380,7 +395,8 @@ class ModuleShelf(Shelf):
             raise ShopError("Download failed, try again")
         target = os.path.join(get_modules_dir(), safe_module_folder(good.name, good.id))
         if not install_zip_into(target, bytes(data), good.name):
-            raise ShopError("Install failed, try again")
+            from utils import module_utils
+            raise ShopError(module_utils.last_install_refusal or "Install failed, try again")
         if mark_owned:
             game_globals.purchases.add_module(good.id, good.name)
             game_globals.save()
@@ -479,10 +495,13 @@ class GameplayShelf(Shelf):
                         description=row.get("description", ""))
             if game_globals.purchases.owns_gameplay(good.id):
                 good.state = "owned"
-            try:
-                icon = minigame_icons.load_icon(keys.get(good.id, ""))
-            except Exception:
-                icon = None
+            icon = None
+            if keys.get(good.id):
+                # A gameplay that is not a training minigame has no icon
+                try:
+                    icon = minigame_icons.load_icon(keys[good.id])
+                except Exception:
+                    icon = None
             if icon:
                 good.art = icon[0]
                 good.frames = (icon[2], icon[3]) if icon[2] else None

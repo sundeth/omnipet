@@ -85,7 +85,20 @@ class SettingsPane(Pane):
         return self.col == 1 or self.level != "rows"
 
     def state(self):
-        return tuple(str(row["get"]()) for row in self.secs[self.sec]["rows"] if row.get("get"))
+        sec = self.secs[self.sec]
+        for row in sec["rows"]:
+            if row.get("label_now"):          # Updates' button: what it does now
+                row["label"] = row["label_now"]()
+        return (*(str(row["get"]()) if row.get("get") else row["label"] for row in sec["rows"]),
+                self._update_line(sec))
+
+    @staticmethod
+    def _update_line(sec):
+        """Where a game update stands (the Updates section only)."""
+        if sec["key"] != "updates":
+            return ""
+        from services import update_service
+        return update_service.status_text()
 
     def hidden(self):
         self.view.scene.memory["settings"] = (self.sec, self.opt, self.col)
@@ -149,12 +162,13 @@ class SettingsPane(Pane):
     def change(self, d):
         """LEFT/RIGHT (or A, forward) on the focused row."""
         row = self.secs[self.sec]["rows"][self.opt]
-        self.press_t = self.t
         self.busy()
         if not row.get("enabled", True):
             return self.nope(f"{row['label']}: not in fullscreen")
         if row["type"] == "action":
-            if d > 0:
+            if d > 0 and row.get("run"):
+                self.run(row)
+            elif d > 0:
                 self.activate(row["key"])
             return
         row["set"](d > 0)
@@ -197,6 +211,17 @@ class SettingsPane(Pane):
             return False
         self.sound("cancel")
         return True
+
+    def run(self, row):
+        """A row that does its own work; one with ``confirm`` asks first."""
+        if row.get("confirm") and self.line != row["confirm"]:
+            self.line = row["confirm"]
+            return self.sound()
+        self.line = None
+        if row["run"]():
+            self.sound()
+        else:
+            self.nope()
 
     def activate(self, key):
         """A row that opens something (the old settings scene's _on_option_activate)."""
@@ -268,6 +293,8 @@ class SettingsPane(Pane):
         if self.level == "window":
             return "LEFT/RIGHT the size, A applies it"
         sec = self.secs[self.sec]
+        if sec["key"] == "updates":
+            return self._update_line(sec)
         if self.col == 0:
             return NOTES.get(sec["key"]) or f"{sec['label']}: {len(sec['rows'])} settings"
         row = sec["rows"][self.opt]
@@ -280,9 +307,11 @@ class SettingsPane(Pane):
         if self.level == "window":
             return self.draw_window(canvas, ox, oy, P, active)
         focus_rect = None
+        # eight sections (Android's, with System and Updates) stand closer
+        pitch, height = (24, 21) if len(self.secs) < 8 else (22, 19)
         for i, sec in enumerate(self.secs):
             k = self.pop(i)
-            home = pygame.Rect(ox, oy + i * 24, self.COL, 21)
+            home = pygame.Rect(ox, oy + i * pitch, self.COL, height)
             on = i == self.sec
             r = kit.plate(canvas, home.move(-int((1 - k) * 16), 0), P, dim=not on, cut=3)
             kit.T(canvas, sec["label"], r.x + 4, r.y + 7, P["title"] if on else P["text"])

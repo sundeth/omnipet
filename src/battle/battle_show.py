@@ -22,7 +22,8 @@ the same lanes, the same sprites, the player's own background):
     a special     the trainings' cut-in: a band across the lane opening
                   round the SPECIAL frame, which slides in from off the
                   screen, glowing, lands with sparks and draws energy in;
-                  an enemy's in its own colours, running the other way
+                  an enemy's in its own colours, running the other way. A
+                  Vital Bracelet card's is its portrait: battle.card_cut_in
     a critical    a gold rim round the shot, sparks twinkling on it
     a hit         the attack's own way of landing (attack_fx.look_of: fire,
                   thunder, water, nature, dark, blast, spark, in the
@@ -496,9 +497,9 @@ class BattleShow:
         return entry[1]
 
     # ------------------------------------------------------------ specials
-    def _prep(self, side, index):
-        """(steps into its attack prep, whether its SPECIAL frame slides in)
-        for a Digimon winding up, else None."""
+    def special_prep(self, side, index):
+        """(steps into its attack prep, how its special plays: "slide",
+        "portrait" or None) for a Digimon winding up, else None."""
         e = self.encounter
         player = e.battle_player
         team = self._team(side)
@@ -513,9 +514,8 @@ class BattleShow:
         cooldown = player.cooldowns[index] if index < len(player.cooldowns) else 0
         f = combat_constants.ATTACK_PREP_BASE_FRAMES - cooldown / fps_scale
         entity = team[index]
-        slides = (bool(getattr(entry, "critical", False)) and e.module.enable_special_attack_sprite
-                  and e._has_special_frame(entity))
-        return f, slides
+        kind = e._special_kind(entity) if getattr(entry, "critical", False) else None
+        return f, kind
 
     def draw_under(self, surface):
         """Behind the Digimon: the band of every special sliding in (the
@@ -532,8 +532,8 @@ class BattleShow:
             colors = CUTIN[side]
             size = self._size(side)
             for i in range(len(self._team(side))):
-                state = self._prep(side, i)
-                if state is None or not state[1]:
+                state = self.special_prep(side, i)
+                if state is None or state[1] != "slide":
                     continue
                 f = state[0]
                 if f < a0 or f >= c1:
@@ -567,7 +567,7 @@ class BattleShow:
         front (Training._draw_special). True when drawn here."""
         if not self.on():
             return False
-        state = self._prep(side, index)
+        state = self.special_prep(side, index)
         f = state[0] if state else 0.0
         s = runtime_globals.UI_SCALE
         colors = CUTIN[side]

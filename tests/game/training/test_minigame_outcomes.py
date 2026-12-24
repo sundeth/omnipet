@@ -63,6 +63,15 @@ PARTIES = {
     "excite": ["DMX", "PENZ", "DMC", "IC"],
     "punch": ["DMC", "PENC", "VB", "IC"],
     "mogera": ["DMGZ", "PENGZ", "DMC", "IC"],
+    # Its outcome tests are their own file (test_kun_training_outcomes.py,
+    # which plays it with these Digimon and with DinoKun pets)
+    "jokenpo": ["DMC", "PEN20", "DMGZ", "IC"],
+    # Its outcome tests are their own file (test_look_training_outcomes.py,
+    # which plays it with these Digimon and with Tamagotchis)
+    "look": ["DMC", "PEN20", "DMGZ", "IC"],
+    # Its outcome tests are their own file (test_higher_lower_training_outcomes.py,
+    # which plays it with these Digimon and with Tamagotchis)
+    "higher_lower": ["DMC", "PEN20", "DMGZ", "IC"],
 }
 NEEDED = sorted({m for party in PARTIES.values() for m in party})
 

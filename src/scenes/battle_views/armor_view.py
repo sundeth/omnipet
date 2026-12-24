@@ -142,8 +142,6 @@ class ArmorView:
     
     def _toggle_pet_selection(self, pet_index):
         """Toggle pet selection (max 1 pet)."""
-        from core import game_globals
-        
         if self.selected_armor_pet == pet_index:
             # Deselect
             self.selected_armor_pet = None
@@ -191,7 +189,7 @@ class ArmorView:
         # Get the actual game item data
         armor_game_item = item.game_item if hasattr(item, 'game_item') else None
         if not armor_game_item:
-            runtime_globals.game_console.log(f"[ArmorView] Warning: Item has no game_item data")
+            runtime_globals.game_console.log("[ArmorView] Warning: Item has no game_item data")
             return
             
         self.selected_armor_item = armor_game_item
@@ -204,7 +202,6 @@ class ArmorView:
         # Check if the selected pet can evolve with this item
         can_evolve = False
         if self.selected_armor_pet is not None:
-            from core import game_globals
             pet = self.pet_selector.pets[self.selected_armor_pet]
             can_evolve = self._check_armor_evolution_possible(pet, armor_game_item)
             
@@ -347,6 +344,6 @@ class ArmorView:
         """Handle input events."""
         if not isinstance(event, tuple) or len(event) != 2:
             return
-        event_type, event_data = event
+        event_type, _data = event
         if event_type == "B":
             self._on_back()

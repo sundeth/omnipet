@@ -47,9 +47,8 @@ from ui.minigames.head_charge import _arrow, _canvas, _finish, _keyed, _lit, _mi
 from utils.asset_utils import image_load
 from utils.pygame_utils import load_attack_sprites, module_attack_sprites
 from utils.module_utils import get_module
-from utils.sprite_utils import snap_pet_sprite_size
+from utils.sprite_utils import pet_in_square, snap_pet_sprite_size
 
-KEY = (255, 0, 255)
 STEP_MS = 33
 #: The DMGZ's colours: its black LCD, M.O.G.E.R.A.'s steel blues, WARNING's
 #: yellow, CLEAR's cyan, ERROR's red
@@ -629,7 +628,7 @@ class MogeraCounter:
                 sprite = frames[PetFrame.IDLE1.value]
             if sprite is None:
                 return None
-            scaled = pygame.transform.scale(sprite, (pet_size, pet_size))
+            scaled = pet_in_square(sprite, pet_size)
             cached = _lit(scaled) if lit else _keyed(scaled)
             self._pet_frame_cache[key] = cached
         return cached

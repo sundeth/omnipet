@@ -143,6 +143,28 @@ class FakeController:
         self.disconnected = True
 
 
+class LiveIntro(unittest.TestCase):
+    """A live Twin battle opens as the device does: OK!, then READY (owner,
+    2026-12-05: "add the ready phase"), each kept only whole and only while
+    turn 1's charge still ends before the link must answer the Twin."""
+
+    def steps(self, left):
+        from scenes.scene_battle_pvp import SceneBattlePvP
+        scene = SceneBattlePvP.__new__(SceneBattlePvP)
+        with mock.patch.object(runtime_globals.game_sound, "get_duration", return_value=3.09):
+            return [(name, round(at, 2), round(length, 2)) for name, at, length in scene._live_steps(left)]
+
+    def test_ok_then_ready_when_both_fit(self):
+        # The owner's battle of 10:50: the screen up with 6.7 s left
+        self.assertEqual(self.steps(6.7), [("OK", 0.0, 1.0), ("READY", 1.0, 3.09)])
+        self.assertEqual(self.steps(None), [("OK", 0.0, 1.0), ("READY", 1.0, 3.09)], "we opened")
+
+    def test_ready_alone_then_the_ok_alone_then_nothing(self):
+        self.assertEqual(self.steps(6.0), [("READY", 0.0, 3.09)])
+        self.assertEqual(self.steps(3.5), [("OK", 0.0, 0.95)])
+        self.assertEqual(self.steps(2.8), [])
+
+
 class ViewTests(unittest.TestCase):
     """DCom on TWIN (2026-11-24): the header exchange in the view, then the
     battle screen with the adapter kept open (battle/twin_live.py)."""
@@ -167,7 +189,7 @@ class ViewTests(unittest.TestCase):
         return view
 
     def test_choosing_twin_answers_with_our_header(self):
-        """Gaomon's number, base 36 at no Strength arrow, no charge first."""
+        """Gaomon's number, base 24 at no Strength arrow, no charge first."""
         from battle.dcom.twin_battle import TwinBattleLink
         from battle.sim import twin_wire
         view = self.view()
@@ -175,11 +197,54 @@ class ViewTests(unittest.TestCase):
         self.assertIsInstance(view.simulator, TwinBattleLink)
         self.assertEqual(view.phase, "communicating")
         self.assertEqual(view.dcom_controller.sent,
-                         ["IC2-" + "-".join(twin_wire.header(4, False, False, 0x24)) + "\r"])
+                         ["IC2-" + "-".join(twin_wire.header(4, False, False, 0x18)) + "\r"])
+
+    def end_of_wait(self, view, line):
+        """*line* heard, then the wait's next frame: (status, phase)."""
+        view.comm_start_time = time.time()
+        view.communicating = True
+        self.assertFalse(view._consume_line(line))
+        view._update_dcom_communication()
+        return view.status_label.text, view.communicating
+
+    def test_an_ic_on_the_twins_line_is_named(self):
+        """The owner's real iC held to the TWIN line (2026-12-05): its five
+        battle packets are no Twin header; the wait ends, naming it, rather
+        than waiting out its minute ("better to get an error")."""
+        view = self.view()
+        view._on_protocol_select("TWIN")
+        status, waiting = self.end_of_wait(
+            view, "r:E067 s:0007 r:4317 s:0007 r:0B37 s:0007 r:3FF7 s:F5CF r:11F7")
+        self.assertIn("iC", status)
+        self.assertIn("pick IC", status)
+        self.assertFalse(waiting)
+        self.assertEqual(view.dcom_controller.sent[-1], "P\r", "the adapter paused")
+
+    def test_a_twin_on_the_ic_line_is_named(self):
+        """The owner's Twin (BATTLE) held to the IC line (2026-12-05): its
+        header came in, four packets of the iC's five."""
+        view = self.view()
+        view._on_protocol_select("IC")
+        status, waiting = self.end_of_wait(
+            view, "r:C087 s:0017 r:0A47 s:4067 r:2C17 s:0197 r:D1DF s:0E17 t")
+        self.assertIn("Digimon Twin", status)
+        self.assertIn("pick TWIN", status)
+        self.assertFalse(waiting)
+
+    def test_a_short_ic_exchange_is_not_taken_for_a_twin(self):
+        """An iC's exchange broken off after four packets is not a Twin's
+        header (they do not check as one): the wait goes on."""
+        view = self.view()
+        view._on_protocol_select("IC")
+        _status, waiting = self.end_of_wait(
+            view, "r:E067 s:0017 r:4317 s:4067 r:0B37 s:0197 r:3FF7 s:0E17 t")
+        self.assertTrue(waiting)
+        self.assertIsNone(view._wrong_device)
 
     def test_the_header_hands_the_battle_on_with_the_adapter_open(self):
-        """Capture 513's Puppetmon opens: the first turn is armed (a Single
-        until the charge) and the battle screen takes the adapter."""
+        """Capture 513's Puppetmon opens: the adapter is paused for turn 1's
+        charge (2026-12-05: no Single kept ready), the battle screen takes it,
+        and turn 1's deadline runs from the header."""
         from battle import twin_live
         view = self.view()
         view._on_protocol_select("TWIN")
@@ -193,7 +258,9 @@ class ViewTests(unittest.TestCase):
         live = runtime_globals.pvp_battle_data["twin_live"]
         self.assertIsInstance(live, twin_live.TwinLiveBattle)
         self.assertEqual(live.side.theirs["name"], "Puppetmon")
-        self.assertEqual(controller.sent[-1], "IC2-0007\r")
+        self.assertEqual(controller.sent[-1], "P\r")
+        self.assertTrue(live.clocked)
+        self.assertIsNotNone(live.answer_left())
         self.assertFalse(controller.disconnected)
         self.assertIsNone(view.dcom_controller)
         self.assertTrue(runtime_globals.pvp_battle_data["enemy_first"])
