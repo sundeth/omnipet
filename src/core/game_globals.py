@@ -1253,12 +1253,12 @@ def autosave() -> None:
     Automatically saves the game if the autosave interval has passed.
     Will not save if save directory is not accessible.
     """
-    if not _can_access_save_dir():
-        return
-    
     global _last_save_time
     now = time.time()
 
-    if now - _last_save_time >= AUTOSAVE_INTERVAL_SECONDS:
-        save()
-        _last_save_time = now
+    # The time first: this runs every frame, and the check looks at the disk
+    # (1 ms a frame on a PC with an antivirus, most of an idle frame)
+    if now - _last_save_time < AUTOSAVE_INTERVAL_SECONDS or not _can_access_save_dir():
+        return
+    save()
+    _last_save_time = now
