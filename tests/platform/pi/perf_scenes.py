@@ -308,7 +308,7 @@ def load_battle(game, module_name="DM20", area=1):
     """An adventure battle fought by every pet, round after round: the charge
     (mashed), the battle animation, the result."""
     from scenes.scene_battle import SceneBattle
-    from utils.module_utils import get_module
+    get_module = game.rg.game_modules.get      # None for one that is not installed
     module = get_module(module_name) or get_module(game.modules[0])
     press = CHARGE_PRESS.get(getattr(module, "battle_minigame", "Dummy Bar"), "A")
     game.load_note = f"{module.name} area {area}, mashing {press}"

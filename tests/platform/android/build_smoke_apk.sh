@@ -51,6 +51,25 @@ try:
 except Exception as error:
     print("[smoke] modules not copied:", error)
 
+
+def _run_probe():
+    # A script pushed to the app's own external folder (frame_probe.py) runs
+    # inside it before the game starts. The test app only.
+    import os
+    from jnius import autoclass
+    folder = autoclass("org.kivy.android.PythonActivity").mActivity.getExternalFilesDir(None)
+    path = os.path.join(folder.getAbsolutePath(), "probe.py")
+    if os.path.isfile(path):
+        print("[smoke] running", path)
+        with open(path, encoding="utf-8") as handle:
+            exec(compile(handle.read(), path, "exec"), {"__name__": "probe"})
+
+
+try:
+    _run_probe()
+except Exception as error:
+    print("[smoke] probe not run:", error)
+
 SEED
 rm -rf "$D/save" "$D/modules"
 mkdir -p "$D/save" "$D/modules"
@@ -68,6 +87,8 @@ sed -e 's/^package.name = .*/package.name = omnipetsmoketest/' \
     "$SRC/buildozer.spec" > "$D/buildozer.spec"
 grep -q '^package.name = omnipetsmoketest$' "$D/buildozer.spec" || { echo "package name not set"; exit 1; }
 find "$D" -path "$D/.buildozer" -prune -o -name '*.pyc' -type f -print0 | xargs -0 rm -f
+rsync -a --delete "$SRC/build/p4a_recipes/" "$D/p4a_recipes/"
+bash "$D/p4a_recipes/refresh.sh" "$D"
 rm -f "$D"/bin/*.apk
 cd "$D"
 echo "[smoke-apk] buildozer android debug (long: about 10-30 min)"

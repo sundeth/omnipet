@@ -73,6 +73,9 @@ wsl bash -c "cp $WSLProjectRoot/main_android.py $WSLBuildDir/main.py"
 wsl bash -c "rsync -avu --delete $WSLProjectRoot/android_src/ $WSLBuildDir/android_src/"
 wsl bash -c "python3 $WSLProjectRoot/build/prepare_android_manifest.py $WSLBuildDir/android_src"
 wsl bash -c "cp $WSLProjectRoot/buildozer.spec $WSLBuildDir/"
+# pygame's own recipe (NEON blitters); its cached build goes when it predates it
+wsl bash -c "rsync -a --delete $WSLProjectRoot/build/p4a_recipes/ $WSLBuildDir/p4a_recipes/ && bash $WSLBuildDir/p4a_recipes/refresh.sh $WSLBuildDir"
+if ($LASTEXITCODE -ne 0) { throw "p4a recipes were not copied." }
 
 # Clean caches
 Write-Host "[3/4] Cleaning Python bytecode cache..." -ForegroundColor Yellow

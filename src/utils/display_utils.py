@@ -100,8 +100,13 @@ def _rebuild_render_surface():
     """
     cfg = game_globals.configuration
     runtime_globals.update_resolution_constants(cfg.screen_width, cfg.screen_height)
-    display = pygame.display.get_surface()
     internal = (cfg.screen_width, cfg.screen_height)
+    if runtime_globals.IS_ANDROID:
+        # The phone's display is the canvas itself, enlarged by the GPU
+        from utils import android_display
+        if android_display.gpu_scaled:
+            android_display.open_canvas(internal)
+    display = pygame.display.get_surface()
     if display is not None and display.get_size() == internal:
         runtime_globals.render_surface = display
     else:
@@ -226,6 +231,8 @@ def apply_render_multiplier(multiplier):
         # recomputed -- deriving it from the window here would make 2x
         # *smaller* than 1x.  It is also already a large surface, so the
         # multiplier is held to what the screen's own pixels can justify.
+        # The window's size, not the display surface's: that is the canvas.
+        win_w, win_h = cfg.window_width, cfg.window_height
         bw, bh = cfg.base_resolution_width, cfg.base_resolution_height
         while cfg.resolution_multiplyer > 1 and (
                 bw * cfg.resolution_multiplyer > win_w

@@ -110,14 +110,6 @@ def main():
     # Initialize pygame
     pygame.init()
 
-    # Use fullscreen with device/native resolution on Android
-    try:
-        screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-    except Exception:
-        screen = pygame.display.set_mode((800, 480))
-
-    pygame.display.set_caption("Omnipet")
-
     try:
         # Import and configure Android environment BEFORE any other game imports
         from core import runtime_globals
@@ -127,12 +119,15 @@ def main():
         from core import game_globals
         game_globals.showClock = False
 
-        # Update runtime resolution based on actual device screen size
-        width, height = screen.get_size()
+        # The size of what Android really gave the game, which SDL's own
+        # window can disagree with (utils.android_display)
+        from utils import android_display
+        width, height = android_display.open_window()
+        pygame.display.set_caption("Omnipet")
 
-        # Run the game at half the native resolution for performance, then upscale
-        game_width  = (width  // 2) & ~1
-        game_height = (height // 2) & ~1
+        # Run the game at half the native resolution for performance; the GPU
+        # enlarges it
+        game_width, game_height = android_display.canvas_size((width, height))
 
         # The configuration is the engine's authority on the render
         # resolution everywhere else, so record what was actually chosen here.
@@ -153,12 +148,16 @@ def main():
         # Update runtime globals to use the game's internal resolution (half)
         runtime_globals.update_resolution_constants(game_width, game_height)
 
-        # Create an offscreen surface at game resolution to render into.
-        # Published as runtime_globals.render_surface so a live render-res
+        # The surface to render into, at the game's resolution: the display
+        # itself, or an offscreen one enlarged in software where the device
+        # has no GPU scaling. Published as runtime_globals.render_surface so a live render-res
         # change (display_utils.apply_render_multiplier rebuilds the canvas)
         # is picked up by the loop below -- otherwise the game keeps drawing
         # into this stale-size surface and only fills part of the screen.
-        offscreen = pygame.Surface((game_width, game_height))
+        if android_display.open_canvas((game_width, game_height)):
+            offscreen = pygame.display.get_surface()
+        else:
+            offscreen = pygame.Surface((game_width, game_height))
         runtime_globals.render_surface = offscreen
 
         from services import android_progress
@@ -184,6 +183,10 @@ def main():
             "APP_WILLENTERFOREGROUND", "APP_DIDENTERFOREGROUND",
             "WINDOWRESTORED", "WINDOWSHOWN")
         APP_TERMINATING = getattr(pygame, "APP_TERMINATING", None)
+        # SDL lost the GL context (some devices drop it in the background) and
+        # with it the texture the canvas is shown through
+        RENDER_DEVICE_RESET = getattr(pygame, "RENDER_DEVICE_RESET", 0x2001)
+        display_lost = False
 
         # Main game loop
         clock = pygame.time.Clock()
@@ -215,6 +218,24 @@ def main():
                 traceback.print_exc()
             frame_failed = True
             last_frame_error = sys.exc_info()[1]
+
+        WINDOW_CHECK_MS = 500
+        last_window_check = 0
+
+        def _reopen_display():
+            """A new display at the canvas's size, after SDL lost its own."""
+            try:
+                was_display = runtime_globals.render_surface is pygame.display.get_surface()
+                android_display.open_canvas(runtime_globals.render_surface.get_size())
+                if was_display:
+                    # The canvas was the old display: the new one, or its own
+                    # surface when the device no longer scales
+                    from utils import display_utils
+                    runtime_globals.render_surface = None
+                    display_utils.ensure_render_surface_matches()
+                print("[main_android] display re-acquired")
+            except Exception as disp_exc:
+                print(f"[main_android] display re-acquire failed: {disp_exc}")
 
         # Set from the JVM UI thread by the lifecycle callbacks below.
         _lifecycle = {"pause": False, "resume": False}
@@ -292,6 +313,9 @@ def main():
                 if event.type in FOREGROUND_EVENTS:
                     _leave_background()
                     continue
+                if event.type == RENDER_DEVICE_RESET:
+                    display_lost = True
+                    continue
                 if event.type == pygame.QUIT:
                     running = False
                 elif APP_TERMINATING is not None and event.type == APP_TERMINATING:
@@ -332,6 +356,15 @@ def main():
                     print(f"[main_android] periodic save() failed: {save_exc}")
                 last_periodic_save = now
 
+            # The surface can change size at any time (system bars, a
+            # keyboard, a fold): SDL's window has to follow it.
+            if now - last_window_check >= WINDOW_CHECK_MS:
+                last_window_check = now
+                android_display.match_window()
+            if display_lost:
+                display_lost = False
+                _reopen_display()
+
             # Render the game into the internal canvas.  Read it from
             # runtime_globals each frame: a live Render Res change replaces
             # the canvas with one at the new internal resolution.
@@ -341,20 +374,7 @@ def main():
 
             try:
                 game.draw(canvas, clock)
-                sw, sh = screen.get_size()
-                if sw <= 0 or sh <= 0:
-                    raise pygame.error(f"zero-size window surface ({sw}x{sh})")
-                # When the canvas IS the window surface (a render
-                # resolution equal to the device's), the frame is already
-                # where it has to be -- filling or blitting here would erase
-                # what was just drawn.
-                if canvas is not screen:
-                    screen.fill((0, 0, 0))
-                    if canvas.get_size() != (sw, sh):
-                        pygame.transform.scale(canvas, (sw, sh), screen)
-                    else:
-                        screen.blit(canvas, (0, 0))
-                pygame.display.flip()
+                android_display.present(canvas)
                 present_failures = 0
             except pygame.error as draw_exc:
                 # SDL's window surface went away without a lifecycle event we
@@ -365,18 +385,7 @@ def main():
                     print(f"[main_android] frame present failed: {draw_exc}")
                 if present_failures >= PRESENT_FAILURES_BEFORE_REACQUIRE:
                     present_failures = 0
-                    try:
-                        canvas_was_display = runtime_globals.render_surface is screen
-                        screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-                        if canvas_was_display:
-                            # The canvas aliased the old window surface --
-                            # rebuild it against the new display.
-                            from utils import display_utils
-                            display_utils._rebuild_render_surface()
-                        print(f"[main_android] display re-acquired at "
-                              f"{screen.get_size()}")
-                    except Exception as disp_exc:
-                        print(f"[main_android] display re-acquire failed: {disp_exc}")
+                    _reopen_display()
             except Exception:
                 _frame_error("draw")
 
@@ -392,6 +401,8 @@ def main():
 
     except Exception as e:
         # Show error screen with crash info + diagnostic data for debugging
+        # at the device's own resolution, whatever the canvas was
+        screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         font = pygame.font.Font(None, 32)
 
         tb_text = traceback.format_exc()

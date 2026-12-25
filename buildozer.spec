@@ -27,6 +27,8 @@ p4a.bootstrap = sdl2
 
 # Use local stable python-for-android from working project
 p4a.source_dir = /home/anderporto/python-for-android
+# pygame with its NEON blitters (build/p4a_recipes)
+p4a.local_recipes = ./p4a_recipes
 
 orientation = landscape
 fullscreen = 1

@@ -65,3 +65,6 @@ CHANGELOG* text eol=lf
 # Buildozer/Android files
 buildozer.spec text eol=lf
 *.spec text eol=lf
+
+# WSL runs these
+build/p4a_recipes/** text eol=lf

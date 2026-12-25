@@ -411,7 +411,7 @@ class Game:
 
     def _party(self, party):
         from models.game_pet import GamePet
-        from utils.module_utils import get_module
+        get_module = self.rg.game_modules.get      # None for one that is not installed
         gg = self.gg
         gg.pet_list = []
         wanted = list(party)
