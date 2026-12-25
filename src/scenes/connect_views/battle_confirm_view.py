@@ -9,13 +9,8 @@ presses START, the host fights the battle and sends the result, and both
 open the PvP battle scene on it. Cancel (or the opponent leaving) ends it.
 """
 from ui.ui_manager import UIManager
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.background import Background
-from ui.components.label import Label
-from ui.components.text_panel import TextPanel
-from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
+from scenes.connect_views import Line
 from utils.scene_utils import change_scene
 
 
@@ -69,45 +64,13 @@ class BattleConfirmView:
         elif link is not None:
             link.close()
 
-        self.background = None
-        self.title_scene = None
-        self.info_panel = None
-        self.status_label = None
-        self.start_button = None
-        self.cancel_button = None
+        # What the screen reads (battle_views.link_net_views.VersusScreen):
+        # the teams, the session's state, whether START is offered
+        self.info_panel = Line(self._info_text())
+        self.status_label = Line()
+        self.start_button = Line("START")
+        self.cancel_button = Line("CANCEL")
         self._shown_state = None
-
-        self._setup_ui()
-
-    def _setup_ui(self):
-        ui_width = ui_height = BASE_RESOLUTION
-
-        self.background = Background(ui_width, ui_height)
-        self.background.set_regions([(0, ui_height, "black")])
-        self.ui_manager.add_component(self.background)
-
-        self.title_scene = TitleScene(
-            0, 9, "ONLINE BATTLE" if self.connection_mode == "discord" else "WIFI BATTLE")
-        self.ui_manager.add_component(self.title_scene)
-
-        self.info_panel = TextPanel(20, 45, ui_width - 40, 95, self._info_text())
-        self.ui_manager.add_component(self.info_panel)
-
-        self.status_label = Label(20, 148, "", is_title=False)
-        self.ui_manager.add_component(self.status_label)
-
-        btn_y, btn_w, btn_h, gap = 180, 80, 30, 20
-        self.start_button = Button(
-            (BASE_RESOLUTION // 2) - btn_w - (gap // 2), btn_y, btn_w, btn_h,
-            "START", self._on_start
-        )
-        self.ui_manager.add_component(self.start_button)
-
-        self.cancel_button = Button(
-            (BASE_RESOLUTION // 2) + (gap // 2), btn_y, btn_w, btn_h,
-            "CANCEL", self._on_cancel
-        )
-        self.ui_manager.add_component(self.cancel_button)
 
         self._refresh()
         runtime_globals.game_console.log(
@@ -189,24 +152,12 @@ class BattleConfirmView:
         pass
 
     def handle_event(self, event):
-        if not isinstance(event, tuple) or len(event) != 2:
-            return
-        event_type, _event_data = event
-        if event_type == "B":
-            self._on_cancel()
-            return True
-        if event_type in ("A", "START"):
-            self._on_start()
-            return True
+        """Nothing: its screen takes the input (link_core.CoreScreen passes
+        presses to a core only while its charge minigame runs, and this one
+        has none)."""
+        return False
 
     def cleanup(self):
         if self.session is not None and not self._started:
             self.session.cancel()
-        components = [
-            self.background, self.title_scene, self.info_panel, self.status_label,
-            self.start_button, self.cancel_button,
-        ]
-        for comp in components:
-            if comp and comp in self.ui_manager.components:
-                self.ui_manager.remove_component(comp)
         runtime_globals.game_console.log("[BattleConfirmView] Cleanup complete")

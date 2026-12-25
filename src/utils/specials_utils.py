@@ -1,38 +1,27 @@
 """
-The Battle scene's Specials hub: what each party module offers.
+What a party module offers beside its battles: today, the Digimon Twin's
+Event Communication (Battle > LINK > EVENT) and the name a module gives its
+codes.
 
-A module's specials, in the order the hub lists them:
-
-* ``shop``      each open shop.json shop (utils.currency_utils), with the
-                shop's own icon from the module's ``icons/`` folder;
-* ``password``  its codes.json codes, under the module's own name for them
-                (codes.json ``title``: PEN20's are its Copymon) and icon
-                (``icon``), else "Password".
-* ``minigames`` a Digivice iC module's own minigames (the IC wire's): it
-                opens the training scene's Bonus list. Its icon is the
-                module's ``icons/minigames.png``. Offered only while one of
-                the pets that would play is an iC Digimon (the training
-                scene's BONUS button follows the same rule).
+* ``event``     the Event Communication (module.json ``event_communication``),
+                offered while one of the module's pets is in the party;
+                ``data["mode"]`` is how it links (utils.event_communication.mode):
+                with a serial adapter plugged in, one pet with a real Twin; else
+                two or more of them together; one pet and no adapter shows it
+                disabled (``enabled`` False, ``description`` says why).
 
 Only the modules of the current party's pets are listed, each once, in party
-order, and only when it offers something. Another kind of special (the
-Digimon Twin's Event Communications, the Accel's features) is one more block
-in `module_specials` and one more branch in `SpecialsView._open`.
+order, and only when they offer something.
+
+The Specials hub that listed shops, passwords and the iC's minigames here was
+removed on 2026-11-21 (the Shop, the Library's Secrets and the Training
+scene took them over); its entries and icons went on 2026-11-24.
 """
 
-import os
 from dataclasses import dataclass, field
 
-from battle.ic_attacks import is_ic_module, is_ic_native
 from core import game_globals, runtime_globals
-from utils import currency_utils
-from utils.pet_utils import get_training_targets
-
-#: The icon a special uses when its module names none.
-GENERIC_ICONS = {
-    "shop": os.path.join("assets", "ui", "Specials_Shop_1.png"),
-    "password": os.path.join("assets", "ui", "Specials_Password_1.png"),
-}
+from utils import event_communication
 
 
 @dataclass
@@ -41,18 +30,10 @@ class Special:
     module: object
     title: str
     description: str
-    icon_path: str
     data: dict = field(default_factory=dict)
-
-
-def _module_icon(module, name, kind):
-    """The module's ``icons/<name>.png``, else the kind's generic icon."""
-    if name:
-        file_name = name if name.lower().endswith(".png") else name + ".png"
-        path = os.path.join(module.folder_path, "icons", file_name)
-        if os.path.exists(path):
-            return path
-    return GENERIC_ICONS.get(kind, "")
+    #: False shows the tile greyed and refuses it (an Event with nothing to
+    #: link with).
+    enabled: bool = True
 
 
 def password_title(module) -> str:
@@ -60,36 +41,20 @@ def password_title(module) -> str:
     return (getattr(module, "passwords_title", "") or "").strip() or "Password"
 
 
-def ic_players() -> list:
-    """The pets that would play the iC's minigames: the training targets
-    (the selected pets, or the party, that can train) that are iC Digimon --
-    as scenes.scene_training.bonus_targets. A non-iC Digimon selected, with
-    an iC one elsewhere in the party, could play none of them."""
-    return [pet for pet in get_training_targets() if is_ic_native(pet)]
-
-
 def module_specials(module) -> list:
-    """Everything *module* offers in the hub, in the order it is listed."""
+    """Everything *module* offers, in the order it is listed."""
     if module is None:
         return []
     specials = []
-    for shop in currency_utils.available_shops(module):
-        count = len(currency_utils.shop_stock(module, shop))
+    mode = event_communication.mode(game_globals.pet_list, module)
+    if mode != event_communication.NONE:
+        description = {
+            event_communication.SERIAL: "Event Communication with a real device.",
+            event_communication.LOCAL: "Event Communication among its Digimon.",
+        }.get(mode, "Needs a second Digimon or a connected adapter.")
         specials.append(Special(
-            "shop", module, shop.get("name", ""),
-            f"{count} item{'s' if count != 1 else ''} for {shop.get('currency', '')}.",
-            _module_icon(module, shop.get("icon"), "shop"), {"shop": shop}))
-    if module.has_passwords():
-        title = password_title(module)
-        description = ("Enter a password." if title == "Password"
-                       else f"Enter a {title} code.")
-        specials.append(Special(
-            "password", module, title, description,
-            _module_icon(module, getattr(module, "passwords_icon", ""), "password")))
-    if is_ic_module(module) and ic_players():
-        specials.append(Special(
-            "minigames", module, "Minigames", "Play the iC's own minigames.",
-            _module_icon(module, "minigames", "minigames")))
+            "event", module, "Event", description,
+            {"mode": mode}, enabled=mode != event_communication.OFFLINE))
     return specials
 
 
@@ -108,7 +73,3 @@ def party_specials() -> list:
         if specials:
             entries.append((module, specials))
     return entries
-
-
-def any_party_specials() -> bool:
-    return bool(party_specials())

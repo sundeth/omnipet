@@ -74,6 +74,29 @@ def remove_from_inventory(item_id, amount=1):
         if shop_items[item_id] <= 0:
             del shop_items[item_id]
 
+def expire_midnight_items(today=None):
+    """At the first check of a new day, the items that last the day
+    (item.json ``expires_at_midnight``: the Twin's special foods) leave the
+    inventory. A clock set back removes nothing. Returns the ids removed."""
+    import datetime
+    today = (today or datetime.date.today()).isoformat()
+    last = getattr(game_globals, "items_day", None)
+    if last == today:
+        return []
+    game_globals.items_day = today
+    if not last or last > today:
+        return []
+    expired = []
+    for module in runtime_globals.game_modules.values():
+        for item in getattr(module, "items", None) or []:
+            if getattr(item, "expires_at_midnight", False) and item.id in game_globals.inventory:
+                del game_globals.inventory[item.id]
+                expired.append(item.id)
+    if expired:
+        runtime_globals.game_console.log(f"[Inventory] Gone at midnight: {', '.join(expired)}")
+    return expired
+
+
 def get_item_by_id(item_id):
     """
     Gets an item object by item ID across all modules.

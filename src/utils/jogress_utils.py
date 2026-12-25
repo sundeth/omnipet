@@ -169,7 +169,7 @@ def matches_partner(evo: dict, owner, partner) -> bool:
     if not name:
         return False
     # A pet of another module on the same protocol (can_pair) answers a
-    # named route by name and version too: DMRV's WarGreymon (Anime) names
+    # named route by name and version too: DMVR's WarGreymon (Anime) names
     # the DM20's MetalGarurumon (Anime) v9 ("the connection data is entirely
     # identical to the DM20", humulos).
     partner_name = getattr(partner, "name", "") or ""

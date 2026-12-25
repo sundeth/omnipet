@@ -21,7 +21,7 @@ if os.path.join(ROOT, "src") not in sys.path:
 import requests  # noqa: E402
 
 from core import runtime_globals  # noqa: E402
-from scenes.scene_connect import DiscordModule  # noqa: E402
+from services.discord_service import DiscordModule  # noqa: E402
 
 
 class Answer:

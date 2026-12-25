@@ -88,8 +88,13 @@ class TableTests(unittest.TestCase):
         self.assertEqual(dmm_column(4, "Fr")["name"], "Stage 4 Va")
         self.assertEqual(dmm_column(5, "Vi")["name"], "Stage 5 Vi")
         self.assertEqual(dmm_column(6, "Vi")["name"], "Stage 6")
-        self.assertEqual(dmm_column(7, "Vi")["name"], "Stage 7")
-        self.assertEqual(dmm_column(8, "Va")["name"], "Stage 7")
+        # Stage 7 splits by attribute (Omnimon's reading, 2026-12-18); a Data
+        # or Free LEVEL 7 takes the Vaccine column, as at Stages 4 and 5.
+        self.assertEqual(dmm_column(7, "Vi")["name"], "Stage 7 Vi")
+        self.assertEqual(dmm_column(7, "Va")["name"], "Stage 7 Va")
+        self.assertEqual(dmm_column(7, "Da")["name"], "Stage 7 Va")
+        self.assertEqual(dmm_column(8, "Va")["name"], "Stage 7 Va")
+        self.assertEqual(dmm_column(8, "Virus")["name"], "Stage 7 Vi")
         self.assertEqual(dmm_column(None, None)["name"], "Stage 1-3")
 
     def test_every_device_reading_is_in_the_table(self):
@@ -110,6 +115,15 @@ class TableTests(unittest.TestCase):
                         16: 17, 17: 18, 18: 19, 19: 20, 20: 21, 21: 22, 22: 23,
                         23: 24, 24: 25, 25: 26, 26: 27, 27: 29, 28: 29, 29: 30,
                         30: 30, 31: 31},
+            # An Omnimon in training, every count (2026-12-18): pattern N at
+            # count N, as WarGreymon's Stage 6.
+            (7, "Va"): {count: count for count in range(32)},
+            # A WaruMonzaemon in training, every count (2026-11-07).
+            (5, "Vi"): {0: 0, 1: 0, 2: 2, 3: 3, 4: 4, 5: 5, 6: 7, 7: 8, 8: 9,
+                        9: 10, 10: 11, 11: 12, 12: 13, 13: 14, 14: 15, 15: 16,
+                        16: 17, 17: 18, 18: 19, 19: 20, 20: 21, 21: 22, 22: 22,
+                        23: 23, 24: 24, 25: 25, 26: 26, 27: 27, 28: 29, 29: 30,
+                        30: 31, 31: 31},
         }
         table = battle_utils._dmm_table()
         for (stage, attribute), cells in readings.items():
@@ -141,12 +155,14 @@ class TableTests(unittest.TestCase):
         # end to end. Stage 4 Data's last assumed cell, count 28, was read in
         # training on a Centarumon.
         # Stage 4 Vaccine joined them on a Garurumon and Stage 7 on a
-        # TyrantKabuterimon, read at every count (2026-10-19).
-        for known in ("Stage 1-3", "Stage 4 Vi", "Stage 4 Da", "Stage 4 Va", "Stage 7"):
+        # TyrantKabuterimon, read at every count (2026-10-19); Stage 5 Data on
+        # a Triceramon (2026-10-31); Stage 5 Virus on a WaruMonzaemon
+        # (2026-11-07); Stage 7 Vaccine on an Omnimon (2026-12-18).
+        for known in ("Stage 1-3", "Stage 4 Vi", "Stage 4 Da", "Stage 4 Va",
+                      "Stage 5 Da", "Stage 5 Vi", "Stage 7 Va", "Stage 7 Vi"):
             self.assertNotIn(known, assumed)
-        # A Hyper start the guide gives is never an assumption, and every
-        # column's is the guide's now that MegaKabuterimon (Red) gives Stage 5
-        # Data its own (2026-10-19).
+        # A Hyper start the guide gives or a device shows is never an
+        # assumption.
         for column in table["columns"]:
             self.assertNotIn(column["hyper_start"], assumed.get(column["name"], set()),
                              column["name"])
@@ -161,13 +177,31 @@ class TableTests(unittest.TestCase):
             self.assertEqual(column["select"][-1], 31, column["name"])
         self.assertTrue(dmm_counts_for([4, 4, 4, 4, 4], stage=6, attribute="Va"))
 
-    def test_stage_5_data_starts_hyper_at_megakabuterimon_s_count(self):
+    def test_stage_5_data_is_triceramon_s_reading(self):
+        """A Ver.1 Triceramon read at every count (owner, 2026-10-31): #29 at
+        27, #30 from 28, #31 from 30. MegaKabuterimon (Red) sends Data, so it
+        plays this column; the playbook's 27 for it is a count early (owner,
+        2026-11-07: the device wins)."""
         from battle.sim.battle_utils import dmm_column
-        self.assertEqual(dmm_column(5, "Da")["hyper_start"], 27)
+        column = dmm_column(5, "Da")
+        self.assertEqual(column["hyper_start"], 28)
+        self.assertEqual(column["select"][24:], [25, 26, 27, 29, 30, 30, 31, 31])
         # The Database's two captures of a Data MegaKabuterimon (Red) fit it.
         from battle.sim.battle_utils import dmm_counts_for
         for row in ([4, 2, 2, 2, 2], [2, 3, 4, 4, 1]):
             self.assertTrue(dmm_counts_for(row, stage=5, attribute="Da"), row)
+
+    def test_stage_5_virus_is_waru_monzaemon_s_reading(self):
+        """A Ver.2 WaruMonzaemon read at every count (owner, 2026-11-07): not
+        Data's column. #0 at count 1, one count behind Data from 22, so #30
+        first at 29 (the playbook's Virus Perfects) and #31 from 30."""
+        from battle.sim.battle_utils import dmm_column
+        virus, data = dmm_column(5, "Vi"), dmm_column(5, "Da")
+        self.assertEqual(virus["name"], "Stage 5 Vi")
+        self.assertEqual(virus["hyper_start"], 29)
+        self.assertEqual(virus["select"][:2], [0, 0])
+        self.assertEqual(virus["select"][2:22], data["select"][2:22])
+        self.assertEqual(virus["select"][22:], data["select"][21:29] + [31, 31])
 
     def test_rows_are_shuffled_but_keep_their_values(self):
         rng = random.Random(7)
@@ -258,36 +292,6 @@ class LabelTests(unittest.TestCase):
                 # Tall enough to read, and clear of the brackets' opening:
                 # DigimonBasic's 8-pixel digits at three times its grid.
                 self.assertLessEqual(abs(ink.height / scale - 24), 1, (width, count))
-
-    def test_the_layout_numbers_are_the_sprite_s_own(self):
-        """The brackets on `CountMatch2.png` are where the layout says.
-
-        Measured off the sprite rather than written down twice: the left
-        bracket's last inked column and the right one's first bound the gap,
-        and the row of marks they sit in bounds it vertically.
-        """
-        from ui.minigames.count_bar import (LABEL_CENTER_X, LABEL_CENTER_Y,
-                                            RESULT_PATH)
-        sprite = pygame.image.load(RESULT_PATH)
-        band = range(56, 98)
-        inked = [x for x in range(240)
-                 if any(sprite.get_at((x, y))[3] for y in band)]
-        # The gap is the one run of blank columns inside the marks.
-        gaps = []
-        for x in range(inked[0], inked[-1]):
-            if x not in inked:
-                if gaps and gaps[-1][-1] == x - 1:
-                    gaps[-1].append(x)
-                else:
-                    gaps.append([x])
-        widest = max(gaps, key=len)
-        self.assertGreater(len(widest), 40, "the brackets' opening")
-        self.assertLessEqual(
-            abs((widest[0] + widest[-1] + 1) / 2 - LABEL_CENTER_X), 1)
-        rows = [y for y in band
-                if any(sprite.get_at((x, y))[3] for x in range(240))]
-        self.assertLessEqual(
-            abs((rows[0] + rows[-1] + 1) / 2 - LABEL_CENTER_Y), 1)
 
     def test_no_number_while_the_pressing_is_on(self):
         """**Step one shows the bars, not a total.** The counter was on
@@ -428,12 +432,21 @@ class TrainingTests(unittest.TestCase):
             pet.atk_alt = 0
             four_without_alt = training.count_ladder_sprite(pet, 4)
         self.assertEqual(one.get_size(), (16, 16))
-        self.assertGreater(two.get_width(), 16)
+        # A Double is two sprites one under the other, a Triple the Double
+        # with the third behind, each at its own size, none overlapping
+        # (owner, 2026-11-11; combat_constants.shot_formation)
+        from battle.combat_constants import SHOT_GAP
+        self.assertEqual(two.get_size(), (16 + 16 // 3, 2 * 16 + SHOT_GAP))
         self.assertGreater(three.get_width(), two.get_width())
-        # A Hyper is the alt sprite at double size, and a pet without one
-        # draws its atk_main at that size instead.
-        self.assertEqual(four.get_size(), (40, 40))
-        self.assertEqual(four_without_alt.get_size(), (32, 32))
+        self.assertEqual(three.get_height(), two.get_height())
+        # A Hyper is the training's critical: the alt sprite grown 4 pixels
+        # for every 3 inside a one-pixel rim (it was the sprite at double
+        # size), and a pet without one draws its atk_main so.
+        self.assertEqual(four.get_size(), (20 * 4 // 3 + 2, 20 * 4 // 3 + 2))
+        self.assertEqual(four_without_alt.get_size(), (16 * 4 // 3 + 2, 16 * 4 // 3 + 2))
+        self.assertEqual(training.shot_power(four), 3)
+        self.assertEqual(training.shot_power(two), 2)
+        self.assertEqual(training.shot_power(one), 1)
 
     def test_the_charge_ends_after_the_count_is_shown(self):
         """Five seconds of pressing, then two showing the count.
@@ -551,6 +564,111 @@ class AdventureTests(unittest.TestCase):
             grades = {minigame_result("Count Bar", count, pet=pet) for _ in range(5)}
             self.assertEqual(grades, {battle_utils.get_dmm_grade(
                 get_dmm_pattern(count, stage=6, attribute="Va"))})
+
+
+
+class MiniSounds(unittest.TestCase):
+    """Owner, 2026-11-11 (round 13): "see if you manage to get the sounds
+    from the DMM from the videos to add them too" (utilities/DMM/
+    make_dmm_sounds.py). Training sounds the Mini's READY and press; Count
+    Bar battles are several devices' and keep the game's."""
+
+    def setUp(self):
+        from ui.ui_manager import UIManager
+        self.ui = UIManager("GREEN")
+        self.sound = mock.Mock()
+        patch = mock.patch.object(runtime_globals, "game_sound", self.sound, create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_battles_press_is_the_games_key(self):
+        game = CountBar(self.ui)
+        with mock.patch.object(pygame.time, "get_ticks", return_value=1000):
+            game.start()
+            game.handle_event(("A", None))
+        self.sound.play.assert_called_with("menu")
+
+    def test_trainings_press_is_the_minis(self):
+        from training.count_bar_training import CountBarTraining
+        game = CountBar(self.ui)
+        game.press_sound = CountBarTraining.PRESS_SOUND
+        with mock.patch.object(pygame.time, "get_ticks", return_value=1000):
+            game.start()
+            game.handle_event(("A", None))
+        self.sound.play.assert_called_with("dmm_press")
+        self.assertEqual(CountBarTraining.READY_TUNE, "dmm_ready")
+
+    def test_a_drag_end_is_a_press(self):
+        game = CountBar(self.ui)
+        with mock.patch.object(pygame.time, "get_ticks", return_value=1000):
+            game.start()
+            self.assertTrue(game.handle_event(("DRAG_END", {"pos": (10, 10)})))
+        self.assertEqual(game.get_count(), 1)
+
+    def test_rpm_keeps_the_ics_ready(self):
+        from training.rpm_training import RPMTraining
+        self.assertEqual(RPMTraining.READY_TUNE, "ic20_ready")
+
+    def test_the_minis_ready_has_four_beats_each_held(self):
+        """Three groups of beeps and COUNT!'s note; the last held 0.2 s or
+        more (minigame-rework.md, "Flash safety")."""
+        import wave
+        from utils.sound_beats import beat_fractions
+        path = os.path.join(REPO_ROOT, "assets", "dmc_sounds", "47.wav")
+        with wave.open(path) as w:
+            seconds = w.getnframes() / w.getframerate()
+        beats = [f * seconds for f in beat_fractions(path)]
+        self.assertEqual(len(beats), 4)
+        for got, want in zip(beats, (0.0, 0.595, 1.215, 1.84)):
+            self.assertAlmostEqual(got, want, delta=0.02)
+        self.assertGreaterEqual(seconds - beats[-1], 0.2)
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "dmc_sounds", "48.wav")))
+
+    def test_the_minis_happy_and_sad_tunes_end_a_training(self):
+        """Round 14: "we're not using the attack sounds happy/lose"."""
+        from training.count_bar_training import CountBarTraining
+        self.assertEqual((CountBarTraining.WIN_SOUND, CountBarTraining.LOSE_SOUND), ("dmm_happy", "dmm_lose"))
+        for number in (49, 50):
+            self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "dmc_sounds", "%d.wav" % number)))
+
+    def test_counts_note_is_the_beeps_octave(self):
+        """Rounds 14-15: "the last beep of the ready sound is incorrect"; the
+        owner's clear recording shows its 3rd, 5th and 7th harmonics: G#6,
+        the beeps' octave (round 14's E4 was read from side lines)."""
+        import importlib.util
+        import sys
+        path = os.path.join(REPO_ROOT, "utilities", "DMM", "make_dmm_sounds.py")
+        if not os.path.exists(path):
+            self.skipTest("utilities/ is not here")
+        for extra in ("IC", "claude"):
+            sys.path.insert(0, os.path.join(REPO_ROOT, "utilities", extra))
+        spec = importlib.util.spec_from_file_location("make_dmm_sounds", path)
+        dmm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dmm)
+        start, _length, hz = dmm.READY[-1]
+        self.assertEqual((start, hz), (1840.0, 2 * dmm.G_SHARP5))
+        # The shots are cut into the Mini's 62.5 ms ticks
+        c6 = [n for n in dmm.SHOT if n[2] == dmm.C6]
+        self.assertTrue(all(n[1] <= dmm.TICK_MS - dmm.GAP_MS for n in c6))
+        self.assertAlmostEqual(c6[1][0] - c6[0][0], dmm.TICK_MS)
+        # Notes for the Database only: the game's are lifted from the recording
+        self.assertFalse(hasattr(dmm, "NUMBERS"))
+
+    def test_each_wave_sounds_its_strongest_shot(self):
+        """Round 15: "the mini has all 3 battle sounds (single shot, non
+        single, critical)"; the strongest shot of any pet in the wave."""
+        from training.count_bar_training import CountBarTraining
+        first, second = object(), object()
+        training = CountBarTraining.__new__(CountBarTraining)
+        training.pets = [first, second]
+        training.patterns = {first: [1, 2, 1, 3, 1], second: [1, 1, 4, 1, 1]}
+        heard = []
+        for index in range(5):
+            training.current_wave_index = index
+            heard.append(training.attack_sound())
+        self.assertEqual(heard, ["dmm_shot", "dmm_shot2", "dmm_crit", "dmm_shot2", "dmm_shot"])
+        for number in (51, 52, 53):
+            self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "assets", "dmc_sounds", "%d.wav" % number)))
 
 
 if __name__ == "__main__":

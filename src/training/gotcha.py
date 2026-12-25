@@ -22,6 +22,10 @@ with each key's chirp. The sprites are in
   that a turn picks its speed at random, among those three -- the film
   shows no order, one turn kept its speed, and none of its eight turns
   went back to the opening speed. A new stage keeps the speed (seen once).
+* Stage 3 changes speed more often (owner, 2026-11-06; no film reached
+  it): a turn there always takes another speed, and he may change speed
+  mid-walk too, after any step. **Inferred:** how often --
+  STAGE3_SHIFT_CHANCE a step, about once a crossing of the screen.
 * A -- or a click or a tap anywhere -- drops the trap: a row lower every
   FALL_ROW_MS while Chuumon walks on under it. When its bottom reaches
   row 15, just over his head, he stops. Under it -- his left column 7-9,
@@ -41,14 +45,25 @@ with each key's chirp. The sprites are in
   result is the stages cleared: none BAD, one GOOD, two GREAT, three
   EXCELLENT, paying 0, 10, 30 or 50 P (the film's 0P GET! and 10P GET!).
   Clearing all three is the success that raises Reliability.
+
+The play screen (UI rework, 2026-11-08): a beam across the LCD's top, the
+trap hanging from it on its rope (swaying a little while it waits), a tiled
+floor. Chuumon waddles a hop a step, turns in a puff of dust; the speed
+arrows slide in from the edges and nudge. The trap stretches as it falls
+row by row; landing on Chuumon it squashes, kicks up dust, shakes the
+screen and stars circle over it, then it is hauled back up; a miss stops it
+short while Chuumon laughs. Your Digimon's defeat stands on its shadow,
+sweating. Lamps: the stages top left, the stage's catches under the LCD.
 """
+import math
 import random
 
 import pygame
 
 from core import runtime_globals
 from models.animation import PetFrame
-from training.ic_minigame import IC20Minigame, LCD, PET_DOTS
+from training.ic_minigame import (DOT, LCD, LCD_X, LCD_Y, PET_DOTS, WHITE, YELLOW, IC20Minigame,
+                                  ease_out, hop)
 
 #: The trap: 16 dots wide from TRAP_COL and TRAP_ROWS tall, placed by its
 #: bottom row -- hanging, where the catch is decided, and landed.
@@ -66,6 +81,11 @@ CATCH_RANGE = 1
 #: turn's pick.
 OPENING_SPEED = (280, 0)
 SPEEDS = ((360, 0), (250, 1), (125, 2))
+#: The stage (0-based) that changes speed more often, and the chance a step
+#: there takes another speed mid-walk (an inference: 1 in 12, so about once
+#: in a crossing of 16 steps, besides the turn).
+SHIFTING_STAGE = 2
+STAGE3_SHIFT_CHANCE = 1 / 12
 #: The trap falls a row every one of these, the faster one drop in
 #: FAST_FALL_CHANCE; its first row a row's time after the press.
 FALL_ROW_MS = (94, 125)
@@ -89,11 +109,20 @@ ARROW_DOTS = 3
 TARGETS = (3, 5, 7)
 PRIZES = (0, 10, 30, 50)
 #: The device chirps its key sound on the press and again on a catch.
-KEY_SOUND = "menu"
+KEY_SOUND = "ic_menu"        # the iC's key chirp (10.mp4: a drop and a catch)
 FAIL_SOUND = "ic_fail"
+
+#: The show (drawing only): the beam, the rope, the floor's tiles, dust
+BEAM = ((70, 156, 159), (32, 60, 76), (0, 16, 35))
+ROPE = ((255, 183, 35), (173, 89, 39))
+TILES = ((213, 240, 243), (192, 229, 243), (159, 175, 195))
+DUST = ((213, 240, 243), (192, 207, 225))
+SWEAT = (127, 210, 242)
 
 
 class Gotcha(IC20Minigame):
+    GAME = "gotcha"
+
     def __init__(self, ui_manager):
         super().__init__(ui_manager)
         self.stage = 0
@@ -106,7 +135,12 @@ class Gotcha(IC20Minigame):
         self.trap_row = HANG_ROW
         self.fall_ms = FALL_ROW_MS[1]
         self.next_row = 0
-        self._flipped = {}
+        self._walked = (LAST_COL, 0)            # the last step's column and when
+        self._turned_at = -10 ** 6
+        self._arrows_at = (0, -10 ** 6)
+        self._landed = None
+        self._trap_shown = float(HANG_ROW)
+        self._trap_clock = 0
 
     #-----------------------------------------------------------------
     # Rules
@@ -130,14 +164,25 @@ class Gotcha(IC20Minigame):
 
     def take_step(self):
         """Chuumon's next step: a column on, or at an edge a turn where he
-        stands and a new speed."""
+        stands and a new speed. In stage 3 a turn always changes the speed,
+        and a step may change it too."""
         end = 0 if self.facing < 0 else LAST_COL
+        shifting = self.stage == SHIFTING_STAGE
         if self.col == end:
             self.facing = -self.facing
-            self.step_ms, self.arrows = random.choice(SPEEDS)
+            self._turned_at = pygame.time.get_ticks()
+            self.new_speed(other=shifting)
         else:
             self.col += self.facing
+            if shifting and random.random() < STAGE3_SHIFT_CHANCE:
+                self.new_speed(other=True)
         self.next_step += self.step_ms
+
+    def new_speed(self, other=False):
+        """A speed at random; with *other*, never the one he has."""
+        current = (self.step_ms, self.arrows)
+        choices = [speed for speed in SPEEDS if not other or speed != current]
+        self.step_ms, self.arrows = random.choice(choices)
 
     def walk(self, until=None):
         """Chuumon's steps due by now (or by *until*)."""
@@ -220,27 +265,133 @@ class Gotcha(IC20Minigame):
     # Drawing
     #-----------------------------------------------------------------
 
-    def mirrored(self, name):
-        """``art(name)`` facing the other way."""
-        if name not in self._flipped:
-            self._flipped[name] = pygame.transform.flip(self.art(name), True, False)
-        return self._flipped[name]
+    def draw_motif(self, layer):
+        """The beam across the top, the tiled floor along the foot."""
+        light, base, dark = BEAM
+        layer.fill(dark, (LCD_X, LCD_Y, LCD * DOT, 8))
+        layer.fill(base, (LCD_X, LCD_Y, LCD * DOT, 6))
+        layer.fill(light, (LCD_X, LCD_Y + 1, LCD * DOT, 1))
+        for x in range(LCD_X + 6, LCD_X + LCD * DOT, 24):
+            layer.fill(light, (x, LCD_Y + 3, 2, 2))
+        top, base, edge = TILES
+        foot = LCD_Y + LCD * DOT
+        layer.fill(edge, (LCD_X, foot - 6, LCD * DOT, 1))
+        for k, x in enumerate(range(LCD_X, LCD_X + LCD * DOT, 12)):
+            layer.fill(top if k % 2 else base, (x, foot - 5, 12, 5))
+
+    def trap_row_shown(self):
+        """The trap's row as drawn: the rule's, eased back up after a catch."""
+        now = pygame.time.get_ticks()
+        target = float(self.trap_row)
+        if target < self._trap_shown:
+            # Whole 33 ms steps since the last one taken; the clock moves on
+            # only by those (it was set to now every draw, so at 60 fps a
+            # draw never saw a whole step and the trap stayed down)
+            steps = max(0, (now - self._trap_clock) // 33)
+            self._trap_clock += steps * 33
+            for _ in range(min(steps, 10)):
+                self._trap_shown += (target - self._trap_shown) * 0.35
+            if self._trap_shown - target < 0.1:
+                self._trap_shown = target
+        else:
+            self._trap_shown = target
+            self._trap_clock = now
+        return self._trap_shown
 
     def draw_game(self, surface):
         step = self.step
         if step in ("clear", "ready", "start"):
             return              # CLEAR!, READY and START: the animated sprite's
+        now = pygame.time.get_ticks()
+        t = self.elapsed()
         if step == "taunt":
+            self.shadow(surface, TAUNT_COL + PET_DOTS / 2, TAUNT_ROW + PET_DOTS, 10)
             self.blit_pet(surface, self.alternate(*TAUNT_FRAMES, period=TAUNT_FRAME_MS),
                           TAUNT_COL, TAUNT_ROW)
+            if self.fancy:
+                drip = (t % 700) / 700
+                x, y = self.px(TAUNT_COL + 13, TAUNT_ROW + 2, 0, drip * 14)
+                s = self.scale()
+                surface.fill(SWEAT, (x, y, 3 * s, 4 * s))
+                surface.fill(WHITE, (x, y, s, s))
             return
-        if self.facing < 0:
-            self.blit_art(surface, "gotcha_chuumon", self.col, CHUUMON_ROW)
-        else:
-            surface.blit(self.mirrored("gotcha_chuumon"), self.at(self.col, CHUUMON_ROW))
-        # Opaque inside: over Chuumon only his feet show below it.
-        self.blit_art(surface, "gotcha_trap", TRAP_COL, self.trap_row - TRAP_ROWS + 1)
+        # Chuumon: a hop a step, a puff on a turn, a laugh on a miss
+        if self.col != self._walked[0]:
+            self._walked = (self.col, now)
+        since_step = now - self._walked[1]
+        dy = -3 * hop(min(1.0, since_step / max(60, min(self.step_ms, 180))))
+        sx = sy = 1.0
+        if since_step < 50:
+            sx, sy = 1.08, 0.92
+        if now - self._turned_at < 40 and self._landed != ("turn", self._turned_at):
+            self._landed = ("turn", self._turned_at)
+            self.burst_bits((self.col + 8) * DOT, LCD * DOT - 6, 5, DUST, speed=(0.4, 1.2), up=0.4, gravity=0.03,
+                            life=(8, 12), size=(2, 3))
+        if step in ("fall", "landed"):
+            dy, sx, sy = 0, 1.0, 1.0
+        elif step == "missed":
+            dy = -3 * hop((t % 200) / 200)                  # laughing
+        if not self.fancy:
+            dy = 0
+        self.shadow(surface, self.col + 8, LCD - 1, 10)
+        self.draw_sprite(surface, "gotcha_chuumon", self.col, CHUUMON_ROW, dy=dy, sx=sx, sy=sy,
+                         flip=self.facing > 0)
+        # The trap on its rope: swaying while it hangs, stretched as it falls,
+        # squashed as it lands
+        row = self.trap_row_shown() if self.fancy else self.trap_row
+        top = row - TRAP_ROWS + 1
+        sway = 0
+        tsx = tsy = 1.0
+        if step == "play" and self.trap_row == HANG_ROW and self.fancy:
+            sway = 1 if (now // 400) % 2 else 0
+        elif step == "drop" or step == "fall":
+            tsx, tsy = 0.96, 1.05
+        elif step in ("landed", "missed") and t < 160:
+            k = 1 - ease_out(t / 160)
+            tsx, tsy = 1 + 0.1 * k, 1 - 0.1 * k
+            key = (step, self._walked, self.catches)
+            if self._landed != key:
+                self._landed = key
+                if step == "landed":
+                    self.fx.shake(2, 6)
+                for d in (-1, 1):
+                    x = (TRAP_COL + 8 + d * 8) * DOT
+                    centre = 3.14159 if d < 0 else 0.0
+                    self.burst_bits(x, (row + 1) * DOT, 6, DUST, speed=(0.6, 1.6), up=0.3, gravity=0.04,
+                                    life=(8, 14), size=(2, 3), spread=(centre - 0.5, centre + 0.5))
+        s = self.scale()
+        rx, ry = self.px(TRAP_COL + 8, 0, sway - 1, 6)
+        rope_h = max(0, int(round(top * DOT)) - 6)
+        surface.fill(ROPE[1], (rx, ry, 3 * s, rope_h * s))
+        for k in range(0, rope_h, 6):
+            surface.fill(ROPE[0], (rx, ry + k * s, 2 * s, 3 * s))
+        self.draw_sprite(surface, "gotcha_trap", TRAP_COL, top, dx=sway, sx=tsx, sy=tsy)
+        if step == "landed" and self.fancy:
+            for k in range(3):
+                angle = now / 160 + k * 2.094
+                x, y = self.px(TRAP_COL + 8, top - 1, 10 * math.cos(angle) - 1,
+                               3 * math.sin(angle))
+                surface.fill(YELLOW, (x, y, 3 * s, 3 * s))
+                surface.fill(WHITE, (x + s, y + s, s, s))
+        self.draw_speed(surface)
+
+    def draw_speed(self, surface):
+        """The speed arrows, sliding in from the edges and nudging."""
+        now = pygame.time.get_ticks()
+        if self._arrows_at[0] != self.arrows:
+            self._arrows_at = (self.arrows, now)
+        slide = 1 - ease_out((now - self._arrows_at[1]) / 200) if self.fancy else 0
+        nudge = 1 if (now // 300) % 2 and self.fancy else 0
         for k in range(self.arrows):
-            self.blit_art(surface, "gotcha_arrow", ARROW_COLS[k], ARROW_ROW)
-            surface.blit(self.mirrored("gotcha_arrow"),
-                         self.at(LCD - ARROW_COLS[k] - ARROW_DOTS, ARROW_ROW))
+            dx = -slide * 30 + nudge
+            self.draw_sprite(surface, "gotcha_arrow", ARROW_COLS[k], ARROW_ROW, dx=dx)
+            self.draw_sprite(surface, "gotcha_arrow", LCD - ARROW_COLS[k] - ARROW_DOTS, ARROW_ROW, dx=-dx,
+                             flip=True)
+
+    def draw_margins(self, surface):
+        """The stages' lamps top left, the stage's catches under the LCD."""
+        self.draw_lamps(surface, LCD_X + 6, LCD_Y // 2, 3, self.cleared)
+        if self.step not in ("clear", "ready", "start", "taunt"):
+            pop = (self.catches - 1, min(1.0, self.elapsed() / 260)) if self.step == "landed" else None
+            self.draw_lamps(surface, 120, 240 - LCD_Y // 2, TARGETS[self.stage], self.catches,
+                            colour=(255, 150, 246), rim=(160, 20, 150), pitch=14, pop=pop, centred=True)

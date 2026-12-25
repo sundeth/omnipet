@@ -1,37 +1,48 @@
-"""Deterministic approximation of the iC's rhythm charge.
+"""The iC's rhythm charge: the reading and the bars, press by press.
 
-The September 2026 recordings establish a recent-speed readout and a separate
-bar meter. They do not reveal the firmware's timing windows. The calibration
-below is deliberately explicit; see utilities/claude/docs/design/ic_rpm.md for the evidence
-and limitations. Times are milliseconds since the charge screen opened.
+Revised 2026-11-10 from the owner's recordings read frame by frame, with the
+device's own sounds giving the press times (utilities/claude/docs/design/ic_rpm.md
+has the evidence, what is measured and what is inferred):
+
+* the screen changes **only on a press**: nothing decays while the player waits;
+* the first press shows nothing, it is the reference the second is timed from;
+* each later press shows the reading for the time since the one before, and
+  moves the bars **one step** towards the level that reading is worth;
+* that level is how close the reading is to the Digimon's own RPM, one bar
+  lost per 5 away from it, never under the reading's own ramp (a bar per 5,
+  up to five).
+
+The interval-to-reading line is fitted to the measured pairs, not recovered
+firmware. Times are milliseconds since the charge screen opened.
 """
 
+#: The longest the device's charge runs. It ends on its clock's next second,
+#: five to six seconds after START (measured 4.95-5.79 s over seven charges);
+#: the manuals say "about six seconds". Omnipet keeps the full six.
 CHARGE_MS = 6000
 MAX_BARS = 10
 MAX_RPM = 99
 
-# Approximate display calibration from motion intervals: 200 ms -> 90,
-# 300 ms -> 70, 400 ms -> 50, 650 ms -> 0. Not literal revolutions/minute.
-ZERO_RPM_INTERVAL_MS = 650
-MS_PER_RPM = 5
+# The reading for an interval, fitted to 62 measured (interval, reading)
+# pairs: 120 - interval / 6.25 ms, in fives (190 ms -> 90, 310 -> 70,
+# 410 -> 55, 600 -> 25, 750 and slower -> 0). Five a 1/32 s, if the device
+# counts ticks (an inference). Not literal revolutions a minute.
+ZERO_RPM_INTERVAL_MS = 750
+MS_PER_RPM = 6.25
 RPM_STEP = 5
 
-# Model choices, not recovered device constants. Lower bars accept a wider
-# pace range; the last bar asks for the pet's preferred pace. Comparing with
-# recent cadence also prevents irregular bursts from scoring as steady taps.
-SLOW_ALLOWANCE_PER_BAR_MS = 25
-PACE_TOLERANCE_MS = 30
-FAST_INTERVAL_RATIO = 0.4
-FAST_RATIO_PER_BAR = 0.04
-CADENCE_TOLERANCE = 0.35
-TOLERANCE_REDUCTION_PER_BAR = 0.015
-MIN_TOLERANCE_MS = 30
-CADENCE_ADAPTATION = 0.25
+#: A bar is lost for every 5 the reading is from the Digimon's own RPM
+RPM_PER_BAR = 5
+#: Whatever the target, a reading is worth a bar per 5 up to this many
+#: (measured: 5 -> 1, 20 -> 4, and 5 bars at 25-55 and at 90-99 against
+#: targets far from them)
+RAMP_BARS = 5
+#: Two events closer than this are one press (an input guard, not measured)
 MIN_PRESS_INTERVAL_MS = 60
 
 
 def rpm_for_interval(interval_ms):
-    """Recent press spacing on the observed 0, 5, ... 95, 99 display."""
+    """The reading for the time between two presses: 0, 5, ... 95, 99."""
     if interval_ms is None:
         return 0
     value = (ZERO_RPM_INTERVAL_MS - interval_ms) / MS_PER_RPM
@@ -39,47 +50,39 @@ def rpm_for_interval(interval_ms):
     return min(MAX_RPM, stepped)
 
 
+def level_for(rpm, target):
+    """The bars a reading is worth to a Digimon whose own RPM is *target*:
+    ten on it, one fewer per 5 away, and never under the reading's ramp."""
+    rpm = max(0, min(MAX_RPM, int(rpm)))
+    near = MAX_BARS - abs(rpm - int(target)) // RPM_PER_BAR
+    ramp = min(rpm // RPM_PER_BAR, RAMP_BARS)
+    return max(0, min(MAX_BARS, max(near, ramp)))
+
+
 class RPMRhythm:
     """Charge history, independent of rendering, frame rate and input device."""
 
     def __init__(self, target=55):
         self.target = max(1, min(MAX_RPM, int(target or 55)))
-        self.target_interval = ZERO_RPM_INTERVAL_MS - self.target * MS_PER_RPM
         self.press_times = []
         self.elapsed_ms = 0
         self.bars = 0
         self.rpm = 0
         self.last_interval = None
-        self.cadence = None
-        self.misses = 0
-        self._next_miss = None
-        self._timed_out = False
+        #: The bars the current reading is worth (where the meter is heading)
+        self.level = 0
+        #: What the last press did to the meter: +1, 0 or -1
+        self.step = 0
 
-    def _tolerance(self):
-        return max(MIN_TOLERANCE_MS, self.cadence * (
-            CADENCE_TOLERANCE - self.bars * TOLERANCE_REDUCTION_PER_BAR))
-
-    def _miss(self):
-        # The first miss stalls the meter; continued misses lose progress.
-        self.misses += 1
-        if self.misses >= 2:
-            self.bars = max(0, self.bars - 1)
+    @property
+    def measured(self):
+        """Whether a reading has been taken (two presses in)."""
+        return self.last_interval is not None
 
     def advance(self, elapsed_ms):
-        """Account for missed beats up to the deadline, once each.
-
-        Crossing the deadline on a slow frame still settles at exactly the
-        deadline. Neither post-charge blinking nor a frame stall extends play.
-        """
-        now = max(self.elapsed_ms, min(CHARGE_MS, int(elapsed_ms)))
-        while self._next_miss is not None and now > self._next_miss:
-            self._miss()
-            self._timed_out = True
-            self._next_miss += self.cadence
-        if self.last_interval is not None:
-            interval = max(self.last_interval, now - self.press_times[-1])
-            self.rpm = rpm_for_interval(interval)
-        self.elapsed_ms = now
+        """Move the clock, never past the deadline. Nothing decays: the
+        device's reading and bars stand until the next press."""
+        self.elapsed_ms = max(self.elapsed_ms, min(CHARGE_MS, int(elapsed_ms)))
 
     def press(self, elapsed_ms):
         """Register a distinct press; return whether it was accepted."""
@@ -92,39 +95,22 @@ class RPMRhythm:
             return False
         previous = self.press_times[-1] if self.press_times else None
         self.press_times.append(at)
+        self.step = 0
         if previous is None:
-            # One press establishes a timestamp, not a speed or a rhythm.
+            # One press is a time to measure from, not a speed.
             return True
-
-        interval = at - previous
-        self.last_interval = interval
-        self.rpm = rpm_for_interval(interval)
-        if self.cadence is None:
-            self.cadence = min(ZERO_RPM_INTERVAL_MS, interval)
-
-        next_bar = min(MAX_BARS, self.bars + 1)
-        fastest = self.target_interval * (
-            FAST_INTERVAL_RATIO + FAST_RATIO_PER_BAR * next_bar)
-        slowest = self.target_interval + PACE_TOLERANCE_MS + (
-            MAX_BARS - next_bar) * SLOW_ALLOWANCE_PER_BAR_MS
-        in_rhythm = abs(interval - self.cadence) <= self._tolerance()
-        in_pace = fastest <= interval <= slowest and self.rpm > 0
-        if not self._timed_out and in_rhythm and in_pace:
-            self.bars = next_bar
-            self.misses = 0
-        elif not self._timed_out:
-            # An overdue beat was already penalized by advance().
-            self._miss()
-
-        # Learn changes in cadence gradually, including a return after a pause.
-        observed = min(ZERO_RPM_INTERVAL_MS, interval)
-        self.cadence += CADENCE_ADAPTATION * (observed - self.cadence)
-        self._next_miss = at + self.cadence + self._tolerance()
-        self._timed_out = False
+        self.last_interval = at - previous
+        self.rpm = rpm_for_interval(self.last_interval)
+        self.level = level_for(self.rpm, self.target)
+        if self.bars < self.level:
+            self.step = 1
+        elif self.bars > self.level:
+            self.step = -1
+        self.bars += self.step
         return True
 
     def bars_for_target(self, target):
-        """Replay the same input for another training pet's preferred pace."""
+        """Replay the same input for another training pet's own RPM."""
         if int(target or 55) == self.target:
             return self.bars
         other = type(self)(target)

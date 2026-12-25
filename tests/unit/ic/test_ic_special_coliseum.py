@@ -5,11 +5,11 @@
 Seen by the owner: Bird Falcomon > Peckmon > Ravemon, Water Kamemon >
 Gawappamon > JumboGamemon, Holy Kudamon > Reppamon > Chirinmon; "any other
 combination as long as the 3 stages are the same field" is assumed, and the
-reward does not follow the Field. utilities/IC/apply_ic_events.py builds a
+reward does not follow the Field. utilities/IC/apply_ic_events.py built a
 battle run (event type 4) for each Field that has a Child and an Adult on the
-20X, in an area of its own (6 + the Field's place in the eight), whose round
-3 lists the Field's Perfect and Ultimate. The runs share the Coliseum's 20 in
-the hundred of the after-battle draw.
+20X, whose round 3 lists the Field's Perfect and Ultimate; since the journeys
+(2026-10-27) each run is an area of the `special_coliseum` event journey. The
+runs share the Coliseum's 20 in the hundred of the after-battle draw.
 
 Owner, 2026-10-23: the filmed Elecmon > Bakemon > LoaderLeomon run was
 probably misread and is gone (every trio is one Field); the reward is random,
@@ -25,12 +25,14 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ic_fixtures import MODULES, ICCase  # noqa: E402
 
-#: Field -> (area, Child, Adult, round-3 candidates); the seen last one first.
+#: Field -> (area of the special_coliseum journey, Child, Adult, round-3
+#: candidates); the seen last one first.
 LINEUPS = {
-    "Water": (9, "Kamemon", "Gawappamon", ("JumboGamemon", "Shaujinmon")),
-    "Bird": (10, "Falcomon", "Peckmon", ("Ravemon", "Crowmon")),
-    "Holy": (12, "Kudamon", "Reppamon", ("Chirinmon", "Kentaurosmon")),
+    "Water": (1, "Kamemon", "Gawappamon", ("JumboGamemon", "Shaujinmon")),
+    "Bird": (2, "Falcomon", "Peckmon", ("Ravemon", "Crowmon")),
+    "Holy": (3, "Kudamon", "Reppamon", ("Chirinmon", "Kentaurosmon")),
 }
+JOURNEY = "special_coliseum"
 #: The filmed run's old area (removed 2026-10-23).
 FILMED_AREA = 5
 #: Every Attack +2 weapon: the eight Field ones and Metal Armor.
@@ -49,6 +51,7 @@ class SpecialColiseumData(ICCase):
         self.assertAlmostEqual(sum(float(e.chance_percent) for e in found.values()), 20, places=2)
         for field, (area, *_rest) in LINEUPS.items():
             self.assertEqual(found["Special Coliseum (%s)" % field].area, area)
+            self.assertEqual(found["Special Coliseum (%s)" % field].journey, JOURNEY)
         for event in found.values():
             with self.subTest(event=event.name):
                 self.assertEqual((event.trigger, event.outcome, event.draw, list(event.versions)),
@@ -67,8 +70,8 @@ class SpecialColiseumData(ICCase):
         for field, (area, child, adult, last) in LINEUPS.items():
             with self.subTest(field=field):
                 rounds = {}
-                for row in self.enemies(area):
-                    rounds.setdefault(row["round"], set()).add(row["name"])
+                for enemy in self.enemies(area):
+                    rounds.setdefault(enemy.round, set()).add(enemy.name)
                 self.assertEqual(rounds, {1: {child}, 2: {adult}, 3: set(last)})
                 for name in [child, adult, *last]:
                     self.assertEqual(records[name]["digisoul"], field, name)
@@ -78,14 +81,16 @@ class SpecialColiseumData(ICCase):
     def test_the_rows_carry_their_records_strength(self):
         records = {m["name"]: m for m in self.ic.get_all_monsters() if m.get("version") == 2}
         for field, (area, *_rest) in LINEUPS.items():
-            for row in self.enemies(area):
-                with self.subTest(name=row["name"]):
-                    record = records[row["name"]]
-                    self.assertEqual((row["power"], row["stage"], row["version"]),
+            for enemy in self.enemies(area):
+                with self.subTest(name=enemy.name):
+                    record = records[enemy.name]
+                    self.assertEqual((enemy.power, enemy.stage, enemy.version),
                                      (record["power"], record["stage"], 2))
-                    self.assertTrue(row["special_encounter"])
-                    self.assertEqual(row["atk_alt"], 1 if row["stage"] >= 5 else 0)
-                    self.assertFalse(self.ic.area_exists(area), "no adventure round there")
+                    self.assertTrue(enemy.special_encounter)
+                    # an enemy's attacks are its pet's (journeys, 2026-10-27)
+                    self.assertEqual((enemy.atk_main, enemy.atk_alt, enemy.atk_alt_2),
+                                     (record["atk_main"], record["atk_alt"], record.get("atk_alt_2", 0)))
+        self.assertEqual(self.ic.journey(JOURNEY).type, "event", "a run is no adventure")
 
     def test_the_filmed_run_is_gone(self):
         self.assertEqual(self.enemies(FILMED_AREA), [])
@@ -93,8 +98,11 @@ class SpecialColiseumData(ICCase):
 
     # ------------------------------------------------------------- helpers
     def enemies(self, area):
-        data = json.load(open(os.path.join(MODULES, "IC", "battle.json"), encoding="utf-8"))
-        return [e for e in data["enemies"] if e.get("special_encounter") and e.get("area") == area]
+        """The pets of the Special Coliseum's *area*, as a battle builds them."""
+        journey = self.ic.journey(JOURNEY)
+        found = journey.area_at(area) if journey else None
+        return [self.ic.build_enemy(journey, area, r.round, p)
+                for r in (found.rounds if found else []) for p in r.pets]
 
 
 class SpecialColiseumPlay(ICCase):
@@ -103,8 +111,8 @@ class SpecialColiseumPlay(ICCase):
         for field, (area, child, adult, last) in LINEUPS.items():
             for pick in (0, -1):
                 with self.subTest(field=field, pick=pick), \
-                        patch("models.game_module.random.choice", side_effect=lambda seq: seq[pick]):
-                    met = [self.ic.get_enemies(area, round_, [2], special_encounter=True)[0].name
+                        patch("models.journey.random.choice", side_effect=lambda seq: seq[pick]):
+                    met = [self.ic.get_enemies(area, round_, [2], special_encounter=True, journey=JOURNEY)[0].name
                            for round_ in (1, 2, 3)]
                     self.assertEqual(met[:2], [child, adult])
                     self.assertIn(met[2], last)

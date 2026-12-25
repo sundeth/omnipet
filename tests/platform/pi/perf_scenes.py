@@ -23,8 +23,9 @@ Then the heavy loads (--load-seconds each, 30 s; every pet selected, fed,
 awake and with DP): game_crowded (the main game with every pet and a screen
 of poop), training_play (a training, --training, played round after round
 by every pet: READY, the mashed charge, the attack animation, the result)
-and battle_play (an adventure battle, --battle-module area 1, fought round
-after round: the mashed charge, the battle animation, the result), each
+battle_play (an adventure battle, --battle-module area 1, fought round
+after round: the mashed charge, the battle animation, the result) and
+evolution_play (the evolution cutscene through its four tiers), each
 with its figures per phase. --load, --no-loads, --loads-only choose.
 Exit 1 when any scene or load fails to enter or fails PERF-01.
 """
@@ -274,7 +275,8 @@ def load_crowded_game(game, poops_per_pet=4):
 def load_training(game, key="dummy"):
     """A training minigame played by every pet, round after round: READY, the
     charge (mashed), the attack animation, the result."""
-    from scenes.scene_training import SceneTraining, TRAINING_MODES
+    from scenes.scene_training import SceneTraining
+    from training.training_modes import TRAINING_MODES
     minigames = TRAINING_MODES[key].get("minigames") or ("Dummy Bar",)
     press = CHARGE_PRESS.get(minigames[0], "A")
     game.load_note = f"{key} ({minigames[0]}), mashing {press}"
@@ -340,11 +342,42 @@ def load_battle(game, module_name="DM20", area=1):
     return start, step, phase_of
 
 
+def load_evolution(game):
+    """The evolution cutscene: the debug shortcut's playlist (hatching, the
+    Agumon line, an armor evolution, a jogress, then each style and the
+    DigiXros) played through in turn, with its music; per entry and beat, so
+    the frame that lays an entry out (its first, in "enter") shows on its
+    own."""
+    from scenes.scene_evolution import SceneEvolution
+    from ui.evolution import demo_show
+    from ui.evolution.demo import PLAYLIST
+    game.load_note = f"the debug playlist, {len(PLAYLIST)} entries in turn (--load-seconds 240 for all)"
+
+    def start():
+        game.rg.evolution_shows = [demo_show(0)]
+        return SceneEvolution()
+
+    def step(frame, scene):
+        cutscene = getattr(scene, "cutscene", None)
+        if cutscene is None or vp.switches:
+            vp.switches.clear()
+            return start()
+        if cutscene.holding:                     # a demo entry holds on its name card
+            scene.show_demo(cutscene.show.demo_index + 1)
+        return scene
+
+    def phase_of(scene):
+        cutscene = getattr(scene, "cutscene", None)
+        return f"evo{cutscene.show.demo_index + 1}:{cutscene.beat()[0]}" if cutscene else "evo:none"
+    return start, step, phase_of
+
+
 #: name -> setup(game) returning (factory, step, phase_of)
 LOADS = {
     "game_crowded": load_crowded_game,
     "training_play": load_training,
     "battle_play": load_battle,
+    "evolution_play": load_evolution,
 }
 
 

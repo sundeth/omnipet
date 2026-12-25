@@ -27,6 +27,24 @@ numbers come from data the module already has, or from the rule itself.
                  X fails at Stage VI and VI+ (from V), the Z at V, VI and VI+
                  (from IV): "within 32, 40 or 48 hours of your most recent
                  evolution" (humulos' manuals)
+  Final Form Time
+                 the RakuRaku DinoKun (2026-12-18): a form with no way to
+                 evolve while alive (no route, or only ``at_death`` ones:
+                 the Angel and the Demon) dies of old age ``time`` minutes
+                 into the form, asleep and awake (``form_minutes``), and
+                 cannot be saved. Its other forms live on as under None
+
+Beside the rule, two fields make a last form old once it is past its
+``time`` (``past_its_time``; the original Tamagotchi's, 2026-12-20, read off
+its program):
+
+  care_needs_aging     it gets more needy by the day: every midnight from
+                       then on each meter's points last a quarter less (81
+                       minutes, then 61, 46, 35...: ``aged``). It kills
+                       nothing by itself; its sicknesses do (``sickness_time``,
+                       ``death_max_sicknesses``)
+  death_aged_mistakes  this many care mistakes made from then on kill it
+                       (care_rules.mistakes_kill); 0: none do
 
 A module from before names only ``death_old_age``: over 0, it reads as Old
 Age (models.game_module).
@@ -38,7 +56,7 @@ or in a closed desktop game, does not age. Old saves start it at their
 """
 
 RULES = ("None", "Activity Time", "Old Age", "Age 5",
-         "Evolution Window (Stage IV+)", "Evolution Window (Stage V+)")
+         "Evolution Window (Stage IV+)", "Evolution Window (Stage V+)", "Final Form Time")
 #: Evolution Window rules: the first stage whose evolution time is its only try.
 WINDOW_STAGES = {"Evolution Window (Stage IV+)": 4, "Evolution Window (Stage V+)": 5}
 
@@ -71,6 +89,13 @@ def activity_deadline(pet):
     return time + ACTIVITY_GRACE if time > 0 else ACTIVITY_NO_TIME
 
 
+def final_form(pet):
+    """Whether *pet*'s form cannot evolve while alive: no route, or only
+    routes tried at its death."""
+    from utils import evolution_rules
+    return all(evolution_rules.is_death_route(evo) for evo in (getattr(pet, "evolve", None) or []))
+
+
 def death_cause(pet, module, can_evolve):
     """The cause the module's rule kills *pet* with now: "lifespan",
     "old_age", "care_mistakes", or "" for none. *can_evolve* is asked only
@@ -88,7 +113,51 @@ def death_cause(pet, module, can_evolve):
     elif name == "Age 5":
         if lived(pet, AGE_5_DAYS) and (getattr(pet, "mistakes", 0) or 0) >= AGE_5_MISTAKES:
             return "care_mistakes"
+    elif name == "Final Form Time":
+        limit = int(getattr(pet, "time", 0) or 0)
+        if (pet.stage > 0 and limit > 0 and final_form(pet)
+                and (getattr(pet, "form_minutes", 0) or 0) >= limit):
+            return "old_age"
     return ""
+
+
+def past_its_time(pet):
+    """Whether *pet* is old: a last form that has used up its ``time`` on the
+    evolution timer. A form without one never is."""
+    time = getattr(pet, "time", 0) or 0
+    return ((getattr(pet, "stage", 0) or 0) > 0 and time > 0
+            and (getattr(pet, "_evol_minutes", 0) or 0) >= time and final_form(pet))
+
+
+def new_days(pet, module, days=1):
+    """*days* midnights have passed: an old pet ages by as many
+    (``care_needs_aging``)."""
+    if getattr(module, "care_needs_aging", False) and past_its_time(pet):
+        pet.needs_aged = int(getattr(pet, "needs_aged", 0) or 0) + max(0, int(days))
+
+
+def aged(pet, minutes):
+    """How long a point of a meter lasts *pet* now, of the *minutes* its form
+    gives: a quarter less for each day it has aged (``new_days``)."""
+    days = int(getattr(pet, "needs_aged", 0) or 0)
+    if days <= 0:
+        return minutes
+    minutes = int(minutes or 0)
+    for _ in range(min(60, days)):
+        minutes -= minutes // 4
+    return minutes
+
+
+def reset(pet):
+    """A new form is young again (reset_variables)."""
+    pet.needs_aged = 0
+    pet.aged_mistakes = 0
+
+
+def migrate(state):
+    """A save from before old age (a pet's ``__dict__``)."""
+    state.setdefault("needs_aged", 0)
+    state.setdefault("aged_mistakes", 0)
 
 
 def closes_evolution(pet, module):

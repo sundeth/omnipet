@@ -14,6 +14,12 @@ class GameBattle:
         #: ahead can knock out a Digimon that a slower lane's log still has
         #: shooting. See _may_fire.
         self.lockstep = False
+        #: A battle fought a turn at a time (the Digimon Twin's,
+        #: battle/twin_live.py): no lane leaves its charge for turn *n* until
+        #: the source has it (``has_turn(n)``). See _may_fire.
+        self.turn_source = None
+        #: The most turns a lane plays (None: as many as the source brings).
+        self.max_turns = 12
         #: Lanes the battle plays: one per player pet, or one per enemy when
         #: the other side fields more (an arena team of three against one of
         #: one or two). A lane with nobody on one side plays like a lane
@@ -27,14 +33,12 @@ class GameBattle:
         self.team2_max_hp = [0] * len(team2)
 
         self.team1_total_hp = self.get_hp(team1, self.team1_hp, hp_buff)
-        self.team1_max_total_hp = self.team1_total_hp  # Store max HP for team1
         self.team1_max_hp = [hp for hp in self.team1_hp]  # Max HP with buff
         self.team2_total_hp = self.get_hp(team2, self.team2_hp)
         if len(team2) == 1 and len(team1) > 1:
             # Boss Fight scalling
             self.team2_total_hp *= len(team1)
             self.team2_hp[0] = self.team2_total_hp
-        self.team2_max_total_hp = self.team2_total_hp  # Store max HP for team2
         self.team2_max_hp = [hp for hp in self.team2_hp]
 
         self.turns = [1] * self.lanes  # Track turns for each lane
@@ -193,7 +197,7 @@ class GameBattle:
         self.decrement_cooldowns()
         self.update_bar_counters()
         for i in range(self._lane_count()):
-            if self.turns[i] > 12:
+            if self._past_last_turn(i):
                 self.phase[i] = "result"
                 continue
 
@@ -207,7 +211,7 @@ class GameBattle:
                     # For enemy_first mode, increment turn AFTER pet attacks (end of round)
                     if self.enemy_first:
                         self.turns[i] += 1
-                        if self.turns[i] > 12:
+                        if self._past_last_turn(i):
                             self.phase[i] = "result"
                 elif self.phase[i] == "pet_charge":
                     if not self._may_fire(i):
@@ -220,7 +224,7 @@ class GameBattle:
                     # For normal mode (pet first), increment turn AFTER enemy attacks (end of round)
                     if not self.enemy_first:
                         self.turns[i] += 1
-                        if self.turns[i] > 12:
+                        if self._past_last_turn(i):
                             self.phase[i] = "result"
                 elif self.phase[i] == "enemy_charge":
                     if not self._may_fire(i):
@@ -241,8 +245,21 @@ class GameBattle:
         first = ("enemy_charge", "enemy_attack") if self.enemy_first else ("pet_charge", "pet_attack")
         return self.turns[i] * 2 + (0 if self.phase[i] in first else 1)
 
+    def _past_last_turn(self, i):
+        """Lane *i* has played every turn it can: the cap, or a turn source
+        that finished short of its turn."""
+        if self.max_turns is not None and self.turns[i] > self.max_turns:
+            return True
+        source = self.turn_source
+        return (source is not None and source.finished
+                and not source.has_turn(self.turns[i]))
+
     def _may_fire(self, i):
-        """Whether lane *i* may leave its charge and fire (see lockstep)."""
+        """Whether lane *i* may leave its charge and fire (see lockstep, and
+        turn_source: a turn not fought yet is waited for)."""
+        source = self.turn_source
+        if source is not None and not source.has_turn(self.turns[i]):
+            return False
         if not self.lockstep:
             return True
         mine = self._round_half(i)

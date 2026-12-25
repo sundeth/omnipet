@@ -32,7 +32,6 @@ Controls (virtual keyboard):
 """
 
 import pygame
-import string
 from ui.components.component import UIComponent
 from core import runtime_globals
 
@@ -116,6 +115,12 @@ def _email_layout():
     ]
 
 
+def mix_dim(P):
+    """frame_style: the placeholder's grey."""
+    from ui.frame_fields import mix
+    return mix(P["dim"], P["background"], 0.35)
+
+
 # ======================================================================
 # TextInput Component
 # ======================================================================
@@ -142,6 +147,15 @@ class TextInput(UIComponent):
     # Virtual keyboard dimensions (base coordinates)
     VK_HEIGHT = 100   # Height of the keyboard overlay
     FIELD_HEIGHT = 18  # Height of the text field itself
+    #: UI rework 3.0, opt-in (the login scene): the frame's field and keyboard
+    #: (ui.frame_fields: a sunk plate with cut corners in the scene's palette,
+    #: drawn at 1x and scaled whole; the keyboard above the description bar,
+    #: the chosen key under the cursor's corners). Without an on-screen
+    #: keyboard (a real keyboard, a mouse) the arrows are left to the scene
+    #: and A is on_confirm (it pressed the hidden keyboard's "q").
+    frame_style = False
+    #: frame_style: the field was refused (a red rim until the next key)
+    frame_error = False
 
     def __init__(self, x, y, width, placeholder="", max_length=64,
                  keyboard_type="default", is_password=False,
@@ -225,6 +239,7 @@ class TextInput(UIComponent):
         """Append character(s) to the text buffer."""
         if len(self.text) + len(ch) <= self.max_length:
             self.text += ch
+            self.frame_error = False
             self.needs_redraw = True
             runtime_globals.game_sound.play("menu")
             if self.on_change:
@@ -349,6 +364,30 @@ class TextInput(UIComponent):
             if event_type == "CANCEL":
                 self._backspace()
                 return True
+            if event_type == "LCLICK" and event_data and "pos" in event_data \
+                    and self.rect and self.rect.collidepoint(event_data["pos"]):
+                # Back hides the keyboard while the field keeps its focus; a
+                # tap on the field brings it back.
+                self._android_active = False
+                self._activate_android_keyboard()
+                return True
+            return False
+
+        # ── The frame's field with no on-screen keyboard: arrows to the scene
+        if self.frame_style and not runtime_globals.use_virtual_keyboard():
+            if event_type in ("A", "CONFIRM", "START"):
+                if self.on_confirm:
+                    self.on_confirm(self.text)
+                return True
+            if event_type == "LCLICK" and event_data and "pos" in event_data:
+                return self._handle_click(event_data["pos"])
+            return False
+
+        # ── The frame's keyboard continues the form: UP past its top row and
+        # DOWN past its bottom row go on to the control above / below
+        if self.frame_style and (
+                (event_type == "UP" and self._vk_row == 0)
+                or (event_type == "DOWN" and self._vk_row == len(self._layout) - 1)):
             return False
 
         # ── Non-Android: virtual keyboard navigation ──────────────────
@@ -440,6 +479,14 @@ class TextInput(UIComponent):
             return False
         if not runtime_globals.use_virtual_keyboard():
             return False
+        if self.frame_style and self.manager:
+            from ui import frame_fields
+            inside, key = frame_fields.key_at(self.manager, self._layout, self.VK_HEIGHT, pos)
+            if key is not None:
+                self._vk_row, self._vk_col = key[1], key[2]
+                self._execute_action(key[4])
+                self.needs_redraw = True
+            return inside
 
         scale = self.manager.ui_scale if self.manager else 1
         sw, sh = screen_size
@@ -486,7 +533,11 @@ class TextInput(UIComponent):
 
     def update(self):
         """Called every frame — blink the cursor."""
-        super().update()
+        if not self.frame_style:
+            # (UIComponent.update: the pointer's place sets ``focused``; a
+            # frame_style field takes its focus from the manager only, or
+            # OK moving on to the next field was undone under the finger)
+            super().update()
         if self.focused:
             self._cursor_timer += 1
             if self._cursor_timer >= self._cursor_blink_rate:
@@ -500,6 +551,8 @@ class TextInput(UIComponent):
         """Render the text field only.  The virtual keyboard is drawn
         separately via ``draw_keyboard_overlay()`` which the scene calls
         after the UI manager draw pass."""
+        if self.frame_style and self.manager:
+            return self._render_frame()
         scale = self.manager.ui_scale if self.manager else 1
         surface = pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
         colors = self.get_colors()
@@ -521,6 +574,12 @@ class TextInput(UIComponent):
             return
         if not runtime_globals.use_virtual_keyboard():
             return
+        if self.frame_style and self.manager:
+            from ui import frame_fields
+            words = {"shift": "abc" if self._shifted else "ABC"}
+            frame_fields.draw_keyboard(target_surface, self.manager, self._layout, self.VK_HEIGHT,
+                                       (self._vk_row, self._vk_col), words)
+            return
 
         scale = self.manager.ui_scale if self.manager else 1
         colors = self.get_colors()
@@ -534,6 +593,37 @@ class TextInput(UIComponent):
         # Blit at bottom of target surface
         y = target_surface.get_height() - kb_h
         target_surface.blit(kb_surface, (0, y))
+
+    def _render_frame(self):
+        """frame_style: the field at 1x (ui.frame_fields), scaled whole: the
+        text or its placeholder, squares for a password, a caret while it
+        has the focus (in touch mode too: it is where the typing goes)."""
+        from ui import frame_fields, library_kit as kit, pixel_art
+        P = frame_fields.palette(self.manager)
+        base = self.base_rect or self.rect
+        w, h = base.width, base.height
+        canvas = pygame.Surface((w, h), pygame.SRCALPHA)
+        r = frame_fields.well(canvas, P, (0, 0, w, h), frame_fields.rim(P, self.focused, self.frame_error))
+        cap = kit.cap_height()
+        ty = (h - cap) // 2
+        x = 6
+        if self.text:
+            if self.is_password:
+                shown = min(len(self.text), (w - 14) // 6)
+                for k in range(shown):
+                    canvas.fill(P["ink"], (x + k * 6, r.centery - 2, 4, 4))
+                end = x + shown * 6
+            else:
+                shown = self.text
+                while len(shown) > 1 and kit.twidth(shown) > w - 14:
+                    shown = shown[1:]
+                end = x + kit.T(canvas, shown, x, ty, P["ink"]) + 1
+        else:
+            kit.T(canvas, self.placeholder, x, ty, mix_dim(P), maxw=w - 12)
+            end = x
+        if self.focused and self._cursor_visible:
+            canvas.fill(P["ink"], (end, ty - 2, 1, cap + 4))
+        return pixel_art.upscale(canvas, max(1, int(self.manager.ui_scale)))
 
     def _render_field(self, surface, colors, field_h, scale):
         """Draw the text input field at the top."""

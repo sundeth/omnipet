@@ -1,4 +1,4 @@
-"""Shop > Specials and contribution points, tapped through against the fake server.
+"""Shop > Specials and contribution points, played through against the fake server.
 
 Protects: contribution points (earned on the Digimon Database) are a balance
 of their own: the Specials page shows them with the diamond, read afresh
@@ -9,6 +9,10 @@ and offered in Settings > Background, where the background window draws the
 picture of the time of day (dusk included) and the _high one with High-Res;
 a kind of Special this Omnipet cannot use is listed but not sold. The account
 sync and the save keep the balance.
+
+Through the Shop (scenes.scene_shop, the Connect scene's successor since
+2026-11-21): its SPECIALS shelf (scenes.shop_views.stock.SpecialShelf),
+moved about by keys (online_ui.shop, pick, press_good).
 """
 import os
 import sys
@@ -21,8 +25,8 @@ sys.path.insert(0, HERE)
 
 from fake_omninet import (FakeOmninet, isolate_client, login_service, png_bytes,  # noqa: E402
                           redirect_relative_save, reset_service, wait_for)
-from online_ui import (button, connect, detail_settled, labels, progress_mode,  # noqa: E402
-                       idle, settle, tap_button, tap_row, view)
+from online_ui import (idle, pick, press_good, progress_mode, shelf_settled, shop,  # noqa: E402
+                       shop_line)
 
 TIMES = ("day", "dusk", "night")
 
@@ -59,9 +63,7 @@ class OnlineSpecialsTests(unittest.TestCase):
 
     def setUp(self):
         env = self.env
-        env.reset(input_mode=env.rg.TOUCH_MODE)
-        # The pointer stays where the last test tapped (env.tap moves it).
-        env.rg.game_input.mouse_position = (0, 0)
+        env.reset(input_mode=env.rg.KEYBOARD_MODE)     # the Shop is moved about by keys
         self.fake.clear_faults()
         self.fake.reset_log()
         reset_service(self.svc)
@@ -80,19 +82,15 @@ class OnlineSpecialsTests(unittest.TestCase):
 
     # ------------------------------------------------------------ helpers
     def _open(self):
-        game = connect(self.env, "shop_specials")
-        self.assertEqual(view(game), "shop_specials")
-        v = game.scene.current_view
-        self.assertTrue(settle(self.env, game, lambda: v.state == "list"), "Specials never loaded")
-        return game, v
+        game = shop(self.env, "specials")
+        shelf = game.scene.board.shelf
+        self.assertEqual(shelf.key, "specials")
+        self.assertTrue(shelf_settled(self.env, game), "Specials never loaded")
+        self.assertEqual(shelf.status, "ready")
+        return game, shelf
 
-    def _select(self, game, v, name):
-        names = [it.name for it in v.shop_list.items]
-        self.assertIn(name, names)
-        tap_row(self.env, game, v.shop_list, names.index(name))
-        self.assertEqual(v.state, "detail")
-        detail_settled(self.env, game, v)
-        return v.selected_item
+    def _select(self, game, shelf, name):
+        return pick(self.env, game, name)
 
     def _server(self):
         return self.fake.account(self.acc)
@@ -104,9 +102,10 @@ class OnlineSpecialsTests(unittest.TestCase):
         item = self._select(game, v, "Swamp")
         target = os.path.join(env.save_root, "_relative_save")
         with redirect_relative_save(target) as written:
-            tap_button(env, game, "Buy", frames=0)
+            press_good(env, game)
             self.assertTrue(wait_for(lambda: self.swamp["id"] in env.gg.shop_backgrounds),
                             "the bought background was never downloaded")
+            wait_for(lambda: game.scene.stock.busy is None)
             idle()
         env.frames(game, 1)
         self.assertEqual(written, [], "wrote outside the player's save folder")
@@ -117,26 +116,30 @@ class OnlineSpecialsTests(unittest.TestCase):
         game, v = self._open()
         self.assertEqual(self.env.gg.contribution_points, 3, "the balance was not read afresh")
         self.assertEqual(self.env.gg.coins, 100)
-        self.assertIn("3", labels(game))
-        self.assertTrue(v.balance_icon.image_path.endswith("Shop_Diamond_1.png"))
-        self.assertTrue(os.path.isfile(os.path.join(REPO_ROOT, v.balance_icon.image_path)))
-        swamp, badge = v.shop_list.items
+        self.assertEqual(v.balance(), 3, "the shelf's readout is the points")
+        swamp, badge = v.goods
         self.assertEqual((swamp.name, swamp.currency, swamp.price), ("Swamp", "contribution_points", 5))
-        self.assertTrue(swamp.day_night and swamp.high_res)
-        self.assertEqual((badge.currency, badge.supported), ("coins", False))
+        self.assertTrue(swamp.data.get("day_night") and swamp.data.get("high_res"))
+        self.assertEqual((badge.currency, badge.state), ("coins", "closed"))
         self.env.frames(game, 2)                           # draws both price rows
 
     def test_a_special_the_points_do_not_cover_cannot_be_bought(self):
         game, v = self._open()
-        self._select(game, v, "Swamp")
-        self.assertIn("You have 3 contribution points", labels(game))
-        self.assertFalse(button(game, "Buy").enabled)
+        swamp = self._select(game, v, "Swamp")
+        self.assertEqual(v.short(swamp), 2)
+        self.assertFalse(v.asks(swamp), "BUY's panel opens for a price the points do not cover")
+        press_good(self.env, game)
+        self.assertIsNone(game.scene.board.panel)
+        self.assertEqual(game.scene.stock.line, "2 points short for Swamp")
+        self.assertEqual(self.fake.calls("/api/v1/shop/purchase"), [])
 
     def test_a_kind_of_special_this_omnipet_cannot_use_is_not_sold(self):
         game, v = self._open()
-        self._select(game, v, "Golden Badge")
-        self.assertIn("Needs a newer Omnipet", labels(game))
-        self.assertFalse(button(game, "Buy").enabled)
+        badge = self._select(game, v, "Golden Badge")
+        self.assertEqual(game.scene.board.describe(), "Golden Badge: Needs a newer Omnipet")
+        self.assertEqual(v.label(badge), ("CLOSED", False))
+        press_good(self.env, game)
+        self.assertEqual(self.fake.calls("/api/v1/shop/purchase"), [])
 
     # ------------------------------------------------------------ buying
     def test_buying_with_points_leaves_the_coins_and_downloads_every_picture(self):
@@ -145,7 +148,7 @@ class OnlineSpecialsTests(unittest.TestCase):
         self.assertEqual((self._server()["contribution_points"], self._server()["coins"]), (2, 100))
         self.assertEqual((env.gg.contribution_points, env.gg.coins), (2, 100))
         self.assertTrue(env.gg.purchases.owns_special(self.swamp["id"]))
-        self.assertTrue(item.owned)
+        self.assertEqual(item.state, "owned")
         bought = self.fake.owned(self.acc, "special")
         self.assertEqual([(p["item_id"], p["currency"]) for p in bought],
                          [(self.swamp["id"], "contribution_points")])
@@ -156,11 +159,10 @@ class OnlineSpecialsTests(unittest.TestCase):
             self.assertTrue(os.path.abspath(path).startswith(save_dir), path)
             with open(path, "rb") as f:
                 self.assertEqual(f.read(), self.pictures[name])
-        self.assertIn("Ready: Settings > Background", labels(game))
-        self.assertIsNotNone(button(game, "Download"))
+        self.assertEqual(game.scene.stock.line, "Swamp: Settings > Background")
         settings = env.game("settings")
         env.frames(settings, 1)
-        self.assertIn(("shop", "Swamp", "Swamp"), settings.scene.unlocked_backgrounds)
+        self.assertIn(("shop", "Swamp", "Swamp"), settings.scene.view.pane.backgrounds)
 
     def test_a_purchase_the_server_refuses_costs_nothing(self):
         env = self.env
@@ -168,14 +170,16 @@ class OnlineSpecialsTests(unittest.TestCase):
         game, v = self._open()
         item = self._select(game, v, "Swamp")
         self._server()["contribution_points"] = 1               # spent elsewhere
-        tap_button(env, game, "Buy", frames=0)
+        press_good(env, game)
         self.assertTrue(wait_for(lambda: len(self.fake.calls("/api/v1/shop/purchase")) == 1))
+        wait_for(lambda: game.scene.stock.busy is None)
         idle()
         env.frames(game, 1)
-        self.assertFalse(item.owned)
+        self.assertEqual(item.state, "buy")
+        self.assertFalse(env.gg.purchases.owns_special(self.swamp["id"]))
         self.assertEqual((env.gg.contribution_points, env.gg.coins), (7, 100))
         self.assertNotIn(self.swamp["id"], env.gg.shop_backgrounds)
-        self.assertTrue(any("Not enough contribution points" in t for t in labels(game)))
+        self.assertIn("Not enough contribution points", shop_line(game))
 
     def test_the_bought_background_is_drawn_by_the_time_of_day(self):
         env = self.env

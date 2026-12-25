@@ -86,7 +86,7 @@ class ResultFlowFixes(unittest.TestCase):
         from harness import quiet
         enc, _ = self.encounter("DMC", 1, self.boss_round("DMC"))
         gg = self.env.gg
-        before = gg.battle_area.get("DMC", 1)
+        before = gg.battle_area.get("DMC/adventure", 1)
         surface = self.env.rg.render_surface
         pressed = False
         with quiet():
@@ -105,7 +105,7 @@ class ResultFlowFixes(unittest.TestCase):
                     break
         self.assertTrue(pressed, "the boss win went through its CLEAR")
         self.assertEqual(enc.victory_status, "Victory")
-        self.assertGreater(gg.battle_area.get("DMC", 1), before, "the area clear was recorded")
+        self.assertGreater(gg.battle_area.get("DMC/adventure", 1), before, "the area clear was recorded")
 
     # ------------------------------------------------------------ 18a
     def test_an_older_area_leaves_the_saved_round_alone(self):
@@ -113,38 +113,41 @@ class ResultFlowFixes(unittest.TestCase):
         for area, round_num, win in ((1, 1, True), (1, self.boss_round("DMM"), True), (1, 1, False)):
             with self.subTest(area=area, round=round_num, win=win):
                 enc, _ = self.encounter("DMM", area, round_num)
-                gg.battle_area["DMM"], gg.battle_round["DMM"] = 3, 2
+                gg.battle_area["DMM/adventure"], gg.battle_round["DMM/adventure"] = 3, 2
                 result = bf.run_round(self.env, enc, win=win, skip_battle=True)
                 self.assertEqual(result["victory"], "Victory" if win else "Defeat")
-                self.assertEqual((gg.battle_area["DMM"], gg.battle_round["DMM"]), (3, 2))
+                self.assertEqual((gg.battle_area["DMM/adventure"], gg.battle_round["DMM/adventure"]), (3, 2))
 
     def test_the_furthest_area_still_moves_its_round(self):
         gg = self.env.gg
         enc, _ = self.encounter("DMM", 2, 1)
-        gg.battle_area["DMM"], gg.battle_round["DMM"] = 2, 1
+        gg.battle_area["DMM/adventure"], gg.battle_round["DMM/adventure"] = 2, 1
         bf.run_round(self.env, enc, win=True, skip_battle=True)
-        self.assertEqual((gg.battle_area["DMM"], gg.battle_round["DMM"]), (2, 2))
+        self.assertEqual((gg.battle_area["DMM/adventure"], gg.battle_round["DMM/adventure"]), (2, 2))
         enc, _ = self.encounter("DMM", 2, 2)
-        gg.battle_area["DMM"], gg.battle_round["DMM"] = 2, 2
+        gg.battle_area["DMM/adventure"], gg.battle_round["DMM/adventure"] = 2, 2
         bf.run_round(self.env, enc, win=False, skip_battle=True)
-        self.assertEqual(gg.battle_round["DMM"], 1, "a loss there is back to round 1")
+        self.assertEqual(gg.battle_round["DMM/adventure"], 1, "a loss there is back to round 1")
 
     # ------------------------------------------------------------ 18b
     def test_the_result_exp_includes_the_bonus(self):
         import battle.battle_encounter as encounter_module
         texts = []
-        real_label = encounter_module.Label
+        # The result's lines are drawn by _result_text (ui.battle_kit) since
+        # 2026-11-24 (they were Label components)
+        real_text = encounter_module.BattleEncounter._result_text
 
-        def label(*args, **kwargs):
-            texts.append(args[2] if len(args) > 2 else kwargs.get("text"))
-            return real_label(*args, **kwargs)
+        def label(text, *args, **kwargs):
+            texts.append(text)
+            return real_text(text, *args, **kwargs)
         from utils.module_utils import get_module
-        # D-3 shows Level and Exp on the result; its last area pays enough
-        # experience for a bonus of at least 1.
-        last_area = max(get_module("D-3").get_area_round_counts())
-        enc, pet = self.encounter("D-3", last_area, 1)
+        # A DMX pet shows Level and Exp on the result. In another module's
+        # adventure (no `experience` of its own) the formula pays, with the
+        # all-alive bonus; DMC's last area pays enough for a bonus of 1+.
+        last_area = max(get_module("DMC").get_area_round_counts())
+        enc, pet = self.encounter("DMC", last_area, 1, pet=bf.ensure_battle_record(bf.battle_pet("DMX")))
         pet.level = 1
-        with patch.object(encounter_module, "Label", label):
+        with patch.object(encounter_module.BattleEncounter, "_result_text", staticmethod(label)):
             result = bf.run_round(self.env, enc, win=True, skip_battle=True)
         snap = result["snapshot"]
         self.assertGreater(snap["bonus"], 0, "every pet alive earns the bonus")

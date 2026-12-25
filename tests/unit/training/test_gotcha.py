@@ -30,7 +30,8 @@ from models.animation import PetFrame  # noqa: E402
 from training import gotcha, ic_minigame, training  # noqa: E402
 from training.gotcha import (  # noqa: E402
     CATCH_HOLD_MS, CENTRE_COL, DECIDE_ROW, FALL_ROW_MS, HANG_ROW, LAND_ROW, LAST_COL,
-    MISS_HOLD_MS, OPENING_SPEED, SPEEDS, TARGETS, TAUNT_MS, Gotcha)
+    MISS_HOLD_MS, OPENING_SPEED, SHIFTING_STAGE, SPEEDS, STAGE3_SHIFT_CHANCE, TARGETS, TAUNT_MS,
+    Gotcha)
 from training.ic_minigame import (  # noqa: E402
     CLEAR_20X_MS, READY_20X_MS, START_20X_MS)
 
@@ -139,6 +140,23 @@ class GotchaTests(unittest.TestCase):
             self.catch_one()
 
     # ------------------------------------------------------------ the tests
+    def test_the_trap_is_drawn_rising_again_at_60_frames_a_second(self):
+        # Owner, 2026-11-08: once A lowered the trap it stayed down. Its
+        # drawn row eases back up after a catch; the easing's clock was reset
+        # every draw, so drawn every 16 ms (60 fps) it never moved.
+        self.start()
+        self.run_until("play")
+        self.hold(CENTRE_COL)
+        self.drop()
+        for _ in range(2000):                   # drawn every 16 ms all along
+            self.tick(16)
+            if self.game.step == "play":
+                break
+        self.assertEqual(self.game.trap_row, HANG_ROW)
+        for _ in range(60):                     # a second more of 60 fps draws
+            self.tick(16)
+        self.assertLess(self.game.trap_row_shown(), HANG_ROW + 0.5)
+
     def test_the_20x_ready_and_start_open_it(self):
         self.assertEqual(self.game.phase, "alert")
         self.start()
@@ -174,6 +192,61 @@ class GotchaTests(unittest.TestCase):
         self.assertEqual((self.game.col, self.game.facing), (LAST_COL, -1))
         self.assertGreater(len(seen), 1, "the speed is picked at random")
 
+    def turn_at_the_left_edge(self):
+        self.game.col, self.game.facing = 0, -1
+        self.game.next_step = self.now + 1
+        self.tick(5)
+        self.assertEqual((self.game.col, self.game.facing), (0, 1))
+
+    def test_in_stage_3_a_turn_always_changes_the_speed(self):
+        """Owner, 2026-11-06: stage 3 changes speed more often."""
+        self.start()
+        self.game.stage = SHIFTING_STAGE
+        for speed in SPEEDS * 10:
+            self.game.step_ms, self.game.arrows = speed
+            self.turn_at_the_left_edge()
+            self.assertIn((self.game.step_ms, self.game.arrows), SPEEDS)
+            self.assertNotEqual((self.game.step_ms, self.game.arrows), speed)
+
+    def test_in_stages_1_and_2_a_turn_may_keep_the_speed(self):
+        self.start()
+        kept = 0
+        for stage in (0, 1):
+            self.game.stage = stage
+            for _ in range(30):
+                self.game.step_ms, self.game.arrows = SPEEDS[1]
+                self.turn_at_the_left_edge()
+                kept += (self.game.step_ms, self.game.arrows) == SPEEDS[1]
+        self.assertGreater(kept, 0, "a filmed turn kept its speed")
+
+    def walk_steps(self, stage, chance):
+        """Chuumon's speeds over steps mid-walk in *stage*, the shift's roll
+        returning *chance*."""
+        self.start()
+        self.game.stage = stage
+        self.game.step_ms, self.game.arrows = SPEEDS[0]
+        self.game.col, self.game.facing = LAST_COL, -1
+        self.game.next_step = self.now
+        speeds = []
+        with mock.patch.object(gotcha.random, "random", return_value=chance):
+            for _ in range(LAST_COL - 1):
+                self.game.take_step()
+                speeds.append((self.game.step_ms, self.game.arrows))
+        self.assertEqual(self.game.col, 1, "every step a column; no turn")
+        return speeds
+
+    def test_in_stage_3_he_may_change_speed_mid_walk(self):
+        self.assertAlmostEqual(STAGE3_SHIFT_CHANCE, 1 / 12)
+        speeds = self.walk_steps(SHIFTING_STAGE, 0.0)
+        for before, after in zip([SPEEDS[0]] + speeds, speeds):
+            self.assertNotEqual(before, after, "a shift takes another speed")
+        self.assertEqual(self.walk_steps(SHIFTING_STAGE, 0.99), [SPEEDS[0]] * (LAST_COL - 1))
+
+    def test_in_stages_1_and_2_he_keeps_his_speed_mid_walk(self):
+        for stage in (0, 1):
+            with self.subTest(stage=stage):
+                self.assertEqual(self.walk_steps(stage, 0.0), [SPEEDS[0]] * (LAST_COL - 1))
+
     def test_the_arrows_show_the_speed(self):
         self.assertEqual([arrows for _, arrows in SPEEDS], [0, 1, 2])
         self.assertEqual([ms for ms, _ in SPEEDS], [360, 250, 125])
@@ -189,7 +262,7 @@ class GotchaTests(unittest.TestCase):
         col = self.game.col
         self.drop(SLOW)
         self.assertEqual(self.game.step, "drop")
-        self.assertIn("menu", self.played(), "the key's chirp")
+        self.assertIn("ic_menu", self.played(), "the iC's key chirp")
         self.tick(SLOW - 5)
         self.assertEqual(self.game.trap_row, HANG_ROW)
         self.tick(10)
@@ -221,7 +294,7 @@ class GotchaTests(unittest.TestCase):
                 self.run_until("landed")
                 self.assertEqual((self.game.trap_row, self.game.catches, self.game.col),
                                  (LAND_ROW, 1, col))
-                self.assertEqual(self.played().count("menu"), 2, "the press and the catch")
+                self.assertEqual(self.played().count("ic_menu"), 2, "the press and the catch")
                 self.tick(CATCH_HOLD_MS + 10)
                 self.assertEqual((self.game.step, self.game.trap_row), ("play", HANG_ROW))
                 self.tick(OPENING_SPEED[0] + 10)
@@ -274,7 +347,7 @@ class GotchaTests(unittest.TestCase):
         row = self.game.trap_row
         self.game.handle_event(("A", None))
         self.assertEqual((self.game.step, self.game.trap_row), ("drop", row))
-        self.assertEqual(self.played().count("menu"), 1)
+        self.assertEqual(self.played().count("ic_menu"), 1)
 
     def test_a_tap_drops_the_trap(self):
         self.start()
@@ -327,19 +400,21 @@ class GotchaTests(unittest.TestCase):
 
 
 class ArtTests(unittest.TestCase):
+    #: The originals' sizes; the game's copies (assets/minigames/gotcha/) are
+    #: at 2x since the minigame rework (the owner's "iC game art at 2x")
     SIZES = {"chuumon": (48, 48), "trap": (48, 42), "arrow": (9, 15)}
 
     def test_every_sprite_is_in_the_game_and_kept_as_an_original(self):
         from PIL import Image
-        for name, size in self.SIZES.items():
+        for name, (w, h) in self.SIZES.items():
             with self.subTest(name=name):
-                art = os.path.join(ASSETS, f"gotcha_{name}.png")
+                art = os.path.join(ASSETS, "minigames", "gotcha", f"gotcha_{name}.png")
                 original = os.path.join(ORIGINALS, "gotcha", f"gotcha_{name}.png")
-                self.assertEqual(Image.open(art).size, size)
-                self.assertEqual(Image.open(original).size, size)
+                self.assertEqual(Image.open(art).size, (w * 2, h * 2))
+                self.assertEqual(Image.open(original).size, (w, h))
 
     def test_the_bonus_list_plays_it(self):
-        from scenes.scene_training import BONUS_MODES
+        from training.training_modes import BONUS_MODES
         self.assertIs(BONUS_MODES["gotcha"]["cls"], Gotcha)
 
 

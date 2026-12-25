@@ -8,15 +8,11 @@ from core import game_globals, runtime_globals
 from utils import ailments
 from battle.battle_encounter import BattleEncounter
 from battle.battle_encounter_dcom import BattleEncounterDCom
-from battle.sim import models as sim_models
+from utils.module_names import current_module_name
 from utils.scene_utils import change_scene
-from models.animation import PetFrame
-from utils.sprite_utils import get_right_sprite
-from ui.components.image import Image
-from ui.components.label import Label
+from ui.components import versus_intro
+from ui.components.versus_intro import VersusIntro
 from ui import ui_constants
-from ui.components.component import UIComponent
-import pygame
 
 class SceneBattlePvP:
     """
@@ -42,7 +38,7 @@ class SceneBattlePvP:
                 self.my_team_data = pvp_data.get('my_team_data', [])
                 self.enemy_team_data = pvp_data.get('enemy_team_data', [])
                 self.simulation_data = pvp_data.get('simulation_data', {})
-                self.module_name = pvp_data.get('module', 'DMC')
+                self.module_name = current_module_name(pvp_data.get('module', 'DMC'))
                 self.my_player_name = pvp_data.get('my_player_name', 'YOU')
                 self.enemy_player_name = pvp_data.get('enemy_player_name', 'ENEMY')
                 self.is_online_mode = pvp_data.get('is_online_mode', False)
@@ -78,7 +74,7 @@ class SceneBattlePvP:
                     change_scene("game")
                     return
                 
-                runtime_globals.game_console.log(f"[SceneBattlePvP] PvP data loaded:")
+                runtime_globals.game_console.log("[SceneBattlePvP] PvP data loaded:")
                 runtime_globals.game_console.log(f"  - Is Host: {self.is_host}")
                 runtime_globals.game_console.log(f"  - My pets: {len(self.my_pets)}")
                 runtime_globals.game_console.log(f"  - Enemy team data: {len(self.enemy_team_data)}")
@@ -93,7 +89,7 @@ class SceneBattlePvP:
                 # Setup alert screen components
                 self.setup_alert_components()
                 
-                runtime_globals.game_console.log(f"[SceneBattlePvP] PVP battle scene initialized successfully")
+                runtime_globals.game_console.log("[SceneBattlePvP] PVP battle scene initialized successfully")
                 
             except Exception as e:
                 runtime_globals.game_console.log(f"[SceneBattlePvP] Error initializing PvP data: {e}")
@@ -112,7 +108,7 @@ class SceneBattlePvP:
             # Check if this is a DCom battle
             if self.is_dcom_mode:
                 runtime_globals.game_console.log("[SceneBattlePvP] Creating DCom battle encounter...")
-                # Create DCom battle encounter (no controller/protocol needed - already connected in scene_connect)
+                # Create DCom battle encounter (no controller/protocol needed - already connected by the D-Com link)
                 self.battle_encounter = BattleEncounterDCom(
                     self.module_name,
                     dcom_controller=None,  # Will use existing connection if needed
@@ -215,7 +211,8 @@ class SceneBattlePvP:
                 self.battle_encounter.presentation_format = playback.get('presentation_format')
             if replay:
                 self.battle_encounter.replay_return = (
-                    replay.get('return_view', 'arena'), replay.get('return_kwargs') or {})
+                    replay.get('return_view', 'arena'), replay.get('return_kwargs') or {},
+                    replay.get('return_scene', 'battle'))
             self.battle_encounter.setup_pvp_teams(team1_pets, team2_pet_data, is_host=self.is_host)
             if playback:
                 self.battle_encounter.apply_replay_hp(playback.get('team1_hp'), playback.get('team2_hp'))
@@ -261,6 +258,11 @@ class SceneBattlePvP:
                 # (device1 = team1 = the player).
                 self.battle_encounter.adopt_battle_result(
                     runtime_globals.pvp_battle_data.get('original_battle_log'))
+                # A battle fought a turn at a time (the Digimon Twin's): the
+                # log grows as it is fought, and the screen waits on it.
+                live = runtime_globals.pvp_battle_data.get('twin_live')
+                if live is not None:
+                    self.battle_encounter.attach_turn_source(live)
 
                 # And it fights with the HP the two devices agreed on, not
                 # the pet module's adventure-battle HP.
@@ -278,6 +280,9 @@ class SceneBattlePvP:
                 # Start at entry phase (will go entry -> battle -> result)
                 self.battle_encounter.phase = "entry"
                 self.battle_encounter.frame_counter = 0
+                if live is not None and live.clocked:
+                    self._start_live_intro(live)
+                    return
                 runtime_globals.game_console.log("[SceneBattlePvP] DCom battle setup completed, starting at entry phase")
                 return
             
@@ -387,208 +392,154 @@ class SceneBattlePvP:
             f"[SceneBattlePvP] {len(forms)} temporary evolution(s) registered")
 
     def setup_alert_components(self):
-        """Setup PVP alert screen with team previews and player labels."""
+        """The teams before the battle (ui.components.versus_intro, the
+        owner's pick of 2026-11-25): the opponent's team on a plate in the
+        top left corner, the player's in the bottom right, each with its
+        player's name, and a band across the middle with the link (the
+        arena's replay, WiFi, Discord: OMNIPET battles; else the line's
+        device and DigiROM), VS and the count of each side.
+
+        WiFi: the host sees ENEMY at the top and YOU at the bottom, the
+        client YOU then ENEMY. Online (Discord, the arena) and the rest: the
+        opponent's name at the top, the player's at the bottom. The top team
+        is team2, facing right; the bottom one team1. The player's side is
+        BLUE, the opponent's RED, as the HP bar of the battle that follows
+        (and the old bands) have them."""
         try:
-            # Load appropriate background based on host/client
-            if self.is_host:
-                self.alert_sprite = self.battle_encounter.ui_manager.load_sprite_integer_scaling("Battle", "VersusFrame_PVPHost", "")
+            if self.is_online_mode or self.is_host:
+                top_label = (self.enemy_player_name or "ENEMY") if self.is_online_mode else "ENEMY"
+                bottom_label = (self.my_player_name or "YOU") if self.is_online_mode else "YOU"
+                top_color, bottom_color = versus_intro.RED, versus_intro.BLUE
             else:
-                self.alert_sprite = self.battle_encounter.ui_manager.load_sprite_integer_scaling("Battle", "VersusFrame_PVPClient", "")
-            
-            # Create alert image component (base UI coords covering the UI area)
-            # Add background FIRST so it draws at the bottom
-            self.alert_image = Image(0, 0, 240, 240, image_surface=self.alert_sprite)
-            self.alert_image.visible = True
-            self.battle_encounter.ui_manager.add_component(self.alert_image)
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Alert background loaded: {self.alert_sprite is not None}")
-            
-            # Determine player labels based on online/local mode and host/client role
-            # WiFi battles: Host shows ENEMY(left), YOU(right); Client shows YOU(left), ENEMY(right)
-            # Online battles: Host shows opponent(left), their username(right); Client shows opponent(left), their username(right)
-            if self.is_online_mode:
-                # Online: Use Discord usernames
-                if self.is_host:
-                    # Host: enemy left, me right
-                    top_label = self.enemy_player_name if self.enemy_player_name else "ENEMY"
-                    bottom_label = self.my_player_name if self.my_player_name else "YOU"
-                else:
-                    # Client: opponent left, me right (enemy is on top/left from perspective)
-                    top_label = self.enemy_player_name if self.enemy_player_name else "ENEMY"
-                    bottom_label = self.my_player_name if self.my_player_name else "YOU"
+                top_label, bottom_label = "YOU", "ENEMY"
+                top_color, bottom_color = versus_intro.BLUE, versus_intro.RED
+            if getattr(self, 'arena_replay', None):
+                mode = "arena"
+            elif getattr(self, 'lan_battle', None):
+                mode = "discord" if self.is_online_mode else "wifi"
             else:
-                # WiFi: Use ENEMY/YOU labels
-                if self.is_host:
-                    # Host: ENEMY left, YOU right
-                    top_label = "ENEMY"
-                    bottom_label = "YOU"
-                else:
-                    # Client: YOU left, ENEMY right
-                    top_label = "YOU"
-                    bottom_label = "ENEMY"
-            
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Alert labels: top='{top_label}', bottom='{bottom_label}', host={self.is_host}, online={self.is_online_mode}")
-            
-            # Top label (enemy team) - positioned like versus left label, add AFTER background so it draws on top
-            self.top_label = Label(13, 99, text=top_label, is_title=True, align_right=False, fixed_width=85, color_override=ui_constants.ANIM_BLACK)
-            self.top_label.visible = True
-            self.battle_encounter.ui_manager.add_component(self.top_label)
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Added top label: '{top_label}' at (13, 99)")
-            
-            # Bottom label (your team) - positioned like versus right label, add AFTER background so it draws on top
-            self.bottom_label = Label(140, 130, text=bottom_label, is_title=True, align_right=True, fixed_width=85, color_override=ui_constants.ANIM_BLACK)
-            self.bottom_label.visible = True
-            self.battle_encounter.ui_manager.add_component(self.bottom_label)
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Added bottom label: '{bottom_label}' at (140, 130)")
-            
-            # Display team2 pets at top (left to right, starting from left edge)
-            team2_pets = self.battle_encounter.battle_player.team2
-            pet_size = 40
-            spacing = 50  # Spacing between pets
-            
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Displaying {len(team2_pets)} team2 pets at top")
-            for i, pet in enumerate(team2_pets):
-                try:
-                    pet_sprite = pet.get_sprite(PetFrame.IDLE1.value) if hasattr(pet, 'get_sprite') else None
-                    if pet_sprite:
-                        # Left to right: start at x=10, space by 50px
-                        x = 10 + i * spacing
-                        y = 40  # Higher up
-                        pet_image = Image(x, y, pet_size, pet_size, image_surface=pet_sprite)
-                        pet_image.visible = True
-                        self.battle_encounter.ui_manager.add_component(pet_image)
-                        runtime_globals.game_console.log(f"[SceneBattlePvP] Added team2 pet {i} at ({x}, {y})")
-                    else:
-                        runtime_globals.game_console.log(f"[SceneBattlePvP] Team2 pet {i} has no sprite")
-                except Exception as e:
-                    runtime_globals.game_console.log(f"[SceneBattlePvP] Error loading team2 pet {i}: {e}")
-            
-            # Display team1 pets at bottom (right to left, starting from right edge)
-            team1_pets = self.battle_encounter.battle_player.team1
-            
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Displaying {len(team1_pets)} team1 pets at bottom")
-            for i, pet in enumerate(team1_pets):
-                try:
-                    # Facing right: its own right-facing frame, else flipped
-                    pet_sprite = (get_right_sprite(pet, PetFrame.IDLE1.value)
-                                  if hasattr(pet, 'get_sprite') else None)
-                    if pet_sprite:
-                        # Right to left: start at x=190 (240-40-10), go left by 50px each
-                        x = 190 - i * spacing
-                        y = 160  # Lower down
-                        pet_image = Image(x, y, pet_size, pet_size, image_surface=pet_sprite)
-                        pet_image.visible = True
-                        self.battle_encounter.ui_manager.add_component(pet_image)
-                        runtime_globals.game_console.log(f"[SceneBattlePvP] Added team1 pet {i} at ({x}, {y})")
-                    else:
-                        runtime_globals.game_console.log(f"[SceneBattlePvP] Team1 pet {i} has no sprite")
-                except Exception as e:
-                    runtime_globals.game_console.log(f"[SceneBattlePvP] Error loading team1 pet {i}: {e}")
-            
-            runtime_globals.game_console.log("[SceneBattlePvP] Alert components setup complete")
-            
+                mode = None
+            line = getattr(self, 'battle_format', None) or self.module_name
+            player = self.battle_encounter.battle_player
+            self.alert_intro = VersusIntro(
+                (top_label, [p for p in player.team2 if hasattr(p, 'get_sprite')], True, top_color),
+                (bottom_label, [p for p in player.team1 if hasattr(p, 'get_sprite')], False, bottom_color),
+                versus_intro.band_for(mode, line))
+            self.battle_encounter.ui_manager.add_component(self.alert_intro)
+            runtime_globals.game_console.log(
+                f"[SceneBattlePvP] Alert: top='{top_label}', bottom='{bottom_label}', host={self.is_host}, "
+                f"online={self.is_online_mode}, band={mode or line}")
         except Exception as e:
             runtime_globals.game_console.log(f"[SceneBattlePvP] Error setting up alert components: {e}")
             import traceback
             runtime_globals.game_console.log(f"[SceneBattlePvP] Traceback: {traceback.format_exc()}")
 
-    def swap_battle_log_devices(self, battle_log_dict):
-        """Swaps device1/device2 in battle log for client perspective."""
-        try:
-            swapped_log = battle_log_dict.copy()
-            
-            # Swap winner
-            if swapped_log.get('winner') == 'device1':
-                swapped_log['winner'] = 'device2'
-            elif swapped_log.get('winner') == 'device2':
-                swapped_log['winner'] = 'device1'
-            
-            # Swap final device states
-            if 'device1_final' in swapped_log and 'device2_final' in swapped_log:
-                temp = swapped_log['device1_final']
-                swapped_log['device1_final'] = swapped_log['device2_final']
-                swapped_log['device2_final'] = temp
-            
-            # Swap battle log entries
-            if 'battle_log' in swapped_log:
-                for turn_log in swapped_log['battle_log']:
-                    # Swap device status
-                    if 'device1_status' in turn_log and 'device2_status' in turn_log:
-                        temp = turn_log['device1_status']
-                        turn_log['device1_status'] = turn_log['device2_status']
-                        turn_log['device2_status'] = temp
-                    
-                    # Swap attack device references
-                    if 'attacks' in turn_log:
-                        for attack in turn_log['attacks']:
-                            if attack.get('device') == 'device1':
-                                attack['device'] = 'device2'
-                            elif attack.get('device') == 'device2':
-                                attack['device'] = 'device1'
-            
-            return swapped_log
-        except Exception as e:
-            runtime_globals.game_console.log(f"[SceneBattlePvP] Error swapping battle log: {e}")
-            return battle_log_dict  # Return original on error
+    #: How long the teams show, then the OK plays, before the battle
+    TEAMS_SECONDS = 3
+    OK_SECONDS = 1.5
+    #: A battle fought against a device's clock (a Twin over DCom) opens as
+    #: the device does (the 2026-11-02 video: OK!, READY, START, the mash):
+    #: its OK! (about 1 s), shortened when the device leaves less time and
+    #: left out under LIVE_OK_MIN, then its READY (the Twin's training READY
+    #: on its own sound, READY's beeps and START's tone: LIVE_READY_SOUND,
+    #: 3.09 s) when it fits whole. The charge's shot is to be out LIVE_SPARE
+    #: seconds before the link's deadline.
+    LIVE_OK_SECONDS = 1.0
+    LIVE_OK_MIN = 0.4
+    LIVE_SPARE = 0.3
+    LIVE_READY_SOUND = "twin_ready"
+    LIVE_READY_BANNERS = "twin"
+    LIVE_READY_DEVICE = "TWIN"
+    #: READY's length when its sound cannot be measured (no mixer)
+    LIVE_READY_SECONDS = 3.09
 
-    def deserialize_battle_result(self, serialized: dict) -> sim_models.BattleResult:
-        """Convert a serialized battle result dict into sim_models.BattleResult dataclass.
+    def _live_ready_seconds(self):
+        seconds = runtime_globals.game_sound.get_duration(self.LIVE_READY_SOUND)
+        return seconds if seconds > 0 else self.LIVE_READY_SECONDS
 
-        This reconstructs DigimonStatus, AttackLog, TurnLog and BattleResult instances.
-        Packet hex strings will be converted back to bytes when possible.
-        """
-        # Helper to restore DigimonStatus
-        def make_status(d):
-            return sim_models.DigimonStatus(name=d.get('name', ''), hp=int(d.get('hp', 0)), alive=bool(d.get('alive', False)))
+    def _live_steps(self, left):
+        """The intro's steps [(name, start s, length s)] for *left* seconds
+        before the link must answer (None: no deadline, we opened): OK! and
+        READY when both fit, else READY alone, else the OK! (shortened),
+        else none."""
+        from ui.minigames import twin_charge
+        ok, ready = self.LIVE_OK_SECONDS, self._live_ready_seconds()
+        if left is None:
+            room = ok + ready
+        else:
+            room = left - (twin_charge.ALERT_MS + twin_charge.WINDOW_MS) / 1000.0 - self.LIVE_SPARE
+        if room >= ok + ready:
+            return [("OK", 0.0, ok), ("READY", ok, ready)]
+        if room >= ready:
+            return [("READY", 0.0, ready)]
+        if room >= self.LIVE_OK_MIN:
+            return [("OK", 0.0, min(ok, room))]
+        return []
 
-        # Helper to restore AttackLog
-        def make_attack(d):
-            return sim_models.AttackLog(
-                turn=int(d.get('turn', 0)),
-                device=d.get('device', ''),
-                attacker=int(d.get('attacker', -1)),
-                defender=int(d.get('defender', -1)),
-                hit=bool(d.get('hit', False)),
-                damage=int(d.get('damage', 0))
-            )
+    def _start_live_intro(self, live):
+        """The intro of a battle fought live against a device that keeps its
+        own time (a Twin over DCom: it sends turn 1 about 8 s after the
+        header, battle.twin_live): no intimidate and no team plates, the
+        device's OK! and READY (owner, 2026-12-05: "add the ready phase";
+        the first minigame came "a little out of nowhere" after the OK!
+        alone), then turn 1's charge, which must be over before the link
+        answers the Twin with a Single (the minigame had played "only from
+        the second round up", the whole intro outlasting turn 1)."""
+        encounter = self.battle_encounter
+        left = live.answer_left()
+        steps = self._live_steps(left)
+        encounter.enemy_entry_counter = 0
+        encounter.battle_player.reset_frame_counters()
+        said = " (%.1f s left)" % left if left is not None else ""
+        if not steps:
+            self._begin_battle("[SceneBattlePvP] Live battle: straight to turn 1's charge" + said)
+            return
+        self._live_intro = steps
+        self._live_started = set()
+        self._live_banners = None
+        encounter.phase = "alert"
+        self.alert_timer = 0
+        runtime_globals.game_console.log(
+            "[SceneBattlePvP] Live battle: %s, then turn 1's charge%s" % (
+                ", ".join("%s for %.2f s" % (name, length) for name, _at, length in steps), said))
 
-        # Helper to restore TurnLog
-        def make_turn(t):
-            device1 = [make_status(s) for s in t.get('device1_status', [])]
-            device2 = [make_status(s) for s in t.get('device2_status', [])]
-            attacks = [make_attack(a) for a in t.get('attacks', [])]
-            return sim_models.TurnLog(turn=int(t.get('turn', 0)), device1_status=device1, device2_status=device2, attacks=attacks)
+    def _ready_banners(self):
+        """The Twin's READY (its training's: ui.banners.twin), whatever the
+        pet's module shows."""
+        if self._live_banners is None:
+            from ui.battle_banners import BattleBanners, device_for
+            from ui.components.minigame_banners import load_set
+            encounter = self.battle_encounter
+            banners = (self.LIVE_READY_BANNERS
+                       if encounter.show.on() and load_set(self.LIVE_READY_BANNERS) else None)
+            self._live_banners = BattleBanners(encounter.ui_manager, banners,
+                                               device_for(self.LIVE_READY_DEVICE))
+        return self._live_banners
 
-        # Reconstruct packets: convert hex strings back to bytes where applicable
-        def restore_packets(packet_lists):
-            restored = []
-            for pkt_list in packet_lists or []:
-                new_list = []
-                for pkt in pkt_list:
-                    if isinstance(pkt, str):
-                        try:
-                            new_list.append(bytes.fromhex(pkt))
-                        except Exception:
-                            new_list.append(pkt)
-                    else:
-                        new_list.append(pkt)
-                restored.append(new_list)
-            return restored
+    def _update_live_intro(self, rate):
+        seconds = self.alert_timer / max(1, rate)
+        for name, at, length in self._live_intro:
+            if name in self._live_started or seconds < at:
+                continue
+            self._live_started.add(name)
+            if name == "OK":
+                self.battle_encounter._play_banner("OK", length)
+            else:
+                self.battle_encounter.animated_sprite.stop()
+                self._ready_banners().play_ready(length, sound=self.LIVE_READY_SOUND)
+                runtime_globals.game_sound.play(self.LIVE_READY_SOUND)
+        if seconds >= max(at + length for _name, at, length in self._live_intro):
+            self._begin_battle("[SceneBattlePvP] Live battle: turn 1's charge")
 
-        winner = serialized.get('winner', 'draw')
-        device1_final = [make_status(s) for s in serialized.get('device1_final', [])]
-        device2_final = [make_status(s) for s in serialized.get('device2_final', [])]
-        battle_log = [make_turn(t) for t in serialized.get('battle_log', [])]
-        device1_packets = restore_packets(serialized.get('device1_packets', []))
-        device2_packets = restore_packets(serialized.get('device2_packets', []))
-
-        return sim_models.BattleResult(
-            winner=winner,
-            device1_final=device1_final,
-            device2_final=device2_final,
-            battle_log=battle_log,
-            device1_packets=device1_packets,
-            device2_packets=device2_packets
-        )
+    def _begin_battle(self, why):
+        encounter = self.battle_encounter
+        encounter.animated_sprite.stop()
+        if getattr(self, '_live_banners', None) is not None:
+            self._live_banners.stop()
+        self._live_intro = None
+        encounter.phase = "battle"
+        encounter.frame_counter = 0
+        runtime_globals.game_console.log(why)
 
     def update(self) -> None:
         """
@@ -598,18 +549,23 @@ class SceneBattlePvP:
             # Handle alert phase
             if self.battle_encounter.phase == "alert":
                 self.alert_timer += 1
-                if self.alert_timer > game_globals.configuration.frame_rate * 3:  # 3 seconds
-                    self.battle_encounter.phase = "battle"
-                    self.battle_encounter.frame_counter = 0
-                    runtime_globals.game_console.log("[SceneBattlePvP] Transitioning from alert to battle phase")
+                rate = game_globals.configuration.frame_rate
+                if getattr(self, '_live_intro', None):
+                    self._update_live_intro(rate)
+                    return
+                intro = getattr(self, 'alert_intro', None)
+                if intro is not None:
+                    intro.show_at(self.alert_timer / max(1, rate))
+                # The teams for 3 s, then the device's OK (ui.battle_banners;
+                # owner, 2026-11-18: "the OK would replace the Battle one for
+                # non local pvp battles"), then the battle
+                if self.alert_timer == int(rate * self.TEAMS_SECONDS) + 1:
+                    self.battle_encounter._play_banner("OK", self.OK_SECONDS)
+                if self.alert_timer > rate * (self.TEAMS_SECONDS + self.OK_SECONDS):
+                    self._begin_battle("[SceneBattlePvP] Transitioning from alert to battle phase")
                 return
-            
+
             self.battle_encounter.update()
-            
-            # Check if battle is complete
-            if self.battle_encounter.phase == "result" or self.battle_encounter.phase == "clear":
-                # Battle completed, check for return to game
-                pass
 
     def draw(self, surface: pygame.Surface) -> None:
         """
@@ -619,8 +575,18 @@ class SceneBattlePvP:
         if self.battle_encounter:
             # Handle alert phase drawing
             if self.battle_encounter.phase == "alert":
-                surface.fill(ui_constants.COMBAT_BLUE)
-                self.battle_encounter.ui_manager.draw(surface)
+                ready = getattr(self, '_live_banners', None)
+                if ready is not None and ready.is_animation_playing():
+                    ready.draw(surface)
+                elif self.battle_encounter.animated_sprite.is_animation_playing():
+                    self.battle_encounter.animated_sprite.draw(surface)
+                elif getattr(self, '_live_intro', None):
+                    # Between the device's steps: no team plates
+                    surface.fill(ui_constants.COMBAT_BLUE)
+                else:
+                    intro = getattr(self, 'alert_intro', None)
+                    surface.fill(getattr(intro, 'background', ui_constants.COMBAT_BLUE))
+                    self.battle_encounter.ui_manager.draw(surface)
             else:
                 self.battle_encounter.draw(surface)
 

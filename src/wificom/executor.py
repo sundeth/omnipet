@@ -71,6 +71,8 @@ def fits(rom, battle_format):
             "%s has no battle format" % battle_format)
     if not isinstance(rom, DigiROM):
         return "not a DigiROM"
+    if protocol_constants.turn_based(battle_format):
+        return _fits_turns(rom, battle_format)
     wire = protocol_constants.get_wire(battle_format)
     signal = getattr(wire, "DCOM_OP", protocol_constants.DCOM_OP)
     if rom.signal_type != signal:
@@ -90,6 +92,27 @@ def fits(rom, battle_format):
     if magic is not None and literal and first[:4].hex().upper() != "%08X" % magic:
         return "addressed to %s, and %s is %08X" % (first[:4].hex().upper(),
                                                      battle_format, magic)
+    return None
+
+
+def _fits_turns(rom, battle_format):
+    """`fits` for a line fought a turn at a time (the Twin): its signal,
+    4-digit packets, and a header of four or one turn's one
+    (wificom.twin_toy plays it)."""
+    from battle.sim import protocol_constants, twin_wire
+
+    limits = protocol_constants.get_constants(battle_format)
+    if rom.signal_type != limits.DCOM_OP:
+        return "the %s signal, and %s is on %s" % (rom.signal_type, battle_format, limits.DCOM_OP)
+    if rom.turn not in (protocol_constants.DCOM_TURN_GO_FIRST,
+                        protocol_constants.DCOM_TURN_LISTEN):
+        return "turn %d only listens" % rom.turn
+    if rom.packet_hex_length != 4:
+        return "packets of %s digits, and %s sends 4" % (rom.packet_hex_length or "mixed",
+                                                        battle_format)
+    if len(rom) not in (twin_wire.HEADER_PACKETS, 1):
+        return "%d packets, and %s sends a header of %d, then one a turn" % (
+            len(rom), battle_format, twin_wire.HEADER_PACKETS)
     return None
 
 

@@ -219,8 +219,9 @@ class ModuleDataTests(unittest.TestCase):
         pool = json.load(open(os.path.join(SRC, "data", "attack_patterns", "COLOUR_ROWS.json"),
                               encoding="utf-8"))["rows"]
         for module, expected in (("PENGZ", 72), ("PENC", 240)):
-            quest = [e for e in self.load(module, "battle.json")["enemies"]
-                     if not e.get("special_encounter")]
+            # the adventure's round pets (journeys)
+            quest = [p for j in self.load(module, "battle.json")["journeys"] if j["type"] == "adventure"
+                     for a in j["areas"] for r in a["rounds"] for p in r.get("pets", [])]
             with self.subTest(module=module):
                 self.assertEqual(len(quest), expected)
                 self.assertTrue(all(e.get("attack_pattern") in pool for e in quest))

@@ -27,7 +27,7 @@ Otherwise the report says why:
                  it (a target missing on the version, a special target whose
                  key cannot be earned, a jogress partner that never exists)
     missed       a rolled route that never came up in ROLLS tries
-    not tested   TWIN's Event Communications (owner: not now)
+    not tested   a criterion this tool does not know yet
 
 What a player can reach (owner, 2026-10-15): condition hearts 0..the
 species' max, and a module uses them or mistakes, never both; mistakes from
@@ -77,21 +77,24 @@ PLAIN_STAGES = (5, 6, 7, 8, 9)
 
 #: Route criterion -> state variable (the pet attribute find_evolution reads).
 COUNTERS = {
-    "mistakes": "mistakes", "condition_hearts": "condition_hearts", "training": "effort",
+    "mistakes": "mistakes", "life_mistakes": "life_mistakes", "discipline_mistakes": "discipline_mistakes",
+    "condition_hearts": "condition_hearts", "training": "effort",
     "overfeed": "overfeed", "level": "level", "quests_completed": "quests_completed",
     "weight": "weight", "trophies": "trophies", "vital_values": "vital_values",
     "reliability": "reliability", "pvp": "pvp_battles", "sleep_disturbances": "sleep_disturbances",
     "battles": "battles", "win_count": "win", "total_battles": "totalBattles",
-    "form_minutes": "form_minutes", "virus": "virus", "poops": "poops",
+    "form_minutes": "form_minutes", "event_communication": "event_communications", "virus": "virus", "poops": "poops",
     "stage-5": "kills5", "stage-6": "kills6", "stage-7": "kills7", "stage-8": "kills8", "stage-9": "kills9",
 }
 RATIOS = {"win_ratio": ("win", "battles"), "total_win_ratio": ("totalWin", "totalBattles")}
 GCELL_KEYS = ("blue_gcells", "yellow_gcells", "red_gcells", "gcell_level", "gcells")
-NOT_TESTED = {"event_communication": "TWIN's Event Communications are not tested for 1.0 (owner)"}
-#: Keys that only describe a route or its partner, not the pet.
+#: Keys that only describe a route or its partner, not the pet (and how the
+#: evolution is shown: its cutscene and that cutscene's song).
 ROUTE_ONLY = {"to", "version", "chance", "at_death", "jogress", "jogress_name", "jogress_prefix",
               "jogress_stage", "jogress_version", "jogress_attribute", "defeat_tag_amount",
-              "item_use_amount", "stage", "attribute"}
+              "confirm", "item_use_amount", "stage", "attribute", "cutscene", "music",
+              # How `digisoul_dna` is read: one feed of its first type meets both rules
+              "digisoul_latest"}
 BATTLE_KEYS = {"battles", "win_count", "win_ratio", "total_battles", "total_win_ratio", "pvp",
                "area", "defeat_tag", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"}
 
@@ -147,6 +150,7 @@ class Ctx:
         self.areas = set(self.mod.adventure_areas)
         self.tags = {t for m in self.mod.monsters for t in (m.get("tags") or [])}
         self.items = self.mod.item_names
+        self.diet_groups = self.mod.diet_groups
         self.has_quests = bool(self.mod.quests)
 
 
@@ -221,6 +225,8 @@ def legal(key, form, ctx, route=None):
         if 0 < ctx.death_mistakes < UNBOUNDED:
             return 0, ctx.death_mistakes - 1
         return 0, UNBOUNDED
+    if key == "discipline_mistakes" and "discipline" not in ctx.visible:
+        raise Impossible("the module has no Discipline (visible_stats)")
     if key == "condition_hearts":
         if not ctx.use_condition_hearts:
             raise Impossible("the module counts mistakes, not condition hearts")
@@ -282,14 +288,15 @@ def neutral(form, ctx):
     """A form's state on arrival: the counters a fresh pet has."""
     hearts = int(form.get("condition_hearts") or 0)
     return {
-        "mistakes": 0, "condition_hearts": hearts, "effort": 0, "overfeed": 0, "level": 1,
+        "mistakes": 0, "life_mistakes": 0, "discipline_mistakes": 0, "condition_hearts": hearts, "effort": 0, "overfeed": 0, "level": 1,
         "quests_completed": 0, "weight": max(int(form.get("min_weight") or 0), 1),
         "trophies": 0, "vital_values": 0, "reliability": 15 if "reliability" in ctx.visible else 0,
         "pvp_battles": 0, "sleep_disturbances": 0, "battles": 0, "win": 0, "totalBattles": 0,
-        "totalWin": 0, "form_minutes": 0, "virus": 0, "poops": 0,
+        "totalWin": 0, "form_minutes": 0, "event_communications": 0, "virus": 0, "poops": 0,
         "kills5": 0, "kills6": 0, "kills7": 0, "kills8": 0, "kills9": 0,
         "gcell_points": 0, "special_encounter": False, "gcell_fragment": False, "dna": [],
         "item_uses": {}, "tag_defeats": {}, "unlocks": set(), "clock": None, "asleep": False,
+        "diet_counts": {}, "total_diet_counts": {},
     }
 
 
@@ -314,14 +321,16 @@ class Bench:
 
     def apply(self, pet, state):
         from core import game_globals
-        for key in ("mistakes", "condition_hearts", "effort", "overfeed", "level", "quests_completed",
+        for key in ("mistakes", "life_mistakes", "discipline_mistakes", "condition_hearts", "effort", "overfeed", "level", "quests_completed",
                     "weight", "trophies", "vital_values", "reliability", "pvp_battles",
                     "sleep_disturbances", "battles", "win", "totalBattles", "totalWin",
-                    "form_minutes", "virus", "gcell_points", "special_encounter", "gcell_fragment"):
+                    "form_minutes", "event_communications", "virus", "gcell_points", "special_encounter", "gcell_fragment"):
             setattr(pet, key, state[key])
         pet.dna = list(state["dna"])
         pet.item_uses = dict(state["item_uses"])
         pet.tag_defeats = dict(state["tag_defeats"])
+        pet.diet_counts = dict(state.get("diet_counts") or {})
+        pet.total_diet_counts = dict(state.get("total_diet_counts") or {})
         pet.area = int(state.get("area") or 0)
         kills = [0] * 11
         for level in PLAIN_STAGES:
@@ -330,6 +339,11 @@ class Bench:
         # Fed, strong, healthy and due: nothing but the route holds it back.
         pet.hunger = max(1, int(getattr(pet, "stomach", 0) or 4))
         pet.strength = max(4, int(getattr(pet, "stomach", 0) or 4))
+        # The need meters (utils.need_meters: Thirst, Happiness) full.
+        from utils import need_meters
+        from utils.module_utils import get_module
+        for meter in need_meters.METERS:
+            setattr(pet, meter, need_meters.cap(get_module(pet.module), meter))
         pet.sick = pet.injury = 0
         pet.dying = False
         pet.evolution_failed = False
@@ -411,8 +425,8 @@ def requirements(route, form, ctx, state):
     for key, value in route.items():
         if key in ROUTE_ONLY:
             continue
-        if key in NOT_TESTED:
-            raise NotTested(NOT_TESTED[key])
+        if key == "event_communication" and not getattr(ctx.game_module, "event_communication", False):
+            raise Impossible("the module has no Event Communication")
         if key in COUNTERS:
             lo, hi = window(route, key, form, ctx)
             windows[key] = (lo, hi)
@@ -457,15 +471,58 @@ def requirements(route, form, ctx, state):
             state["tag_defeats"] = {value: amount[0]}
         elif key == "time_range":
             state["clock"] = clock_in(value)
-        elif key in ("item",):
+        elif key in ("diet", "total_diet"):
+            meals = diet_meals(value, ctx)
+            if key == "diet":
+                state["diet_counts"] = meals
+                life = dict(state.get("total_diet_counts") or {})
+                for group, count in meals.items():
+                    life[group] = max(life.get(group, 0), count)
+                state["total_diet_counts"] = life
+            else:
+                state["total_diet_counts"] = meals
+        elif key == "item":
+            if received_item(route, ctx):
+                given = {row.get("item") for row in ctx.game_module.event_communication_outcomes}
+                if value not in given:
+                    raise Impossible(f"no Event leaves the item '{value}'")
+                state["item_uses"] = {value: int(route.get("item_amount") or 1)}
+        elif key == "item_amount":
             continue
         else:
             raise NotTested(f"criterion '{key}' unknown to the crawler")
     return windows
 
 
+def received_item(route, ctx):
+    """Whether the route's item counts as an Event leaves it (item.json
+    `counts_on_receive`, the Twin's Bomb): its route is then taken at the
+    evolution, not from a menu."""
+    from utils import evolution_rules
+    return bool(route.get("item")) and evolution_rules.counts_on_receive(ctx.game_module, route["item"])
+
+
 class NotTested(Exception):
     pass
+
+
+def diet_meals(pairs, ctx):
+    """Meals by group that meet a route's diet pairs (utils.evolution_rules.
+    diet_met): each group its percent in meals, so the shares hold when they
+    add up to 100 or less. Raises Impossible for a group no meal counts in
+    or shares over 100."""
+    meals = {}
+    for group, percent in pairs or ():
+        group, percent = int(group), int(percent)
+        if group not in ctx.diet_groups:
+            raise Impossible(f"no item eaten counts in diet group {group}")
+        if percent > 0:
+            meals[group] = meals.get(group, 0) + percent
+    if sum(meals.values()) > 100:
+        raise Impossible(f"diet shares add up to {sum(meals.values())}%")
+    if not meals and pairs:
+        meals[int(pairs[0][0])] = 1
+    return meals
 
 
 def clock_in(time_range):
@@ -604,6 +661,9 @@ def take(bench, form, route, kind, state, partner=None, index=None):
     target = route.get("to")
     if kind in ("normal", "immediate"):
         pet.update_evolution()
+        # A `confirm` route is offered, not taken: the player accepts it.
+        if getattr(pet, "evolution_offer", None):
+            pet.accept_offer()
     elif kind == "death":
         pet._death_evolution()
     elif kind == "item":
@@ -664,7 +724,7 @@ def jogress_partners(route, form, ctx, bench):
     the target in the partner's own line (owner: both Digimon need it); in a
     Dual jogress each pet takes its own route, so a matching partner is
     enough. Pets of a module on the same battle protocol count too (PENGZ
-    with the Pendulum Color, DMRV with the DM20)."""
+    with the Pendulum Color, DMVR with the DM20)."""
     from utils.jogress_utils import matches_partner, is_jogress, is_dual
     owner = bench.pet(form, neutral(form, ctx))
     found, wrong_line = [], []
@@ -688,7 +748,7 @@ def jogress_partners(route, form, ctx, bench):
 
 
 def crawl_route(bench, form, index, route, ctx):
-    kind = kind_of(route)
+    kind = "normal" if received_item(route, ctx) else kind_of(route)
     row = {"module": ctx.name, "form": form.get("name"), "version": form.get("version"),
            "stage": form.get("stage"), "route": index, "to": route.get("to"), "kind": kind}
     state = neutral(form, ctx)
@@ -787,7 +847,10 @@ def _box(route, form, ctx):
     cannot vary (the route is then left out of it)."""
     out = {}
     for key, value in route.items():
-        if key in ROUTE_ONLY or key in ("time_range", "dna", "digisoul_dna", "item", "item_amount"):
+        if key in ROUTE_ONLY or key in ("time_range", "dna", "digisoul_dna", "item", "item_amount",
+                                        "diet", "total_diet"):
+            # Not varied: a fresh form has eaten nothing grouped, which
+            # meets no diet route (the game has the last word).
             continue
         if key in COUNTERS or key in RATIOS or key.startswith("stage-"):
             lo, hi = _range(value)
@@ -894,6 +957,8 @@ def take_pet(pet, route, kind):
     target = route.get("to")
     if kind in ("normal", "immediate"):
         pet.update_evolution()
+        if getattr(pet, "evolution_offer", None):
+            pet.accept_offer()
     elif kind == "death":
         pet._death_evolution()
     return pet.name == target
@@ -1004,7 +1069,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "tmp", "release-reports", "evolutions"))
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
-    names = args.modules or audit.RELEASE_MODULES
+    names = args.modules or audit.NEXT_RELEASE_MODULES
     rows = crawl(names, args.quiet)
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "evolution_crawl.json"), "w", encoding="utf-8") as fh:

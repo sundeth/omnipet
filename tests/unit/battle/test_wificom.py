@@ -116,7 +116,8 @@ class LineCheck(unittest.TestCase):
             ("DMOG", "V1-FC03-FD02-FD02", "packets"),                  # DMOG sends two
             ("DM20", "V1-1234567890AB", "digits"),
             ("PENC", "C1-47444C43000000010000000000009388", "addressed"),   # DMC's magic
-            ("TWIN", "IC2-0007", "battle format"),
+            ("TWIN", "IC2-0007-0007", "packets"),                      # a header is 4, a turn 1
+            ("TWIN", "V2-0007", "signal"),
             (None, "V1-FC03", "no battle format"),
         ]
         for fmt, code, word in cases:

@@ -71,8 +71,12 @@ def register_digidex_entry(name: str, module: str, version: int, reward: bool = 
 
     ``reward`` controls whether the Progress-Mode "new pet" coin is granted on
     first discovery (the digidex entry is always recorded regardless).  Scripted
-    discoveries like the tutorial pass reward=False.
+    discoveries pass reward=False. The tutorial's Digimon are not recorded at
+    all: nothing is while it holds the player's progress (owner, 2026-12-01).
     """
+    from core import game_globals
+    if game_globals.progress_held():
+        return
     data = load_digidex()
     exists = any(
         p["name"] == name and p["module"] == module and p["version"] == version
@@ -99,15 +103,6 @@ def known_pet_keys() -> set:
     read instead of one per pet, which made opening it take a second.
     """
     return {(p.get("name"), p.get("module"), p.get("version")) for p in load_digidex()}
-
-
-def is_pet_unlocked(name: str, module: str, version: int) -> bool:
-    """Check whether a specific pet has already been unlocked."""
-    data = load_digidex()
-    return any(
-        p["name"] == name and p["module"] == module and p["version"] == version
-        for p in data
-    )
 
 
 def get_module_known_count(module) -> int:

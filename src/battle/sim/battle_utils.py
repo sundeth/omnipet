@@ -15,8 +15,6 @@ def _load_json(file_path):
         return json.load(f)
 
 
-DMX_PATTERN_TABLE = None
-
 #: One loaded table per device line on this wire. DMX's was measured; the
 #: others still read the pre-measurement copy under their own name.
 _PATTERN_TABLES = {}
@@ -210,27 +208,16 @@ def _dmc_patterns():
                                     "data", "attack_patterns", "DMC.json")
         DMC_PATTERN_TABLE = _load_json(pattern_path)
     return DMC_PATTERN_TABLE["patterns"]
-DM20_PATTERN_TABLE = None
+
+
 DM20_TAG_PATTERNS = None  # Loaded from JSON
 
-# DM20 single battle attack patterns (verified from actual DM20 device)
 #: Both of the Ver.20th's tables, from data/attack_patterns/DM20.json.
 DM20_PATTERN_TABLE = None
 
 #: The Pendulum 20th's, from data/attack_patterns/PEN20.json. **Its own** --
 #: not one of its fifteen rows matches DM20's, which this used to assume.
 PEN20_PATTERN_TABLE = None
-
-#: A value is the attack, and the attack is its damage.
-DM20_SINGLE_WEAK = 1
-DM20_SINGLE_STRONG = 2
-DM20_DOUBLE_WEAK = 3
-DM20_DOUBLE_STRONG = 4
-
-#: Possible damage values in a single battle. Critical is a fifth attack that
-#: only Tag Battles reach, so it is not among them.
-DM20_DAMAGE_VALUES = [DM20_SINGLE_WEAK, DM20_SINGLE_STRONG,
-                      DM20_DOUBLE_WEAK, DM20_DOUBLE_STRONG]
 
 
 def _dm20_table():
@@ -324,24 +311,7 @@ def get_20th_enemy_pattern(stage, battle_format="DM20"):
                 else rows[-1]["pattern"])
 
 
-def get_dm20_enemy_pattern(stage):
-    """The five attacks an adventure enemy throws on the Ver.20th's line.
-
-    An enemy plays no minigame, so there is no meter to read a row from. Its
-    stage stands in, and every row is one of the **measured** meter rows --
-    chosen so total damage rises strictly with the stage -- so an enemy is
-    always throwing a pattern the device really produces.
-    """
-    rows = _dm20_table()["enemy_patterns"]
-    stage = int(stage or 1)
-    for row in rows:
-        if row["stage"] == stage:
-            return list(row["pattern"])
-    return list(rows[0]["pattern"] if stage < rows[0]["stage"]
-                else rows[-1]["pattern"])
-
-
-def get_dm20_single_battle_attack_pattern(pattern_index: int, minigame_taps: int = 0) -> list:
+def get_dm20_single_battle_attack_pattern(pattern_index: int) -> list:
     """The five attacks a Ver.20th throws for a given tap meter.
 
     **Measured**: fifteen battles against a real Ver.20th, one per point of
@@ -356,7 +326,6 @@ def get_dm20_single_battle_attack_pattern(pattern_index: int, minigame_taps: int
 
     Args:
         pattern_index: the Attack field from packet 3, 0-14.
-        minigame_taps: unused, kept for callers that pass it.
 
     Returns:
         Five damage values, 1-4.
@@ -366,48 +335,44 @@ def get_dm20_single_battle_attack_pattern(pattern_index: int, minigame_taps: int
     return list(rows[pattern_index]["pattern"])
 
 
-def get_dm20_tag_battle_attack_pattern(bar1: int, bar2: int, taps: int) -> list:
-    """
-    Get DM20 attack pattern for tag battles.
-    
-    In tag battles, the pattern depends on:
-    - bar1: Tag meter value for device1 (0-3)
-    - bar2: Tag meter value for device2 (0-7) 
-    - taps: Number of button presses (0-14)
-    
+#: The Ver.20th's fifth attack, which only tag battles reach.
+DM20_CRITICAL = 5
+
+
+def get_dm20_tag_pattern(first_meter: int, taps: int) -> list:
+    """The five attacks of a Ver.20th tag battle, with their double shots.
+
+    `tag_grid` in DM20.json: the guide's table as the owner's picture has it
+    (utilities/minigames/DM20TagPattern.PNG), a row for each stop of the
+    first meter (1-4 arrows) and a column for the tap count. Values as the
+    single table's -- 1 single weak, 2 single strong, 3 double weak, 4 double
+    strong -- and 5, the critical. Tag Training plays it; the tag battle's
+    protocol is not implemented. The older list without the doubles is
+    `tag` (`load_dm20_tag_patterns`).
+
     Args:
-        bar1: Tag meter for device1 (0-3)
-        bar2: Tag meter for device2 (0-7)
-        taps: Number of button presses in minigame (0-14)
-        
+        first_meter: where the first meter stopped, 1-4 arrows.
+        taps: presses on the strength bar, 0-14.
+
     Returns:
-        List of 5 damage values [1-3] for tag battle (includes critical hits)
-        Returns first 4 if pattern not found (fallback to single battle pattern)
+        Five values, 1-5. The single table's row when the grid is missing.
     """
-    patterns = load_dm20_tag_patterns()
-    
-    if not patterns:
-        # Fallback to single battle pattern
+    grid = _dm20_table().get("tag_grid") if isinstance(_dm20_table(), dict) else None
+    taps = max(0, min(14, int(taps or 0)))
+    if not grid:
         return get_dm20_single_battle_attack_pattern(taps)
-    
-    # Find matching pattern
-    for entry in patterns:
-        if entry['bar1'] == bar1 and entry['bar2'] == bar2 and taps in entry['taps']:
-            return entry['pattern']
-    
-    # No match found - use single battle pattern as fallback
-    single_pattern = get_dm20_single_battle_attack_pattern(taps)
-    # Extend to 5 attacks by duplicating first attack (as per DM20 spec)
-    return single_pattern + [single_pattern[0]]
+    rows = grid["rows"]
+    row = rows[max(1, min(len(rows), int(first_meter or 1))) - 1]
+    for column, (low, high) in enumerate(grid["taps"]):
+        if low <= taps <= high:
+            return list(row[column])
+    return list(row[-1])
+
 
 #: The lines whose table is keyed on (stage, level band, charge), each in
 #: its own file. They share the shape and nothing else -- see
 #: `get_attack_pattern`.
 TIERED_PROTOCOLS = ("DMX", "PENZ")
-
-#: Every format riding the DMX packet layout, which is a different question
-#: from which table it reads: DMC rides the wire and keeps its own rows.
-DMX_WIRE_PROTOCOLS = ("DMX", "PENZ", "DMC")
 
 
 #: DMC's pre-measurement (level, charge) table, from DMC.json on first use.
@@ -1142,9 +1107,10 @@ _DMM_ATTRIBUTES = {"Va": "Va", "Vaccine": "Va", "Da": "Da", "Data": "Da",
 def dmm_column(stage=None, attribute=None):
     """The DMM.json column a Digimon of this stage and attribute reads.
 
-    Stage 1-3, Stage 6 and Stage 7 are one column each whatever the
-    attribute; Stages 4 and 5 split by it. A Free pet, or any attribute a stage has no column for,
-    takes that stage's first column (Vaccine). A stage outside the table --
+    Stage 1-3 and Stage 6 are one column each whatever the attribute;
+    Stages 4, 5 and 7 split by it (Stage 7 into Vaccine and Virus, since an
+    Omnimon's reading). A Free pet, or any attribute a stage has no column
+    for, takes that stage's first column (Vaccine). A stage outside the table --
     a pet from another module on this wire -- takes the nearest one.
     """
     columns = _dmm_table()["columns"]
@@ -1249,6 +1215,176 @@ def get_dmm_grade(pattern):
         if score >= thresholds[name]:
             return grade
     return 0
+
+
+# ----------------------------------------------------------------------
+# The Digimon Mini Xros Wars' count
+# ----------------------------------------------------------------------
+#
+# The Mini's Count Bar, dealt by three numbers (XWM.json, built from the
+# rows read off the owner's devices): the Digimon's index, its Strength and
+# the count. Every pattern is stored for a band of indexes (the starter and
+# the materials and forms of rungs 0-2, 3-5 and 6-8), a Strength range (0-3,
+# 4-6, 7-9, 10-12, 13-15) and one count. An XWM Digimon passes its own
+# three; a Digimon of any other module reads an index and a Strength out of
+# its Power (5 + 16 x rung + Strength, protocol_constants.XWM), as the device
+# would see it on the wire.
+
+_XWM_CELLS = None
+
+
+def _xwm_table():
+    return _pattern_table("XWM")
+
+
+def _xwm_cells():
+    """{(index, strength, count): pattern} for every index the table names."""
+    global _XWM_CELLS
+    if _XWM_CELLS is None:
+        cells = {}
+        for entry in _xwm_table()["patterns"]:
+            low, high = entry["strength"]
+            for first, last in entry["indexes"]:
+                for index in range(first, last + 1):
+                    for strength in range(low, high + 1):
+                        cells[(index, strength, entry["count"])] = entry["pattern"]
+        _XWM_CELLS = cells
+    return _XWM_CELLS
+
+
+def xwm_key(index=None, strength=None, power=None, rung=None):
+    """The (index, Strength) a Digimon reads the table at.
+
+    An index the table names keeps its own, with the *strength* given or the
+    one its *power* holds above its rung's base. Anything else -- a Digimon
+    of another module, index 0 off the wire -- takes the rung and the
+    Strength its *power* gives (or the *rung* given, at Strength 0) and
+    plays that rung's index (`outsiders`).
+    """
+    from battle.sim import protocol_constants
+    limits = protocol_constants.XWM
+    table = _xwm_table()
+    top = table["max_strength"]
+    rungs = table["rungs"]
+
+    def held(value, rung_of):
+        try:
+            return max(0, min(top, int(value) - (limits.RUNG_BASE + limits.RUNG_STEP * rung_of)))
+        except (TypeError, ValueError):
+            return 0
+
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        index = None
+    if index is not None and str(index) in rungs:
+        if strength is None:
+            strength = held(power, rungs[str(index)]) if power is not None else 0
+        return index, max(0, min(top, int(strength or 0)))
+    if rung is None:
+        rung = limits.rung_for_power(power) if power is not None else 0
+    rung = max(0, min(limits.MAX_RUNG, int(rung)))
+    if strength is None:
+        strength = held(power, rung) if power is not None else 0
+    return (table["outsiders"]["index_by_rung"][rung],
+            max(0, min(top, int(strength or 0))))
+
+
+def xwm_row(count, index=None, strength=None, power=None, rung=None):
+    """The pattern (a set of five, unshuffled) for these three numbers."""
+    table = _xwm_table()
+    count = max(0, min(int(count or 0), table["max_count"]))
+    index, strength = xwm_key(index, strength, power, rung)
+    return list(_xwm_cells()[(index, strength, count)])
+
+
+def get_xwm_pattern(count, rng=None, index=None, strength=None, power=None, rung=None):
+    """The five rounds a Mini Xros Wars Digimon throws for a count, shuffled.
+
+    The row is the one stored for the Digimon's index, its Strength and the
+    count (`xwm_key` says which index and Strength an outsider plays). A
+    count past the table reads its last cell. As on the Mini, a row is a set,
+    so its order is dealt afresh every time; pass *rng* to make it
+    repeatable.
+    """
+    pattern = xwm_row(count, index, strength, power, rung)
+    (rng or random).shuffle(pattern)
+    return pattern
+
+
+def xwm_enemy_count(index=None, strength=None, power=None, rung=None):
+    """The count an adventure enemy plays (ours: the device's opponents'
+    charge is unread): the lowest whose row, at the enemy's index and
+    `enemy.strength`, costs at least its rung's `damage_by_rung` HP, or the
+    count of the costliest row if none does."""
+    from battle.sim import protocol_constants
+    table = _xwm_table()
+    enemy = table["enemy"]
+    if strength is None:
+        strength = enemy["strength"]
+    index, strength = xwm_key(index, strength, power, rung)
+    need = enemy["damage_by_rung"][str(table["rungs"][str(index)])]
+    damage = protocol_constants.XWM.HIT_DAMAGE
+    costs = [sum(damage[v] for v in xwm_row(count, index, strength))
+             for count in range(table["max_count"] + 1)]
+    for count, cost in enumerate(costs):
+        if cost >= need:
+            return count
+    return costs.index(max(costs))
+
+
+def get_xwm_enemy_pattern(index=None, strength=None, power=None, rung=None, rng=None):
+    """The five rounds an X Battle enemy throws: no charge and no Strength
+    meter, so it plays `xwm_enemy_count` at `enemy.strength` (or the
+    *strength* given), at its own index (or the rung its *power* gives)."""
+    if strength is None:
+        strength = _xwm_table()["enemy"]["strength"]
+    count = xwm_enemy_count(index, strength, power, rung)
+    return get_xwm_pattern(count, rng=rng, index=index, strength=strength, power=power, rung=rung)
+
+
+def xwm_counts_for(pattern, index=None, strength=None, power=None, rung=None):
+    """The counts at which a Digimon of this index and Strength (or this
+    Power) throws this row."""
+    wanted = sorted(pattern)
+    return [count for count in range(_xwm_table()["max_count"] + 1)
+            if sorted(xwm_row(count, index, strength, power, rung)) == wanted]
+
+
+def xwm_pet_key(pet):
+    """(index, Strength) for one of Omnipet's pets on this line: an XWM pet's
+    own, anyone else's from its Power (`xwm_key`)."""
+    power = pet.get_power() if hasattr(pet, "get_power") else getattr(pet, "power", 0)
+    if is_xwm_module(getattr(pet, "module", None)):
+        return xwm_key(getattr(pet, "index", None), getattr(pet, "strength", None), power)
+    return xwm_key(power=power)
+
+
+def is_xwm_module(module_name):
+    """Whether *module_name*'s Digimon play the Xros Mini's count columns:
+    its module fights on the XWM line."""
+    from battle.sim import protocol_constants
+    try:
+        from core import runtime_globals
+        modules = getattr(runtime_globals, "game_modules", None) or {}
+    except Exception:  # pylint: disable=broad-except
+        modules = {}
+    module = modules.get(module_name)
+    protocol = getattr(module, "battle_protocol", None) if module is not None else None
+    return protocol_constants.canonical_format(protocol or "") == "XWM"
+
+
+def count_bar_pattern(count, pet, rng=None):
+    """A Count Bar row for *pet*: the Xros Mini's table (by its own index and
+    Strength) for a Digimon of an XWM module, else the Mini's (by stage and
+    attribute).
+    The training and the charge share it, so a pet trains on the rows it
+    battles with."""
+    if is_xwm_module(getattr(pet, "module", None)):
+        index, strength = xwm_pet_key(pet)
+        return get_xwm_pattern(count, rng=rng, index=index, strength=strength)
+    return get_dmm_pattern(count, rng=rng, stage=getattr(pet, "stage", None),
+                           attribute=getattr(pet, "attribute", None))
 
 
 # ----------------------------------------------------------------------
@@ -1488,8 +1624,7 @@ def get_attack_pattern(level, mini_game, protocol="DMX", stage=None):
     # has, and a wrong answer is easier to see than a crash.
     return [1, 1, 1, 1, 1]
 
-#: value -> damage for the DMX wire, filled from DMX.json on first use.
-DMX_DAMAGE_BY_VALUE = None
+#: value -> damage for each line, filled from its table on first use.
 _DAMAGE_BY_PROTOCOL = {}
 
 
@@ -1538,27 +1673,3 @@ def get_attack_damage(pattern_value, protocol="DMX"):
             for spec in table.get("attack_types", {}).values()
         }
     return _DAMAGE_BY_PROTOCOL[protocol].get(pattern_value, pattern_value)
-
-
-def get_dm20_attack_pattern(tag_meter, taps):
-    """
-    Retrieves the correct attack pattern for the DM20 protocol based on tag_meter and taps.
-    This is the legacy method - use get_dm20_single_battle_attack_pattern for single battles.
-    
-    :param tag_meter: The tag meter value (0-3) for tag battles, or 0 for single battles
-    :param taps: The number of taps (0-14) from the minigame
-    :return: A list representing the attack pattern [1-5 damage values]
-    """
-    global DM20_PATTERN_TABLE
-    if DM20_PATTERN_TABLE is None:
-        # Load the DM20 pattern table from the JSON file
-        pattern_path = os.path.join(os.path.dirname(__file__), "..", "..", "data", "attack_patterns", "DM20.json")
-        DM20_PATTERN_TABLE = _load_json(pattern_path)
-
-    # Search for the matching pattern in the table
-    for entry in DM20_PATTERN_TABLE:
-        if entry["bar1"] == tag_meter and taps in entry["taps"]:
-            return entry["pattern"]
-
-    # Fallback pattern if no match is found
-    return [1, 1, 1, 1, 1]

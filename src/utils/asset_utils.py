@@ -1,3 +1,4 @@
+import re
 import os
 import pygame
 from core import runtime_globals
@@ -38,6 +39,24 @@ def sound_load(rel_path: str):
     else:
         return pygame.mixer.Sound(rel_path)
 
+def asset_snake(word: str) -> str:
+    """A sprite's name as its file is called: lower case, words apart
+    ("VersusFrame_PVPClient" -> "versus_frame_pvp_client"). Every asset file is
+    lower case, so it is found the same on Windows, Linux and Android."""
+    word = word.replace(" ", "_")
+    word = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", word).lower()
+    return word.replace("d_com", "dcom").replace("g_cell", "gcell")
+
+
+def ui_sprite_path(name: str) -> str:
+    """The file of the UI sprite *name*, "<Group>_<Name>":
+    ``assets/ui/<group>/<name>.png`` ("Combat_Win1" -> assets/ui/combat/win1.png)."""
+    group, _, rest = name.partition("_")
+    if not rest:
+        return f"assets/ui/{asset_snake(name)}.png"
+    return f"assets/ui/{group.lower()}/{asset_snake(rest)}.png"
+
+
 def resolve_path(rel_path: str) -> str:
     """
     Resolve a file path for Android environment.
@@ -63,8 +82,8 @@ def resolve_path(rel_path: str) -> str:
 #: size and enlarges the text by a whole number instead.
 PIXEL_FONT_SIZES = {
     "vpet_font.ttf": 13,     # 1300 units per em, 100 per pixel
-    "proggysmall.ttf": 16,   # 2048 units per em, 128 per pixel
-    "digimonbasic.ttf": 12,  # traced outlines, about 87 units per pixel
+    "proggy_small.ttf": 16,  # 2048 units per em, 128 per pixel
+    "digimon_basic.ttf": 12,  # traced outlines, about 87 units per pixel
 }
 
 
@@ -132,8 +151,9 @@ class _PixelFont(pygame.font.Font):
     #: What replaces a character the font draws as its missing-glyph box
     #: (DigimonBasic, the title font, has no ' ` [ ] |: a team called
     #: "Tamer's Team" showed "TAMER[box]S TEAM"). Characters the font has
-    #: are never touched.
-    SUBSTITUTES = {"'": "", "`": "", "[": "(", "]": ")", "|": "/"}
+    #: are never touched. The full-width colon is digimon.net's, in the
+    #: Digimon Database's Apollomon\uff1aWhispered (none of the fonts has it).
+    SUBSTITUTES = {"'": "", "`": "", "[": "(", "]": ")", "|": "/", "\uff1a": ":"}
 
     def __init__(self, path, size, scale=1):
         super().__init__(path, size)
@@ -233,7 +253,7 @@ def font_load(rel_path: str, size: int):
     same width.
 
     Args:
-        rel_path: Relative path to font file (e.g., 'assets/DigimonBasic.ttf') or None for default
+        rel_path: Relative path to font file (e.g., 'assets/fonts/digimon_basic.ttf') or None for default
         size: Font size in pixels
 
     Returns:
@@ -263,6 +283,24 @@ def font_load(rel_path: str, size: int):
     else:
         font = _PixelFont(rel_path, size, scale)
     _font_cache[key] = font
+    return font
+
+
+def base_font(rel_path: str, size: int):
+    """The font at *size* pixels on the 240 canvas: scale 1, no minimum.
+
+    For components that draw at the base resolution and scale the finished
+    picture by the UI scale (the reworked scenes' frame: ui.components.title_bar,
+    header_button), so text grows in whole pixels with the sprites around it.
+    On screen that is *size* x UI scale, which meets min_font_size() for the
+    text font's 16. Draws without anti-aliasing and substitutes the characters
+    the font lacks, like font_load.
+    """
+    key = ("base", rel_path, int(size))
+    font = _font_cache.get(key)
+    if font is None:
+        font = _PixelFont(resolve_path(rel_path), int(size), 1)
+        _font_cache[key] = font
     return font
 
 def open_json(rel_path: str, mode='r', encoding='utf-8'):

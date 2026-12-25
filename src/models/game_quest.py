@@ -64,19 +64,5 @@ class GameQuest:
             
         return False
     
-    def is_expired(self, current_date: datetime) -> bool:
-        """
-        Checks if the quest has expired (older than 1 day).
-        """
-        return (current_date - self.date_obtained).days >= 1
-    
-    def get_progress_percentage(self) -> float:
-        """
-        Returns progress as a percentage (0.0 to 1.0).
-        """
-        if self.target_amount == 0:
-            return 1.0
-        return min(self.current_amount / self.target_amount, 1.0)
-    
     def __str__(self) -> str:
         return f"{self.name} ({self.current_amount}/{self.target_amount}) - {self.status.name}"

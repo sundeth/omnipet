@@ -28,12 +28,14 @@
             <a href="#sleep">Sleep</a>
             <a href="#heal">Sickness and Injury</a>
             <a href="#evolution">Evolution</a>
+      <a href="#twin">Digimon Twin and Mini Xros Wars</a>
+      <a href="#other-pets">Tamagotchi and DinoKun</a>
             <a href="#death">Care Mistakes and Death</a>
             <a href="#library">Library</a>
             <a href="#freezer">Freezer</a>
             <a href="#digidex">Digidex</a>
             <a href="#cards">Cards</a>
-            <a href="#connect">Connect</a>
+            <a href="#connect">Shop</a>
             <a href="#settings">Settings</a>
             <a href="#modules">Modules</a>
         </nav>
@@ -49,7 +51,7 @@
                 <div class="screen-row">
                     <img class="shot" src="../assets/manual/setup_mode.png" alt="Mode choice: Progress Mode and Free Mode">
                     <div>
-                        <p>The first start runs a short setup. START or B skips it and goes to the mode choice.</p>
+                        <p>The first start runs a short setup. SKIP SETUP (or START or B) goes to the mode choice.</p>
                         <ol class="steps">
                             <li><strong>Input setup</strong> (skipped on Android and touch screens): press any button on the device you
                                 want to use, then each button the game asks for (UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT).
@@ -62,10 +64,10 @@
                             <thead><tr><th>Mode</th><th>What it allows</th></tr></thead>
                             <tbody>
                                 <tr><td>Progress Mode</td><td>Needs an Omninet account. Modules and training modes are owned or bought with Coins earned in play; the Arena and the whole Shop are open.</td></tr>
-                                <tr><td>Free Mode</td><td>Every installed module and every feature is open from the start. No Arena; the Shop offers modules only.</td></tr>
+                                <tr><td>Free Mode</td><td>Every installed module and every feature is open from the start. No Arena; Omninet offers modules only.</td></tr>
                             </tbody>
                         </table>
-                        <p>The mode can be changed later in Settings &gt; Gameplay &gt; Change Mode. Each mode keeps its own save.
+                        <p>The mode can be changed later in Settings &gt; Change Mode. Each mode keeps its own save.
                             Accounts, Progress Mode and the Arena are covered in <a href="online-play.html">Online Play</a>.</p>
                     </div>
                 </div>
@@ -74,75 +76,63 @@
                     Digimon; START skips it, and Settings &gt; Gameplay &gt; Replay Tutorial plays it again.</p>
 
                 <h3>Choosing an egg</h3>
-                <p>Egg selection opens when the party is empty, or from an empty party slot in the Freezer. It has up to four steps.</p>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/egg_categories.png" alt="Egg selection: categories">
-                    <div>
-                        <p><strong>1. Category.</strong> CLASSICS, MODERN, CONVERSIONS or CUSTOM (the list of modules per category is in
-                            <a href="#modules" onclick="openSection('modules')">Modules</a>). A category with no usable module is greyed out;
-                            in Progress Mode only owned modules count. RANDOM picks a category, module, device and egg for you and
-                            highlights the egg; you still confirm it.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/egg_modules.png" alt="Egg selection: module page">
-                    <div>
-                        <p><strong>2. Module.</strong> Shows the module's logo, version, number of eggs and your progress in it:
-                            Digidex, Backgrounds, Secrets and Adventure, in percent. LEFT/RIGHT (or L/R, or the &lt; &gt; buttons)
-                            change module; SELECT (or START) chooses it.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/egg_devices.png" alt="Egg selection: Pendulum Color devices">
-                        <img class="shot" src="../assets/manual/egg_dim.png" alt="Egg selection: Vital Bracelet DIM cards">
-                    </div>
-                    <div>
-                        <p><strong>3. Device.</strong> Modules that model several physical devices show them here. A device with a single
-                            egg hatches it at once. The Vital Bracelet modules show their DIM and BEM cards instead of devices
-                            (second picture): VB and VH cards hold one egg each; the VBE Starter cards hold several, unlocked by
-                            clearing areas.</p>
-                        <p>Devices whose eggs are all held back for a later release are hidden (the Digimon Mini Ver.3.0 and the
-                            Digivice Burst in 1.0).</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/egg_grid.png" alt="Egg selection: eggs of a device">
-                    <div>
-                        <p><strong>4. Egg.</strong> Four eggs per page. Move to an egg and press SELECT (or START). L/R turn pages.</p>
-                        <p>Special eggs appear in the list once their unlock is earned and stay there. Examples: the Digital Monster X's
-                            Version SP (area 45), Digimon World's Punimon, Poyomon and Yuramon eggs (5, 10 and 15 Digidex entries), the
-                            Pendulum Color Godzilla's Ghidorah Digitama (area 10). Each module's documentation lists its own
-                            (<a href="module-guide.html">Module Guide</a>, Unlocks page).</p>
-                    </div>
-                </div>
+        <p>EGGS opens when the party is empty, or from an empty party slot in the Freezer.</p>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/egg_categories.png" alt="Egg selection: the modules of a category">
+        <div>
+        <p><strong>1. Module.</strong> The tabs are CLASSICS, MODERN, CONVERSIONS and CUSTOM (the list of modules per category is in
+        <a href="#modules" onclick="openSection('modules')">Modules</a>); L/R change tab. Each door is a module; in Progress Mode only
+        the ones you own. The last door is the SHOP. RANDOM picks a device and an egg for you; you still confirm it.</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/egg_devices.png" alt="Egg selection: Pendulum Color devices">
+        <img class="shot" src="../assets/manual/egg_dim.png" alt="Egg selection: Vital Bracelet DIM cards">
+        </div>
+        <div>
+        <p><strong>2. Egg.</strong> The module's page shows its version and your progress in it: Digidex, Backgrounds, Secrets and
+        Adventure, in percent. Under them is a row for each device with its eggs beside it. The Vital Bracelet modules show their DIM and
+        BEM cards instead of devices. A on an egg hatches it; L/R turn to the next module.</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/egg_grid.png" alt="Egg selection: an egg still locked">
+        <div>
+        <p>A dark egg with a padlock is still locked; choosing it says how it is won. Examples: the Digital Monster X's
+        Version SP (area 45), Digimon World's Punimon, Poyomon and Yuramon eggs (5, 10 and 15 Digidex entries), the
+        Pendulum Color Godzilla's Ghidorah Digitama (area 10). Each module's documentation lists its own
+        (<a href="module-guide.html">Module Guide</a>, Unlocks page).</p>
+        </div>
+        </div>
 
-                <h3>Hatching and shaking</h3>
-                <p>Every egg hatches at the first game minute after it is chosen; its hatch frames show from 5 seconds before.
-                    Shake the device (accelerometer) or press Y to shake the egg. On the Pendulum Color and the original Pendulum,
-                    an egg shaken 99 times or more before it hatches gives a <strong>Shaken</strong> Digimon (a flag on the Status
-                    screen; on the Pendulum Color it adds 10 Power).</p>
+        <h3>Hatching and shaking</h3>
+        <p>An egg hatches at the first game minute after it is chosen; the Tamagotchi's takes 5 minutes. The Digimon Mini Xros Wars has
+        no egg: its Digimon joins the party at once.
+        Shake the device (accelerometer) or press Y to shake the egg. On the Pendulum Color and the original Pendulum,
+        an egg shaken 99 times or more before it hatches gives a <strong>Shaken</strong> Digimon (a flag on the Status
+        screen; on the Pendulum Color it adds 10 Power).</p>
 
-                <h3>Traited Eggs</h3>
+        <h3>Traited Eggs</h3>
                 <p>Some devices give a Traited Egg. It has no separate entry: the next egg of the same module and version you
                     hatch uses it, and the Digimon starts with the Traited flag (and, on most devices, a higher starting level).</p>
                 <table class="data-table">
                     <thead><tr><th>How it is earned</th><th>Modules</th></tr></thead>
                     <tbody>
                         <tr><td>30% chance when a Digimon reaches Perfect</td><td>DMC, DMGZ, DMH</td></tr>
-                        <tr><td>Reaching Perfect with 100 or more battles</td><td>DMM</td></tr>
-                        <tr><td>48 hours after the last evolution</td><td>DM20, DMRV, PEN20, PENZ</td></tr>
+                        <tr><td>Reaching Perfect with 100 or more battles</td><td>DMM, TWIN</td></tr>
+            <tr><td>48 hours after the last evolution</td><td>DM20, DMVR, PEN20, PENZ</td></tr>
                         <tr><td>48 hours after the last evolution, with area 45 cleared</td><td>DMX</td></tr>
                         <tr><td>Win ratio at Adult (60%)</td><td>DMXW</td></tr>
                         <tr><td>Win ratio at Perfect</td><td>D-3</td></tr>
                         <tr><td>Win ratio of a Digimon that failed to evolve or aged out</td><td>PENC, PENGZ (PENGZ: lifetime ratio)</td></tr>
                         <tr><td>Outliving the lifespan</td><td>PENOG</td></tr>
                         <tr><td>Generation: a Digimon that dies at Perfect or later leaves its Digitama</td><td>IC</td></tr>
-                        <tr><td>None</td><td>DMOG, DW1, VB, VBE, VH</td></tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
+                        <tr><td>None</td><td>DMOG, DW1, TAMA, VB, VBE, VH, XWM</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
 
         <!-- ============================================================ CONTROLS -->
         <div class="content-section" id="controls">
@@ -153,22 +143,26 @@
                 <table class="data-table">
                     <thead><tr><th>Button</th><th>Keyboard</th><th>GPIO pin</th><th>Gamepad</th><th>General use</th></tr></thead>
                     <tbody>
-                        <tr><td>UP / DOWN / LEFT / RIGHT</td><td>Arrow keys</td><td>5 / 6 / 16 / 13</td><td>D-pad</td><td>Move</td></tr>
-                        <tr><td>A</td><td>Enter</td><td>21</td><td>0</td><td>Select, confirm</td></tr>
-                        <tr><td>B</td><td>Esc</td><td>20</td><td>1</td><td>Back, cancel, skip an animation</td></tr>
-                        <tr><td>X</td><td>Left Ctrl</td><td>15</td><td>3</td><td>Main screen: show or hide the needs hearts</td></tr>
-                        <tr><td>Y</td><td>Space</td><td>12</td><td>2</td><td>Shake (for devices without an accelerometer)</td></tr>
-                        <tr><td>L</td><td>none</td><td>23</td><td>9</td><td>Main screen: turn the screen upside down (for prism screens)</td></tr>
-                        <tr><td>R</td><td>Left Shift</td><td>14</td><td>10</td><td>Main screen: spread the Digimon evenly</td></tr>
-                        <tr><td>START</td><td>Backspace</td><td>26</td><td>6</td><td>Main screen: Settings. Elsewhere: confirm or start</td></tr>
-                        <tr><td>SELECT</td><td>Tab</td><td>19</td><td>4</td><td>Main screen: menu mode / Digimon mode. Elsewhere: switch view</td></tr>
+                        <tr><td>UP / DOWN / LEFT / RIGHT</td><td>Arrow keys</td><td>5 / 6 / 16 / 13</td><td>D-pad or left stick</td><td>Move</td></tr>
+                        <tr><td>A</td><td>Enter</td><td>21</td><td>Bottom face button (A, Cross)</td><td>Select, confirm</td></tr>
+                        <tr><td>B</td><td>Esc</td><td>20</td><td>Right face button (B, Circle)</td><td>Back, cancel, skip an animation</td></tr>
+                        <tr><td>X</td><td>Left Ctrl</td><td>15</td><td>Top face button (Y, Triangle)</td><td>Main screen: show or hide the needs hearts</td></tr>
+                        <tr><td>Y</td><td>Space</td><td>12</td><td>Left face button (X, Square)</td><td>Shake (for devices without an accelerometer)</td></tr>
+                        <tr><td>L</td><td>Page Up</td><td>23</td><td>Left shoulder or trigger</td><td>Change tab. Main screen: turn the screen upside down (for prism screens)</td></tr>
+                        <tr><td>R</td><td>Left Shift</td><td>14</td><td>Right shoulder or trigger</td><td>Change tab. Main screen: spread the Digimon evenly</td></tr>
+                        <tr><td>START</td><td>Backspace</td><td>26</td><td>Start (Options)</td><td>Main screen: Settings. Elsewhere: confirm or start</td></tr>
+                        <tr><td>SELECT</td><td>Tab</td><td>19</td><td>Back (Share)</td><td>Main screen: menu mode / Digimon mode. Elsewhere: switch view</td></tr>
                     </tbody>
                 </table>
                 <ul>
                     <li><strong>Shake</strong> comes from an accelerometer (the GamePi's I2C sensor, or the phone on Android) or the Y button.</li>
+                    <li><strong>Gamepads</strong>: the face buttons go by place, as on the GamePi, so Xbox, PlayStation and
+                        Switch-style pads play the same; a pad the game does not know uses the PlayStation numbering until
+                        you remap it. Typing (a login, a name) with only a gamepad brings up the on-screen keyboard: the
+                        D-pad picks a key, A types it, B deletes, START confirms.</li>
                     <li><strong>Mouse and touch</strong>: tap or click a button to press it; drag or the mouse wheel scroll lists. In touch mode no
-                        focus highlight is drawn and extra on-screen buttons (BACK, arrows) appear where a screen needs them.</li>
-                    <li>Every press answers with a sound: "menu" when something happens, "cancel" when nothing does.</li>
+                        focus highlight is drawn and extra on-screen buttons appear where a screen needs them.</li>
+                    <li>The line at the bottom of a menu says what the focused button does.</li>
                 </ul>
             </div>
         </div>
@@ -189,11 +183,11 @@
                                 <tr><td><img class="pixel" src="../assets/manual/icons/menu_feeding.png" width="24" height="24" alt=""> Food</td><td><a href="#inventory" onclick="openSection('inventory')">Inventory</a></td></tr>
                                 <tr><td><img class="pixel" src="../assets/manual/icons/menu_training.png" width="24" height="24" alt=""> Training</td><td><a href="#training" onclick="openSection('training')">Training</a>, when a selected Digimon can train</td></tr>
                                 <tr><td><img class="pixel" src="../assets/manual/icons/menu_battle.png" width="24" height="24" alt=""> Battle</td><td><a href="#battle" onclick="openSection('battle')">Battle</a>, when a selected Digimon can battle</td></tr>
-                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_clean.png" width="24" height="24" alt=""> Clean</td><td>Flushes the poop (<a href="#clean" onclick="openSection('clean')">Poop and Cleaning</a>)</td></tr>
+                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_clean.png" width="24" height="24" alt=""> Clean</td><td>Flushes the poop (<a href="#clean" onclick="openSection('clean')">Poop and Cleaning</a>). With a Tamagotchi or a DinoKun in the party, opens <a href="#other-pets" onclick="openSection('other-pets')">CARE</a></td></tr>
                                 <tr><td><img class="pixel" src="../assets/manual/icons/menu_sleep.png" width="24" height="24" alt=""> Light</td><td><a href="#sleep" onclick="openSection('sleep')">Sleep</a></td></tr>
-                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_heal.png" width="24" height="24" alt=""> Heal</td><td>Treats sickness or injury (<a href="#heal" onclick="openSection('heal')">Sickness and Injury</a>)</td></tr>
-                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_library.png" width="24" height="24" alt=""> Library</td><td><a href="#library" onclick="openSection('library')">Library</a>: quests, Freezer, Digidex, Settings, Cards</td></tr>
-                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_connect.png" width="24" height="24" alt=""> Connect</td><td><a href="#connect" onclick="openSection('connect')">Connect</a>: Arena, local battles, Shop</td></tr>
+                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_heal.png" width="24" height="24" alt=""> Heal</td><td>Opens HEALING while a Digimon is sick or injured (<a href="#heal" onclick="openSection('heal')">Sickness and Injury</a>)</td></tr>
+                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_library.png" width="24" height="24" alt=""> Library</td><td><a href="#library" onclick="openSection('library')">Library</a>: quests, cards, Digidex, secrets, Freezer, Settings</td></tr>
+                                <tr><td><img class="pixel" src="../assets/manual/icons/menu_connect.png" width="24" height="24" alt=""> Shop</td><td><a href="#connect" onclick="openSection('connect')">Shop</a>: Omninet, your devices' shops and your account</td></tr>
                                 <tr><td><img class="pixel" src="../assets/manual/icons/menu_call.png" width="24" height="24" alt=""> Call sign</td><td>Not selectable. Lights while a Digimon calls for care</td></tr>
                             </tbody>
                         </table>
@@ -215,8 +209,7 @@
                             <li><strong>Digimon mode</strong>: LEFT/RIGHT move a yellow outline over the Digimon, A selects or deselects
                                 the one under it (blue outline).</li>
                         </ul>
-                        <p>Selected Digimon are the ones fed, trained, put to sleep or taken to battle. With none selected, the whole
-                            party is. After 60 seconds without input the cursor and the selection clear.</p>
+                        <p>Selected Digimon are the ones fed, trained or taken to battle. With none selected, the whole party is. After 60 seconds without input the cursor and the selection clear.</p>
                         <p>With a mouse, pointing at an icon selects it and a click opens it; clicking a Digimon selects it.
                             On a touch screen a tap opens the icon at once.</p>
                     </div>
@@ -232,10 +225,9 @@
                         <table class="data-table">
                             <thead><tr><th>Input</th><th>Effect</th></tr></thead>
                             <tbody>
-                                <tr><td>X, or a click on empty ground</td><td>Shows or hides the needs hearts under each Digimon: Hunger on top, Strength below.
-                                    The Digivice iC and Digimon World have no Strength meter, so that row stays empty for their Digimon.</td></tr>
+                                <tr><td>X, or a click on empty ground</td><td>Shows or hides the needs hearts under each Digimon: Hunger on top, Strength below on the devices that have it. The DinoKun shows Thirst in its place.</td></tr>
                                 <tr><td>START, or a right click</td><td>Opens <a href="#settings" onclick="openSection('settings')">Settings</a></td></tr>
-                                <tr><td>Y, or a shake</td><td>Shakes eggs; counts toward a shake death save</td></tr>
+                                <tr><td>Y, a shake, or the mouse or finger moved quickly to and fro</td><td>Shakes eggs; counts toward a shake death save</td></tr>
                                 <tr><td>L</td><td>Turns the screen upside down (for screens seen through a prism)</td></tr>
                                 <tr><td>R</td><td>Spreads the Digimon evenly across the screen</td></tr>
                             </tbody>
@@ -250,8 +242,7 @@
                     <img class="shot" src="../assets/manual/main_care.png" alt="Poop, an injured Digimon (skull), a sick one (dots) and the call sign">
                     <div>
                         <ul>
-                            <li>The <strong>call sign</strong> (bottom right) lights, with an alarm, while a Digimon has an empty Hunger or
-                                Strength meter, or is tired at bedtime with the light on. See <a href="#death" onclick="openSection('death')">Care Mistakes and Death</a>.</li>
+                            <li>The <strong>call sign</strong> (bottom right) lights, with an alarm, while a Digimon has an empty Hunger or Strength meter, or its bedtime has come and the light is on. See <a href="#death" onclick="openSection('death')">Care Mistakes and Death</a>.</li>
                             <li><strong>Poop</strong> sits on the ground until it is flushed with the Clean icon.</li>
                             <li>A <strong>skull</strong> over a Digimon means it is injured; a <strong>speech bubble with dots</strong> means it is sick.
                                 See <a href="#heal" onclick="openSection('heal')">Sickness and Injury</a>.</li>
@@ -264,7 +255,7 @@
                     black screen with a large clock. Icons under the clock show poop, an ailing Digimon and an active call.
                     Any input wakes the screen.</p>
                 <p>Each game hour there may be an event: a yellow triangle blinks at the top left with a sound for 60 seconds.
-                    A or a click accepts it. Events can bring an item, open a module's shop, or start a battle.</p>
+                    A, B or a click accepts it. Events can bring an item, open a module's shop, or start a battle.</p>
             </div>
         </div>
 
@@ -272,494 +263,519 @@
         <div class="content-section" id="status" data-theme="status">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_status.png" alt=""> Status</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <p>The Status screen shows one Digimon at a time. Each module decides which values it shows, so the screen looks
-                    different from device to device; the examples below are four Child Digimon of four devices.</p>
+        <p>The Status screen shows one Digimon at a time. Each module decides which values it shows, so the screen looks
+        different from device to device.</p>
 
-                <h3>Layout</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/status_dmc.png" alt="Status of a Digital Monster Color Agumon">
-                    <div>
-                        <ol>
-                            <li><strong>Party row</strong>: the party, with each Digimon's module flag. LEFT/RIGHT or a tap shows another
-                                Digimon; EXIT (or B) leaves.</li>
-                            <li><strong>Name, Stage, Age, Weight</strong>. Age is in days. Weight is the volume of data in the Digimon;
-                                food raises it, training lowers it.</li>
-                            <li><strong>Flags</strong> (right): the Attribute icon, then Edited, Special, Shiny, Shaken, Traited and
-                                G-Cell Fragment when they apply.</li>
-                            <li><strong>Meters</strong> (left): Hunger, Strength and Effort hearts on most devices.</li>
-                            <li><strong>Battle values</strong> (right): DP, Power, Battles, Win Rate and Total win rate.</li>
-                            <li><strong>Boxes</strong> (bottom): counts the device keeps, such as care mistakes or injuries. With more
-                                than three boxes the strip scrolls by itself.</li>
-                        </ol>
-                        <p>UP/DOWN move between the values; A (or a tap) shows a value's tooltip. The values are a snapshot taken when
-                            the Digimon is shown.</p>
-                    </div>
-                </div>
+        <h3>Layout</h3>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/status_dmc.png" alt="Status of a Digital Monster Color Agumon">
+        <div>
+        <ol>
+        <li><strong>Top plate</strong>: the Digimon, its name, Evolution Stage, Attribute, module and version, its Age in
+        days and its Weight. Beside them its flags, when it has any: Edited, Special, Shiny, Shaken, Traited, G-Cell Fragment.</li>
+        <li><strong>First column</strong>: what it needs, such as Hunger, Strength and Effort.</li>
+        <li><strong>Second column</strong>: Power, Battles, Win Rate and Total win rate, then DP and Connect Points.</li>
+        <li><strong>Third column</strong>: Burst Points, trophies and Vital Values, then the counts the device keeps, such as
+        care mistakes or injuries.</li>
+        <li><strong>Party</strong>, along the bottom.</li>
+        </ol>
+        <p>LEFT/RIGHT or L/R change Digimon. UP/DOWN move through the groups; the line at the bottom reads the values of the
+        group, and A explains them. A column with more values than fit scrolls by itself. The <strong>JOGRESS</strong> button
+        is described under <a href="#jogress">Jogress</a>.</p>
+        </div>
+        </div>
 
-                <h3>Values</h3>
-                <table class="data-table">
-                    <thead><tr><th>Value</th><th>Meaning</th></tr></thead>
-                    <tbody>
-                        <tr><td>Stage</td><td>The Evolution Stage. The screen uses the dub names: I-Fresh = Baby I, II-In-Training = Baby II,
-                            III-Rookie = Child, IV-Champion = Adult, V-Ultimate = Perfect, VI-Mega = Ultimate, VII-Super Ultimate = Super Ultimate.</td></tr>
-                        <tr><td>Attribute</td><td>Vaccine, Data, Virus, or Free when the Digimon has none. In battle Vaccine beats Virus,
-                            Virus beats Data and Data beats Vaccine; Free has no advantage.</td></tr>
-                        <tr><td>Hunger</td><td>Fed with Food. Drains over time while awake. On some devices (D-3, DMX, PENC, PENGZ, PENZ) the
-                            number of hearts follows the species' stomach, at 2 points per heart.</td></tr>
-                        <tr><td>Strength</td><td>Fed with Vitamin and, on some devices, raised by training. On the Digimon Mini it is a 0-15
-                            meter shown as 4 hearts.</td></tr>
-                        <tr><td>Effort</td><td>Raised by training: 4 trainings fill a heart, 16 fill the meter. Reset on evolution.</td></tr>
-                        <tr><td>DP</td><td>Spent to battle on devices that use it. Refilled by sleeping 8 hours or more, and on some devices
-                            by Vitamin.</td></tr>
-                        <tr><td>Power</td><td>The species' power plus item bonuses. A higher Power gives a higher chance to hit. Bonuses from
-                            full Strength, the stage tables, Traited, Shaken and stars are added in battle. Vital Bracelet stars show as
-                            <code>(1&#9733;)</code>.</td></tr>
-                        <tr><td>Battles, Win Rate</td><td>Battles fought and won in this form, adventure and connection battles alike (Versus, DCom,
-                            WiFi, Discord). Reset on evolution.</td></tr>
-                        <tr><td>Total</td><td>Win rate over the Digimon's whole life.</td></tr>
-                        <tr><td>Level, Experience</td><td>Shown on the D-3, Digital Monster X and Pendulum Z. Experience comes from adventure wins.
-                            The level cap is 3 at Baby II, 4 at Child, 6 at Adult, 8 at Perfect and 10 from Ultimate. Reset on evolution.</td></tr>
-                    </tbody>
-                </table>
+        <h3>Values</h3>
+        <table class="data-table">
+        <thead><tr><th>Value</th><th>Meaning</th></tr></thead>
+        <tbody>
+        <tr><td>Stage</td><td>The Evolution Stage: Baby I, Baby II, Child, Adult, Perfect, Ultimate, Super Ultimate.</td></tr>
+        <tr><td>Attribute</td><td>Vaccine, Data, Virus, or Free when the Digimon has none. In battle Vaccine beats Virus,
+        Virus beats Data and Data beats Vaccine; Free has no advantage.</td></tr>
+        <tr><td>Weight</td><td>The volume of data in the Digimon. Food raises it, training lowers it.</td></tr>
+        <tr><td>Hunger</td><td>Fed with Food. Drains over time while awake. On some devices (D-3, DMX, PENC, PENGZ, PENZ) the
+        number of hearts follows the species' stomach, at 2 points per heart.</td></tr>
+        <tr><td>Strength</td><td>Fed with Vitamin and, on some devices, raised by training. On the Digimon Mini, the Mini Xros Wars
+        and the Digimon Twin it is a 0-15 meter shown as 4 hearts.</td></tr>
+        <tr><td>Effort</td><td>Raised by training: 4 trainings fill a heart, 16 fill the meter. Reset on evolution.</td></tr>
+        <tr><td>Thirst, Happiness, Education, Discipline, Temperature</td><td>The Tamagotchi's and the DinoKun's: see
+        <a href="#other-pets" onclick="openSection('other-pets')">Tamagotchi and DinoKun</a>.</td></tr>
+        <tr><td>DP</td><td>Spent to battle on devices that use it. Refilled by sleeping 8 hours or more, and on some devices
+        by Vitamin.</td></tr>
+        <tr><td>Power</td><td>The species' power plus item bonuses. A higher Power gives a higher chance to hit. Bonuses from
+        full Strength, the stage tables, Traited, Shaken and stars are added in battle. Vital Bracelet stars show as
+        <code>(1&#9733;)</code>.</td></tr>
+        <tr><td>Battles, Win Rate</td><td>Battles fought and won in this form, adventure and connection battles alike (Local, D-Com,
+        WiFi, Discord). Reset on evolution; the Digimon Mini and the Digivice iC keep them.</td></tr>
+        <tr><td>Total</td><td>Win rate over the Digimon's whole life.</td></tr>
+        <tr><td>Level, Experience</td><td>Digital Monster X and Pendulum Z only. Experience comes from adventure wins.
+        The level cap is 3 at Baby II, 4 at Child, 6 at Adult, 8 at Perfect and 10 from Ultimate. Reset on evolution.</td></tr>
+        </tbody>
+        </table>
 
-                <h3>Device variations</h3>
-                <div class="screen-gallery">
-                    <figure><img class="shot" src="../assets/manual/status_penc.png" alt="Pendulum Color status"><figcaption class="shot-caption">Pendulum Color</figcaption></figure>
-                    <figure><img class="shot" src="../assets/manual/status_ic.png" alt="Digivice iC status"><figcaption class="shot-caption">Digivice iC</figcaption></figure>
-                    <figure><img class="shot" src="../assets/manual/status_vb.png" alt="Vital Bracelet status"><figcaption class="shot-caption">Vital Bracelet</figcaption></figure>
-                </div>
-                <table class="data-table">
-                    <thead><tr><th>Device</th><th>What its Status adds or leaves out</th></tr></thead>
-                    <tbody>
-                        <tr><td>Digital Monster Color (DMC), DM20, DMOG, DMXW, PEN20, DMH, DMRV</td><td>Hunger, Strength and Effort hearts; DP; no boxes.
-                            DMH shows no Weight, DMRV no DP.</td></tr>
-                        <tr><td>Pendulum Color (PENC)</td><td><strong>Condition hearts</strong> in place of the level row: a care mistake takes a heart.
-                            Hunger and Strength hearts follow the stomach. Boxes: Sleep Disturbances, Overfeed, Injuries, Sicknesses.</td></tr>
-                        <tr><td>Digivice iC (IC)</td><td><strong>REL</strong>: Reliability, 0-31, a marker on a gauge where Strength would be.
-                            <strong>CP</strong>: Connect Points, 0-15, filled by battles against other devices or Digimon; a full meter gives an item.
-                            The icon under the flags is the Field the species belongs to (the DigiSoul family). Hunger's tooltip gives the
-                            stomach's fill behind the 4 hearts. No DP, Strength or Effort. Boxes: <strong>Evolution Timer</strong> and
-                            <strong>Next Evolution</strong>, the silhouette of the form the Digimon is heading for, or a ? while it meets none.</td></tr>
-                        <tr><td>Vital Bracelet, BE, Vital Hero (VB, VBE, VH)</td><td><strong>Trophies</strong> and <strong>Vital Values</strong> in the
-                            level row. Vital Values grow each hour while the Digimon is healthy and fed and fall while it is ailing or
-                            starving. Box: Injuries.</td></tr>
-                        <tr><td>Pendulum Color Godzilla (PENGZ)</td><td>The <strong>G-Cell</strong> bar in place of Effort. Boxes: Mistakes, Injuries, Sicknesses.</td></tr>
-                        <tr><td>Digital Monster X (DMX), Pendulum Z (PENZ)</td><td>Level and Experience bar. No DP.</td></tr>
-                        <tr><td>D-3</td><td>Level and Experience, DP, and eight boxes: Mistakes, Injuries, Sicknesses, Evolution Timer, Sleeps,
-                            Wakes, Poop Time and Feed Time.</td></tr>
-                        <tr><td>Digimon Mini (DMM)</td><td>Hunger and the 0-15 Strength meter; Battles and win rates. No Age, Weight, Power or DP.</td></tr>
-                        <tr><td>Digimon World (DW1)</td><td>Reliability (REL), Connect Points (CP, 0-10), Effort, Power coloured by its effort tier.
-                            Boxes: Mistakes, Virus, Evolution Timer. No DP.</td></tr>
-                        <tr><td>PENOG</td><td>As the Digital Monster Color, with the boxes Mistakes and Evolution Timer.</td></tr>
-                    </tbody>
-                </table>
-                <div class="screen-gallery">
-                    <figure><img class="shot small" src="../assets/manual/status_pengz.png" alt="Pendulum Color Godzilla status"><figcaption class="shot-caption">Pendulum Color Godzilla</figcaption></figure>
-                    <figure><img class="shot small" src="../assets/manual/status_dmx.png" alt="Digital Monster X status"><figcaption class="shot-caption">Digital Monster X</figcaption></figure>
-                    <figure><img class="shot small" src="../assets/manual/status_dmm.png" alt="Digimon Mini status"><figcaption class="shot-caption">Digimon Mini</figcaption></figure>
-                    <figure><img class="shot small" src="../assets/manual/status_dw1.png" alt="Digimon World status"><figcaption class="shot-caption">Digimon World</figcaption></figure>
-                </div>
+        <h3>Device variations</h3>
+        <div class="screen-gallery">
+        <figure><img class="shot" src="../assets/manual/status_penc.png" alt="Pendulum Color status"><figcaption class="shot-caption">Pendulum Color</figcaption></figure>
+        <figure><img class="shot" src="../assets/manual/status_ic.png" alt="Digivice iC status"><figcaption class="shot-caption">Digivice iC</figcaption></figure>
+        <figure><img class="shot" src="../assets/manual/status_vb.png" alt="Vital Bracelet status"><figcaption class="shot-caption">Vital Bracelet</figcaption></figure>
+        </div>
+        <table class="data-table">
+        <thead><tr><th>Device</th><th>What its Status adds or leaves out</th></tr></thead>
+        <tbody>
+        <tr><td>Digital Monster Color (DMC), DM20, DMOG, DMXW, PEN20, DMH, DMVR</td><td>Hunger, Strength, Effort and DP.
+        DMH shows no Weight, DMVR no DP.</td></tr>
+        <tr><td>Pendulum Color (PENC)</td><td><strong>Condition hearts</strong>: a care mistake takes a heart.
+        Hunger and Strength follow the stomach. Sleep Disturbances, Overfeed, Injuries, Sicknesses.</td></tr>
+        <tr><td>Digivice iC (IC)</td><td><strong>Reliability</strong>, 0-31, on a gauge.
+        <strong>Connect Points</strong>, 0-15, filled by battles against other devices or Digimon; a full meter gives an item.
+        The Field the species belongs to (its DigiSoul family), by name. The stomach's fill beside Hunger.
+        <strong>Evolution Timer</strong> and <strong>Next Evolution</strong>, the silhouette of the form the Digimon is heading
+        for, or a ? while it meets none. On the Digivice Burst, <strong>Burst Points</strong>. No DP, Strength or Effort.</td></tr>
+        <tr><td>Vital Bracelet, BE, Vital Hero (VB, VBE, VH)</td><td><strong>Trophies</strong> and <strong>Vital Values</strong>.
+        Vital Values grow each hour while the Digimon is healthy and fed and fall while it is ailing or starving. Injuries.</td></tr>
+        <tr><td>Pendulum Color Godzilla (PENGZ)</td><td>The <strong>G-Cells</strong> bar in place of Effort. Mistakes, Injuries, Sicknesses.</td></tr>
+        <tr><td>Digital Monster X (DMX), Pendulum Z (PENZ)</td><td>Level and Experience. No DP.</td></tr>
+        <tr><td>D-3</td><td>DP, Mistakes, Injuries, Sicknesses, Evolution Timer, Sleeps, Wakes, Poop Time and Feed Time.</td></tr>
+        <tr><td>Digimon Mini (DMM)</td><td>Weight, Hunger and the 0-15 Strength meter; Battles and win rates. No Age, Power or DP.</td></tr>
+        <tr><td>Digimon Mini Xros Wars (XWM)</td><td>Hunger, the 0-15 Strength meter, Battles and win rates.</td></tr>
+        <tr><td>Digimon Twin (TWIN)</td><td>Age, Weight, Hunger, the 0-15 Strength meter, Battles and win rates.</td></tr>
+        <tr><td>Digimon World (DW1)</td><td>Reliability, Connect Points (0-10), Effort, Power coloured by its effort tier.
+        Mistakes, Virus, Evolution Timer. No DP.</td></tr>
+        <tr><td>PENOG</td><td>As the Digital Monster Color, with Mistakes and Evolution Timer.</td></tr>
+        <tr><td>Tamagotchi (TAMA)</td><td>Age, Weight, Hunger, Happiness and Discipline.</td></tr>
+        <tr><td>RakuRaku DinoKun (DINOKUN)</td><td>Age, Weight, Hunger, Thirst, Happiness, Education and Temperature.</td></tr>
+        </tbody>
+        </table>
+        <div class="screen-gallery">
+        <figure><img class="shot small" src="../assets/manual/status_pengz.png" alt="Pendulum Color Godzilla status"><figcaption class="shot-caption">Pendulum Color Godzilla</figcaption></figure>
+        <figure><img class="shot small" src="../assets/manual/status_dmx.png" alt="Digital Monster X status"><figcaption class="shot-caption">Digital Monster X</figcaption></figure>
+        <figure><img class="shot small" src="../assets/manual/status_dmm.png" alt="Digimon Mini status"><figcaption class="shot-caption">Digimon Mini</figcaption></figure>
+        <figure><img class="shot small" src="../assets/manual/status_dw1.png" alt="Digimon World status"><figcaption class="shot-caption">Digimon World</figcaption></figure>
+        </div>
 
-                <h3>Boxes</h3>
-                <table class="data-table">
-                    <thead><tr><th>Box</th><th>Value</th></tr></thead>
-                    <tbody>
-                        <tr><td>Mistakes</td><td>Care mistakes in this form</td></tr>
-                        <tr><td>Sleep Disturbances</td><td>Times the Digimon was woken in this form</td></tr>
-                        <tr><td>Overfeed</td><td>Times it refused food because it was full</td></tr>
-                        <tr><td>Injuries / Sicknesses</td><td>Injuries (skull) and sicknesses (dots) in this form</td></tr>
-                        <tr><td>Virus</td><td>Digimon World: poop left too long</td></tr>
-                        <tr><td>Evolution Timer</td><td>Hours and minutes left in the form; 00:00 when the time is up</td></tr>
-                        <tr><td>Next Evolution</td><td>Digivice iC: the form the Digimon would evolve into if it evolved now, as a silhouette</td></tr>
-                        <tr><td>Sleeps / Wakes</td><td>The species' bedtime and wake time</td></tr>
-                        <tr><td>Poop Time / Feed Time</td><td>Minutes between poops / between Hunger drains</td></tr>
-                    </tbody>
-                </table>
-            </div>
+        <h3>Counts and times</h3>
+        <table class="data-table">
+        <thead><tr><th>Name</th><th>Value</th></tr></thead>
+        <tbody>
+        <tr><td>Mistakes</td><td>Care mistakes in this form</td></tr>
+        <tr><td>Sleep Disturbances</td><td>Times the Digimon was woken in this form</td></tr>
+        <tr><td>Overfeed</td><td>Times it refused food because it was full</td></tr>
+        <tr><td>Injuries / Sicknesses</td><td>Injuries (skull) and sicknesses (dots) in this form</td></tr>
+        <tr><td>Virus</td><td>Digimon World: poop left too long</td></tr>
+        <tr><td>Evolution Timer</td><td>Hours and minutes left in the form; 00:00 when the time is up</td></tr>
+        <tr><td>Sleeps / Wakes</td><td>The species' bedtime and wake time</td></tr>
+        <tr><td>Poop Time / Feed Time</td><td>Minutes between poops / between Hunger drains</td></tr>
+        </tbody>
+        </table>
+
+        <h3 id="jogress">Jogress</h3>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/jogress.png" alt="Jogress: the pair and what comes out">
+        <div>
+        <p>Jogress joins two Digimon. The <strong>JOGRESS</strong> button shows on the Status of a Digimon that has a jogress.
+        It lights the partners in the party; LEFT/RIGHT choose one, and JOGRESS joins them. The screen shows the pair and what
+        comes out: one Digimon or two.</p>
+        <ul>
+        <li><strong>Single</strong>: the partner is absorbed and the first Digimon evolves.</li>
+        <li><strong>Dual</strong>: both stay and each evolves (the Pendulum Color's attribute Jogress, for example).</li>
+        </ul>
+        <p>Partners are matched by name, by name prefix (the Ancient Digimon), or by Attribute and Evolution Stage, as each
+        module's routes say; a route's own level and area requirements also apply. Two Digimon of modules on the same
+        connection line can jogress, each by its own module's route: DMC with DMGZ and DMH, PENC with PENGZ, DM20 with DMVR,
+        DMX with Digimon World.</p>
+        <p>Cost: a full DP meter on both (DMC, DMGZ, DMH, DMXW, PEN20, PENOG and the Vital Bracelets), a full Strength meter
+        (D-3, PENZ), or nothing (the others).</p>
+        <p>A Pendulum Color or Pendulum Z Digimon can also jogress with a real device over a D-Com adapter: the device is one
+        of the partners.</p>
+        </div>
+        </div>
+      </div>
         </div>
 
         <!-- ============================================================ INVENTORY -->
         <div class="content-section" id="inventory" data-theme="feeding">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_feeding.png" alt=""> Inventory</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/inventory.png" alt="Inventory">
-                    <div>
-                        <p>The Inventory feeds the party and uses items. The list holds Food and Vitamin (unlimited, marked &infin;), then the
-                            module items you hold, then items bought in the Omninet Shop.</p>
-                        <table class="data-table">
-                            <thead><tr><th>Input</th><th>Action</th></tr></thead>
-                            <tbody>
-                                <tr><td>UP / DOWN</td><td>Move in the list; the panel describes the item</td></tr>
-                                <tr><td>A on an item, or USE</td><td>Use it</td></tr>
-                                <tr><td>DISCARD</td><td>Throw one away (not Food or Vitamin). No confirmation.</td></tr>
-                                <tr><td>SEL-ALL / SEL-NEED (or SELECT)</td><td>Who gets the item: the selection (or the whole party), or only those who need it</td></tr>
-                                <tr><td>B or EXIT</td><td>Back to the main screen</td></tr>
-                            </tbody>
-                        </table>
-                        <p>With a mouse or touch screen, the first tap selects an item and the second uses it. The strip at the bottom lights
-                            the Digimon that can take the selected item. After USE the game returns to the main screen, where they eat.</p>
-                    </div>
-                </div>
-                <h3>Food and Vitamin</h3>
-                <table class="data-table">
-                    <thead><tr><th>Item</th><th>Effect</th></tr></thead>
-                    <tbody>
-                        <tr><td>Food</td><td>Hunger +1 heart, Weight +1 (from Baby II on; none on DMH). A full Digimon refuses it: that counts
-                            one Overfeed and starts the overfeed timer, during which every meal is refused and Hunger does not drain
-                            (60 minutes on DMM, DMOG, DMXW, DW1, PENC, PENGZ; 120 on most others; 180 on PENOG).</td></tr>
-                        <tr><td>Vitamin</td><td>Strength +1 heart, Weight +1 to +3 by device (+2 on most; none on DMH, DW1 and IC). There is no
-                            refusal: past the full meter it is still eaten and still adds Weight. Every 4th Vitamin adds 1 DP on DM20, DMC,
-                            DMH, DMOG, PEN20, PENC, PENGZ, PENOG and VBE (8 DP on DMXW), and a protein overdose point that raises the
-                            injury chance of the next lost battle. The iC and Digimon World have no Strength meter; their Digimon refuse it.</td></tr>
-                    </tbody>
-                </table>
-                <p>SEL-NEED gives Food to Digimon with Hunger below 4 and Vitamin to those with Strength below 4.</p>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/inventory.png" alt="Inventory">
+        <div>
+        <p>The Inventory feeds the party and uses items. It lists Food and Vitamin (unlimited, marked &infin;), then the
+        items you hold. The line at the bottom describes the item.</p>
+        <table class="data-table">
+        <thead><tr><th>Input</th><th>Action</th></tr></thead>
+        <tbody>
+        <tr><td>UP / DOWN</td><td>Move in the list</td></tr>
+        <tr><td>A on an item, or USE</td><td>Use it</td></tr>
+        <tr><td>L / R</td><td>Change the filter: All, Food, Care, Battle, Evolution, Other</td></tr>
+        <tr><td>SELECT</td><td>Who gets the item: <strong>ALL</strong>, <strong>ONLY</strong> those that need it, or <strong>SEL</strong>, the Digimon you choose</td></tr>
+        <tr><td>B or EXIT</td><td>Back to the main screen</td></tr>
+        </tbody>
+        </table>
+        <p>The strip at the bottom lights the Digimon the item would go to; tap one to take it out or put it back. Items nobody
+        can take now are dimmed. After USE the game returns to the main screen, where they eat.</p>
+        </div>
+        </div>
+        <h3>Food and Vitamin</h3>
+        <table class="data-table">
+        <thead><tr><th>Item</th><th>Effect</th></tr></thead>
+        <tbody>
+        <tr><td>Food</td><td>Hunger +1 heart, Weight +1 (from Baby II on; none on DMH and XWM). A full Digimon refuses it: that counts
+        one Overfeed and starts the overfeed timer, during which every meal is refused and Hunger does not drain
+        (20 minutes on TWIN; 60 on DMM, DMOG, DMXW, DW1, PENC, PENGZ, XWM; 180 on PENOG; 120 on the others).</td></tr>
+        <tr><td>Vitamin</td><td>Strength +1 heart, Weight +1 to +3 by device (+2 on most; none on DMH, DW1, IC and XWM). There is no
+        refusal: past the full meter it is still eaten and still adds Weight. Every 4th Vitamin adds 1 DP on DM20, DMC,
+        DMH, DMOG, PEN20, PENC, PENGZ, PENOG and VBE (8 DP on DMXW), and a protein overdose point that raises the
+        injury chance of the next lost battle. The iC and Digimon World have no Strength meter; their Digimon refuse it.</td></tr>
+        </tbody>
+        </table>
+        <p>The Tamagotchi and the DinoKun have foods of their own, listed without a count while one of them is in the party:
+        see <a href="#other-pets" onclick="openSection('other-pets')">Tamagotchi and DinoKun</a>.</p>
 
-                <h3>Module items</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/inventory_choose.png" alt="Choosing which iC Digimon gets the Large Meat">
-                    <div>
-                        <p>An item that belongs to a module goes to one Digimon of that module. When several could take it, the panel reads
-                            "Choose a Digimon for ..." and the strip at the bottom becomes a picker (LEFT/RIGHT and A, or a tap). B cancels and
-                            keeps the item.</p>
-                        <p>An item nobody can take is kept, with the cancel sound. Typical reasons: a full stomach, the wrong Evolution
-                            Stage, a family weapon for a Digimon of another Field, or a Digimon asleep on the DM20, DMRV and DMX (which
-                            cannot be fed during their sleep).</p>
-                    </div>
-                </div>
-                <table class="data-table">
-                    <thead><tr><th>Kind of item</th><th>What it does</th><th>Examples</th></tr></thead>
-                    <tbody>
-                        <tr><td>Meals</td><td>Hunger or Strength</td><td>iC Meat, Cake; Digimon World meats</td></tr>
-                        <tr><td>Stat items</td><td>HP, attack, Power, DP, Vital Values, Reliability, time</td><td>Vital Bracelet HP+, Reliability Max</td></tr>
-                        <tr><td>Battle items</td><td>Not used here: offered before an adventure battle ("Use it before a battle")</td><td>iC weapons, DMX chips, Digimon World disks</td></tr>
-                        <tr><td>DigiSoul</td><td>Feeds DigiSoul to an iC Digimon</td><td>DigiSoul (Dragon)</td></tr>
-                        <tr><td>Medicine</td><td>Cures sickness or injury outright</td><td>iC Cold Medicine, Injury Medicine</td></tr>
-                        <tr><td>Digi Bedding</td><td>The Digimon sleeps 10 minutes; cures sickness and injury and removes a care mistake</td><td>iC</td></tr>
-                        <tr><td>Accessories</td><td>Worn on the head, the face or as an aura; one at a time</td><td>iC Afro, Sunglasses, Aura</td></tr>
-                        <tr><td>Level Reverse</td><td>Back to the previous form</td><td>iC</td></tr>
-                        <tr><td>Evolution items</td><td>Used from Battle &gt; Armor (see <a href="#battle" onclick="openSection('battle')">Battle</a>)</td><td>DigiMentals, Ouryujin, Black Wing</td></tr>
-                        <tr><td>Tickets</td><td>Start a special battle</td><td>iC D-1 Ticket</td></tr>
-                        <tr><td>Multipliers</td><td>Multiply trophies or Vital Values for a time</td><td>Vital Bracelet BE items</td></tr>
-                    </tbody>
-                </table>
-                <p>The inventory holds up to 99 of each module item. iC meals and medicines, the Call Switch and accessories are never used up.</p>
-            </div>
+        <h3>Items</h3>
+        <p>A plain food feeds every lit Digimon that has the meter it fills, whatever its device. An item with a special effect
+        goes to one Digimon of its module: when several could take it, the game asks which (LEFT/RIGHT and A, or a tap; B
+        keeps the item).</p>
+        <p>Typical reasons why an item cannot be used: a full stomach, the wrong Evolution Stage, a family weapon for a
+        Digimon of another Field, or a Digimon asleep on DM20, DMVR, DMX and TAMA (which cannot be fed during their
+        sleep).</p>
+        <table class="data-table">
+        <thead><tr><th>Kind of item</th><th>What it does</th><th>Examples</th></tr></thead>
+        <tbody>
+        <tr><td>Meals</td><td>Hunger, Strength or another meter</td><td>iC Meat, Cake; Digimon World meats</td></tr>
+        <tr><td>Stat items</td><td>HP, attack, Power, DP, Vital Values, Reliability, time</td><td>Vital Bracelet HP+, Reliability Max</td></tr>
+        <tr><td>Battle items</td><td>Not used here: chosen before an adventure battle</td><td>iC weapons, DMX chips, Digimon World disks</td></tr>
+        <tr><td>DigiSoul</td><td>Feeds DigiSoul to an iC Digimon</td><td>DigiSoul (Dragon)</td></tr>
+        <tr><td>Medicine</td><td>Cures sickness or injury outright</td><td>iC Cold Medicine, Injury Medicine</td></tr>
+        <tr><td>Digi Bedding</td><td>The Digimon sleeps 10 minutes; cures sickness and injury and removes a care mistake</td><td>iC</td></tr>
+        <tr><td>Accessories</td><td>Worn on the head, the face or as an aura; one at a time</td><td>iC Afro, Sunglasses, Aura</td></tr>
+        <tr><td>Level Reverse</td><td>Back to the previous form</td><td>iC</td></tr>
+        <tr><td>Evolution items</td><td>Evolve the Digimon that has a route for them. The item is used up only when it evolves;
+        routes that need several uses count each one.</td><td>D-3 DigiMentals (Armor Evolution); iC Ouryujin, Platinum, R-Shinka (a random next stage); Digimon World Black Wing</td></tr>
+        <tr><td>Tickets</td><td>Start a special battle</td><td>iC D-1 Ticket</td></tr>
+        <tr><td>Multipliers</td><td>Multiply trophies or Vital Values for a time</td><td>Vital Bracelet BE items</td></tr>
+        </tbody>
+        </table>
+        <p>The inventory holds up to 99 of each item. iC meals and medicines, the Call Switch and accessories are never used up.</p>
+      </div>
         </div>
 
         <!-- ============================================================ TRAINING -->
         <div class="content-section" id="training" data-theme="training">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_training.png" alt=""> Training</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/training_menu.png" alt="Training menu">
-                    <div>
-                        <p>Training plays a short minigame with the selected Digimon. The result raises Effort and Strength and lowers Weight,
-                            as each module sets. Training costs no DP, except on the Digivice iC, where each play costs a Hunger heart.</p>
-                        <p>The menu shows six minigames per page. The modes of the selected Digimon's modules come first. MORE shows the next
-                            page, RANDOM starts a random mode, EXIT leaves. In Free Mode every mode is available; in Progress Mode Dummy is
-                            free and the others are bought in the Omninet Shop (Gameplay).</p>
-                        <p>A Digimon cannot train while sick or injured. A sleeping one is woken, which counts as a sleep disturbance (the DM20,
-                            DMRV and DMX Digimon cannot train asleep at all).</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/training_dummy.png" alt="Dummy: the bar fills with each press">
-                        <img class="shot" src="../assets/manual/training_result.png" alt="Training result: Excellent">
-                    </div>
-                    <div>
-                        <p>Every play shows READY, the minigame, the attack, then the result: <strong>Bad</strong>, <strong>Good</strong>,
-                            <strong>Great</strong> or <strong>Excellent</strong> (some modes show MEGA HIT for the top grade). Good or better is a
-                            win. A win also removes 2 disturbance penalty points and counts for training quests.</p>
-                        <p>B quits during most minigames; nothing is applied. When the result is shown the game returns to the main screen.</p>
-                        <p>Trophies are given only to the Vital Bracelet Digimon (VB, VBE, VH), the devices that show them.</p>
-                    </div>
-                </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/training_menu.png" alt="Training menu">
+        <div>
+        <p>Training plays a short minigame. The result raises Effort and Strength and lowers Weight,
+        as each module sets. Training costs no DP; on the Digivice iC each play costs a Hunger heart.</p>
+        <p>The menu shows eight minigames a page. Those of your party's devices come first, with a gold star; RANDOM is last.
+        A plays the one under the cursor. <strong>LOOP</strong> starts a finished training again.</p>
+        <p>The strip at the bottom shows who trains. SELECT switches between <strong>ALL</strong>, <strong>ONLY</strong> those
+        that need it and <strong>SEL</strong>, the Digimon you choose. Up to 6 Digimon train at once.</p>
+        <p>In Free Mode every minigame is available. In Progress Mode Dummy is free, the iC's and the DinoKun's own games come
+        with their Digimon, and the others are bought in the Omninet Shop (GAMEPLAY).</p>
+        <p>A Digimon cannot train while sick or injured. A sleeping one is woken, which counts as a sleep disturbance (DM20,
+        DMVR, DMX and TAMA cannot train asleep at all).</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/training_dummy.png" alt="Dummy: the bar fills with each press">
+        <div>
+        <p>Every play shows READY, the minigame, the attack, then the result: <strong>Bad</strong>, <strong>Good</strong>,
+        <strong>Great</strong> or <strong>Excellent</strong> (some modes show MEGA HIT for the top grade). Good or better is a
+        win. A win also removes 2 disturbance penalty points and counts for training quests.</p>
+        <p>B quits a minigame; nothing is applied. After the result the game returns to the main screen, or starts again
+        with LOOP.</p>
+        <p>Trophies are given only to the Vital Bracelet Digimon (VB, VBE, VH), the devices that show them.</p>
+        </div>
+        </div>
 
-                <h3>Minigames</h3>
-                <table class="data-table">
-                    <thead><tr><th>Mode</th><th>How to play</th><th>Grades</th></tr></thead>
-                    <tbody>
-                        <tr><td>Dummy</td><td>Press A (or tap) to fill a 14-segment bar in 2.5 s</td><td>Excellent at 14, Great 13, Good 11-12</td></tr>
-                        <tr><td>Count Match (Color)</td><td>Shake for 3 s. The colour lands on Blue at 2 shakes, Yellow at 7, Red at 12. Each Attribute has a best colour:
-                            Vaccine and Free Red, Data Yellow, Virus Blue</td><td>By super hits: 5 Excellent (Mega Hit), 3-4 Great, 2 Good</td></tr>
-                        <tr><td>Count Match Classic</td><td>Shake for 5 s, counted 0-40</td><td>40 Excellent, 35-39 Great, 29-34 Good</td></tr>
-                        <tr><td>Count Match Z</td><td>Shake for 3 s to fill the arrows the Attribute asks for</td><td>Exact count Excellent, one away Great, further Good</td></tr>
-                        <tr><td>Count Bar</td><td>Mash A for 5 s</td><td>18 or more Excellent, 12 Great, 6 Good</td></tr>
-                        <tr><td>RPM</td><td>Press A at a steady rhythm for 6 s, close to the species' target</td><td>As Count Bar</td></tr>
-                        <tr><td>Excite</td><td>A stops a sweeping arrow. The speed follows the day's XAI roll (1-7)</td><td>Red Excellent, Yellow Great, Blue Good</td></tr>
-                        <tr><td>Head to Head</td><td>Needs 2 Digimon. 5 strikes: UP or DOWN; a strike wins when it takes the other lane</td><td>5 wins Excellent, 4 Great, 3 Good</td></tr>
-                        <tr><td>Punch</td><td>Shake up to 20 times in 18 s</td><td>20 Excellent, 15-19 Great, 10-14 Good</td></tr>
-                        <tr><td>Mogera</td><td>Counter 5 Anti-G shots with UP or DOWN, then fill a Dummy bar with A</td><td>Strength 7 or more Excellent</td></tr>
-                    </tbody>
-                </table>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/training_count.png" alt="Count Match: COUNT! shake now">
-                    <div>
-                        <p>Count Match shows READY! with a colour, then COUNT!: shake, and stop on your Attribute's colour.
-                            The Pendulum Color Godzilla variant lands at 3, 7 and 11 shakes and brings Anguirus every 5th play.</p>
-                        <p>Shake modes take Y or an accelerometer. Count Match Color and Z also count a mouse or finger shaken over the screen;
-                            Count Match Classic does not.</p>
-                    </div>
-                </div>
+        <h3>Minigames</h3>
+        <table class="data-table">
+        <thead><tr><th>Mode</th><th>How to play</th><th>Grades</th></tr></thead>
+        <tbody>
+        <tr><td>Dummy</td><td>Press A (or tap) to fill a 14-segment bar in 2.5 s</td><td>Excellent at 14, Great 13, Good 11-12</td></tr>
+        <tr><td>Count Match (Color)</td><td>Shake for 3 s. The colour lands on Blue at 2 shakes, Yellow at 7, Red at 12. Each Attribute has a best colour:
+        Vaccine and Free Red, Data Yellow, Virus Blue</td><td>By super hits: 5 Excellent (Mega Hit), 3-4 Great, 2 Good</td></tr>
+        <tr><td>Count Match Classic</td><td>Shake for 5 s, counted 0-40</td><td>40 Excellent, 35-39 Great, 29-34 Good</td></tr>
+        <tr><td>Count Match Z</td><td>Shake for 3 s to fill the arrows the Attribute asks for</td><td>Exact count Excellent, one away Great, further Good</td></tr>
+        <tr><td>Count Bar</td><td>Mash A for 5 s</td><td>18 or more Excellent, 12 Great, 6 Good</td></tr>
+        <tr><td>RPM</td><td>Press A at a steady rhythm for 6 s, close to the species' target</td><td>As Count Bar</td></tr>
+        <tr><td>Excite</td><td>A stops a sweeping arrow. The speed follows the day's XAI roll (1-7)</td><td>Red Excellent, Yellow Great, Blue Good</td></tr>
+        <tr><td>Head to Head</td><td>Needs 2 Digimon. 5 strikes: UP or DOWN; a strike wins when it takes the other lane</td><td>5 wins Excellent, 4 Great, 3 Good</td></tr>
+        <tr><td>Tag Training</td><td>Needs 2 Digimon. A stops a meter running from 1 to 4 arrows, then fill the Dummy's bar with A. The two meters pick five attacks, which the Digimon throw in turns</td><td>As Dummy, one grade higher for each critical attack among the five</td></tr>
+        <tr><td>Classic Shuffle</td><td>One of five trainings, picked at random; READY shows which. Throw high or low past the guard (UP or DOWN, then A), or stop a power bar or a percentage at its top with A, or fill the bar with A before the count reaches 0</td><td>Only the top wins: Excellent, otherwise a failure</td></tr>
+        <tr><td>Command</td><td>Three rounds. In each, mash A for 2 s to charge one attack: an arrow every 3 presses, 4 at most</td><td>By the three attacks' points (Super 1, Double 2, Hyper 4): 9 or more Excellent, 6 Great, 3 Good</td></tr>
+        <tr><td>Punch</td><td>Shake up to 20 times in 18 s</td><td>20 Excellent, 15-19 Great, 10-14 Good</td></tr>
+        <tr><td>Mogera</td><td>Counter 5 Anti-G shots with UP or DOWN, then fill a Dummy bar with A</td><td>Strength 7 or more Excellent</td></tr>
+        <tr><td>Jokenpo</td><td>Five rounds of rock, paper, scissors against your own Digimon, which has to win. LEFT/RIGHT choose, A throws. It likes rock: half of its throws are rock</td><td>Its wins: 3 or more Excellent, 2 Great, 1 Good</td></tr>
+        <tr><td>Look This Way!</td><td>Five rounds: guess whether it will look LEFT or RIGHT</td><td>5 right Excellent, 4 Great, 3 Good</td></tr>
+        <tr><td>Higher or Lower</td><td>Five rounds: a number from 1 to 9; say whether the next is lower (DOWN or LEFT) or higher (UP or RIGHT)</td><td>5 right Excellent, 4 Great, 3 Good</td></tr>
+        </tbody>
+        </table>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/training_count.png" alt="Count Match: COUNT! shake now">
+        <div>
+        <p>Count Match shows READY! with a colour, then COUNT!: shake, and stop on your Attribute's colour.
+        The Pendulum Color Godzilla variant lands at 3, 7 and 11 shakes and brings Anguirus every 5th play.</p>
+        <p>Shake modes take Y or an accelerometer. Count Match Color and Z also count a mouse or finger shaken over the screen;
+        Count Match Classic does not.</p>
+        </div>
+        </div>
 
-                <h3>Effects by module</h3>
-                <p>Effort, Strength and Weight change per result (Bad / Good / Great / Excellent). Every module gives 1 Effort per play,
-                    except the Digivice iC, which gives none.</p>
-                <table class="data-table">
-                    <thead><tr><th>Modules</th><th>Battle minigame</th><th>Strength</th><th>Weight lost</th></tr></thead>
-                    <tbody>
-                        <tr><td>DMC, DMGZ</td><td>none</td><td>0 / 1 / 1 / 1</td><td>1 / 1 / 1 / 1</td></tr>
-                        <tr><td>DMH</td><td>none</td><td>0 / 0 / 0 / 1</td><td>0</td></tr>
-                        <tr><td>DMOG</td><td>none</td><td>0 / 1 / 2 / 3</td><td>1 / 2 / 2 / 2</td></tr>
-                        <tr><td>DM20, DMRV</td><td>Dummy</td><td>0 / 1 / 1 / 2</td><td>1 / 2 / 3 / 4</td></tr>
-                        <tr><td>DMM</td><td>Count Bar</td><td>0 / 2 / 3 / 4 (of 15)</td><td>1 / 2 / 2 / 3</td></tr>
-                        <tr><td>DMX</td><td>Excite (XAI roll and bar)</td><td>0 / 1 / 2 / 4</td><td>1 / 2 / 6 / 8</td></tr>
-                        <tr><td>DMXW</td><td>Excite (XAI bar)</td><td>0 / 1 / 2 / 4</td><td>1 / 2 / 4 / 8</td></tr>
-                        <tr><td>D-3, PENC</td><td>Count Match</td><td>0 / 1 / 2 / 4</td><td>2 / 4 / 10 / 20</td></tr>
-                        <tr><td>PENGZ</td><td>Count Match</td><td>0 / 0 / 1 / 2</td><td>2 / 2 / 5 / 10</td></tr>
-                        <tr><td>PEN20</td><td>Count Match Classic</td><td>0 / 1 / 1 / full</td><td>1 / 1 / 1 / 8</td></tr>
-                        <tr><td>PENOG</td><td>Count Match Classic</td><td>0 / 1 / 2 / 4</td><td>1 / 2 / 4 / 8</td></tr>
-                        <tr><td>PENZ</td><td>Count Match Z</td><td>0 / 1 / 2 / 4</td><td>2 / 4 / 10 / 16</td></tr>
-                        <tr><td>VB, VBE, VH</td><td>none</td><td>1 / 1 / 2 / 3</td><td>1 / 4 / 4 / 4</td></tr>
-                        <tr><td>DW1</td><td>Dummy</td><td>none</td><td>1 / 2 / 2 / 2; Reliability +1 on a win</td></tr>
-                        <tr><td>IC</td><td>RPM</td><td>none</td><td>1; Reliability +1 and Fight Money 0 / 10 / 20 / 50 on a win</td></tr>
-                    </tbody>
-                </table>
-                <p>The Digital Monster Color Godzilla 70th counts G-Cells in its Mogera training: +4 for a full success, +2 for a failure
-                    in the second phase, -2 for a failure in the first.</p>
+        <h3>Effects by module</h3>
+        <p>Strength and Weight change per result (Bad / Good / Great / Excellent). Every module that has Effort gives 1 per play,
+        except the Digivice iC, which gives none.</p>
+        <table class="data-table">
+        <thead><tr><th>Modules</th><th>Battle minigame</th><th>Strength</th><th>Weight lost</th></tr></thead>
+        <tbody>
+        <tr><td>DMC, DMGZ</td><td>none</td><td>0 / 1 / 1 / 1</td><td>1 / 1 / 1 / 1</td></tr>
+        <tr><td>DMH</td><td>none</td><td>0 / 0 / 0 / 1</td><td>0</td></tr>
+        <tr><td>DMOG</td><td>none</td><td>0 / 1 / 2 / 3</td><td>1 / 2 / 2 / 2</td></tr>
+        <tr><td>DM20, DMVR</td><td>Dummy</td><td>0 / 1 / 1 / 2</td><td>1 / 2 / 3 / 4</td></tr>
+        <tr><td>DMM</td><td>Count Bar</td><td>0 / 2 / 3 / 4 (of 15)</td><td>1 / 2 / 2 / 3</td></tr>
+        <tr><td>XWM</td><td>Count Bar</td><td>0 / 2 / 3 / 4 (of 15)</td><td>0</td></tr>
+        <tr><td>TWIN</td><td>Command</td><td>0 / 2 / 3 / 4 (of 15)</td><td>1 / 2 / 3 / 4</td></tr>
+        <tr><td>DMX</td><td>Excite (XAI roll and bar)</td><td>0 / 1 / 2 / 4</td><td>1 / 2 / 6 / 8</td></tr>
+        <tr><td>DMXW</td><td>Excite (XAI bar)</td><td>0 / 1 / 2 / 4</td><td>1 / 2 / 4 / 8</td></tr>
+        <tr><td>D-3, PENC</td><td>Count Match</td><td>0 / 1 / 2 / 4</td><td>2 / 4 / 10 / 20</td></tr>
+        <tr><td>PENGZ</td><td>Count Match</td><td>0 / 0 / 1 / 2</td><td>2 / 2 / 5 / 10</td></tr>
+        <tr><td>PEN20</td><td>Count Match Classic</td><td>0 / 1 / 1 / full</td><td>1 / 1 / 1 / 8</td></tr>
+        <tr><td>PENOG</td><td>Count Match Classic</td><td>0 / 1 / 2 / 4</td><td>1 / 2 / 4 / 8</td></tr>
+        <tr><td>PENZ</td><td>Count Match Z</td><td>0 / 1 / 2 / 4</td><td>2 / 4 / 10 / 16</td></tr>
+        <tr><td>VB, VBE, VH</td><td>none</td><td>1 / 1 / 2 / 3</td><td>1 / 4 / 4 / 4</td></tr>
+        <tr><td>DW1</td><td>Dummy</td><td>none</td><td>1 / 2 / 2 / 2; Reliability +1 on a win</td></tr>
+        <tr><td>IC</td><td>RPM</td><td>none</td><td>1; Reliability +1 and Fight Money 0 / 10 / 20 / 50 on a win</td></tr>
+        <tr><td>TAMA, DINOKUN</td><td>none</td><td>none</td><td>1</td></tr>
+        </tbody>
+        </table>
+        <p>The Digital Monster Color Godzilla 70th counts G-Cells in its Mogera training: +4 for a full success, +2 for a failure
+        in the second phase, -2 for a failure in the first.</p>
 
-                <h3>iC Bonus minigames</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/training_bonus.png" alt="BONUS list of iC minigames">
-                    <div>
-                        <p>The BONUS button (top right of the Training menu, shown when an iC Digimon is selected) and Battle &gt; Specials &gt;
-                            IC &gt; Minigames open the iC's money minigames. Only iC Digimon play. Each costs a Hunger heart; a success gives
-                            Reliability +1 and pays Fight Money ("<em>n</em>P GET!"). They give no Effort, Strength or Weight change.</p>
-                    </div>
-                </div>
-                <table class="data-table">
-                    <thead><tr><th>Game</th><th>Device</th><th>How to play</th><th>Fight Money</th></tr></thead>
-                    <tbody>
-                        <tr><td>Building Smash</td><td>10X</td><td>A stops a moving cursor over the building; 3 hits clear a stage, a miss ends the game</td><td>10 / 20 / 50 for 1-3 stages</td></tr>
-                        <tr><td>Poop Dodge</td><td>10X</td><td>UP/DOWN across 4 lanes, 3 stages; a poop hit ends the game</td><td>10 / 20 / 50</td></tr>
-                        <tr><td>Shuffle</td><td>10X</td><td>LEFT/RIGHT and A to find Chuumon; ends on the first miss or at 10 finds</td><td>5, doubling with each find</td></tr>
-                        <tr><td>Digi Whack</td><td>20X</td><td>Move between 3 holes and whack with A; 3, 5 and 7 hits per stage</td><td>10 / 30 / 50</td></tr>
-                        <tr><td>Digi Mash</td><td>20X</td><td>Mash A for 4.4 s; 31 presses or more to succeed</td><td>up to 50</td></tr>
-                        <tr><td>Gotcha!</td><td>20X</td><td>A drops the trap on Chuumon; 3, 5 and 7 catches per stage</td><td>10 / 30 / 50</td></tr>
-                    </tbody>
-                </table>
-            </div>
+        <h3>Games of the iC and the DinoKun</h3>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/training_bonus.png" alt="The iC's games among the training tiles">
+        <div>
+        <p>While an iC Digimon is in the party, its device's games are among the tiles. Only iC Digimon play them. Each costs a
+        Hunger heart; a success gives Reliability +1 and pays Fight Money, except the Air Signal, which gives Burst Points.
+        They give no Effort, Strength or Weight change.</p>
+        </div>
+        </div>
+        <table class="data-table">
+        <thead><tr><th>Game</th><th>Device</th><th>How to play</th><th>Reward</th></tr></thead>
+        <tbody>
+        <tr><td>Building Smash</td><td>10X</td><td>A stops a moving cursor over the building; 3 hits clear a stage, a miss ends the game</td><td>Fight Money: 10 / 20 / 50 for 1-3 stages</td></tr>
+        <tr><td>Poop Dodge</td><td>10X</td><td>UP/DOWN across 4 lanes, 3 stages; a poop hit ends the game</td><td>10 / 20 / 50</td></tr>
+        <tr><td>Shuffle</td><td>10X</td><td>LEFT/RIGHT and A to find Chuumon; ends on the first miss or at 10 finds</td><td>5, doubling with each find</td></tr>
+        <tr><td>Digi Whack</td><td>20X</td><td>Move between 3 holes and whack with A; 3, 5 and 7 hits per stage</td><td>10 / 30 / 50</td></tr>
+        <tr><td>Digi Mash</td><td>20X</td><td>Mash A for 4.4 s; 31 presses or more to succeed</td><td>up to 50</td></tr>
+        <tr><td>Gotcha!</td><td>20X</td><td>A drops the trap on Chuumon; 3, 5 and 7 catches per stage</td><td>10 / 30 / 50</td></tr>
+        <tr><td>Digi Press</td><td>Burst</td><td>A brings the press down: press the skulls before the third light, leave Botamon alone; the first mistake ends the game</td><td>10 / 20 / 50 for 1, 4 and 8 passed</td></tr>
+        <tr><td>Air Signal</td><td>Burst</td><td>Only Digimon with Burst Points. A wave (A, a tap, Y or a shake) while a shadow crosses the middle of the screen scores a point; a wave in the light does not. 15 at most</td><td>Burst Points: 5 from 1 point, 10 at 8, 15 from 9, 20 from 12, 50 at 15</td></tr>
+        <tr><td>Study</td><td>DinoKun</td><td>Three pages: count the dots and pick the number among three tiles, 5 s each</td><td>Education: 1 grade for 1 or 2 right, 2 grades for 3</td></tr>
+        </tbody>
+        </table>
+      </div>
         </div>
 
         <!-- ============================================================ BATTLE -->
         <div class="content-section" id="battle" data-theme="battle">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_battle.png" alt=""> Battle</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/battle_menu.png" alt="Battle menu">
-                    <div>
-                        <p>The Battle menu holds Jogress, Versus, Armor and Adventure, and SPECIALS when a module in the party offers shops,
-                            passwords or minigames. B or EXIT returns to the main screen.</p>
-                        <p>A Digimon can battle when it is past Baby I, alive, has Power, can pay the battle cost (DP, or a Hunger heart on
-                            devices such as the iC and Digimon World) and is not blocked by its ailment or by sleep. Sick Digimon may battle on
-                            DMM, PENC, PENGZ and PENOG; injured ones only on PENGZ.</p>
-                    </div>
-                </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/adventure_modules.png" alt="Battle: the ADVENTURE tab">
+        <div>
+        <p>BATTLE has three tabs; L/R change tab, B or EXIT returns to the main screen.</p>
+        <table class="data-table">
+        <thead><tr><th>Tab</th><th>Holds</th></tr></thead>
+        <tbody>
+        <tr><td>ADVENTURE</td><td>The adventures of the installed modules</td></tr>
+        <tr><td>ARENA</td><td>The Arena season, in Progress Mode: see <a href="online-play.html#arena">Online Play</a></td></tr>
+        <tr><td>LINK</td><td>Battles between two of your Digimon, with a real device or with another player, and the Digimon Twin's Events</td></tr>
+        </tbody>
+        </table>
+        <p>A Digimon can battle when it is past Baby I, alive, has Power, can pay the battle cost (DP, or a Hunger heart on
+        devices such as the iC, the Digimon Twin and Digimon World) and is not blocked by its ailment or by sleep. Sick Digimon
+        may battle on DMM, PENC, PENGZ, PENOG and TWIN; injured ones only on PENGZ. Tamagotchi and DinoKun battle only with
+        Settings &gt; Gameplay &gt; All Pets Fight on.</p>
+        <p>Up to 6 Digimon battle at once. When more are fit, choose them on the main screen: "Choose up to 6 Digimon to battle".</p>
+        </div>
+        </div>
 
-                <h3>Adventure</h3>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/adventure_modules.png" alt="Adventure: module selection">
-                        <img class="shot" src="../assets/manual/adventure_areas.png" alt="Adventure: area selection">
-                    </div>
-                    <div>
-                        <p>Adventure fights each module's enemies area by area. It is the main source of experience, items and unlocks.</p>
-                        <ol class="steps">
-                            <li><strong>Module</strong>: LEFT/RIGHT choose among the modules with an adventure (the party's modules first);
-                                the panel shows the cleared areas. MORE shows the next four, RANDOM picks one. GO opens the areas.</li>
-                            <li><strong>Area</strong>: the timeline shows cleared areas in green, the current one in yellow and locked ones in red.
-                                UP and LEFT/RIGHT choose an area already reached; FIGHT starts it at round 1. An area with an entry fee shows
-                                it in yellow (for example 100P on the iC); without the money the battle is refused ("No Money").</li>
-                        </ol>
-                        <p>The DM20, DMRV, DMOG and PEN20 use NEXT and RESET instead of an area timeline: NEXT fights the next battle,
-                            RESET starts again from area 1.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/battle_items.png" alt="Battle items list before an iC battle">
-                    <div>
-                        <p><strong>Battle items.</strong> When you hold battle items of that module that fit the Digimon, a list opens before
-                            the battle: choose an item to use it, or Fight. iC weapons need a Digimon of the right Field. On most modules the
-                            items last until the area's boss; on the iC the list opens before every round and an item lasts that round.</p>
-                        <p>Examples: Digital Monster X HP Rom (+2 HP), AP Chip (+2 attack), Jumper Gate (straight to the boss), EXP Coat
-                            (double experience); iC weapons (+1 or +2 attack); Digimon World disks; Vital Bracelet HP, ATK and POWER Temp items.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/battle_charge.png" alt="Charge: the Dummy bar">
-                        <img class="shot" src="../assets/manual/battle_fight.png" alt="Battle in progress with the HP bar">
-                    </div>
-                    <div>
-                        <p><strong>A round</strong> shows the area and the enemy, the enemies arriving, READY, then the module's charge minigame
-                            (the same games as Training; the table in <a href="#training" onclick="openSection('training')">Training</a> gives
-                            each module's). Only the first Digimon plays it; the team shares the result. Modules with no minigame use a fixed charge.</p>
-                        <p>The battle itself lasts at most 12 turns. The bar at the top shows the enemies' HP (left, red) and the team's (right,
-                            blue). Each Digimon faces its own enemy. A boss, at the end of an area, is a single enemy with HP multiplied by the
-                            team size that attacks every Digimon each turn. The side that knocks out the other wins; after 12 turns the side with
-                            more HP wins.</p>
-                        <ul>
-                            <li><strong>Hit chance</strong>: Power / (Power + enemy Power), plus the Attribute advantage (Vaccine &gt; Virus &gt;
-                                Data &gt; Vaccine), minus the enemy's handicap.</li>
-                            <li><strong>HP</strong>: the module's fixed HP, or the species' HP plus 2 at levels 2, 5, 6, 8 and 10. Vital Bracelet
-                                Digimon get up to 6 more from Vital Values.</li>
-                        </ul>
-                        <p>B skips the entry animations and the battle animation.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/battle_win.png" alt="WIN animation">
-                        <img class="shot" src="../assets/manual/battle_result.png" alt="Result panel">
-                    </div>
-                    <div>
-                        <p><strong>Result.</strong> After the animation a panel shows WIN, LOSE or DRAW, and per Digimon its level and experience
-                            gained (where the module shows levels) or G-Cells (Godzilla modules). The bottom line shows the prize item and the
-                            currency earned, such as Fight Money on the iC or Bits in Digimon World.</p>
-                        <ul>
-                            <li>Every round, won or lost, counts a battle, pays the battle cost and, on some modules, takes off Weight.</li>
-                            <li>A win counts a win, adds Reliability (iC, Digimon World), advances the round or area, and the area's last win grants
-                                its unlocks. A loss sends the module back to round 1 of the area.</li>
-                            <li>Experience goes to every Digimon of the team, +10% when all of them survive; a loss gives none. At most one level a
-                                battle. Levels need 50, 150, 500, 800, 1000, 1500, 2000, 3000 and 5000 experience (levels 2 to 10).</li>
-                            <li>Every battle can injure: after a loss at the Digimon's injury chance plus the module's, the protein overdose and
-                                the disturbance penalty; after a win at the module's win chance. Battles never make a Digimon sick.</li>
-                            <li>Connect Points: on the Vital Bracelets each won adventure or connection battle has a 44% chance to drop an item
-                                ("Found ...!"). The iC and Digimon World fill their meter only in battles against other devices.</li>
-                        </ul>
-                        <div class="warning">Let the result screen finish. B on the result screen leaves before the area progress, unlocks and
-                            Connect Points are counted.</div>
-                        <p>On the Digital Monster X and Pendulum Z, a Food / Next menu after round 3 of 5 (or round 4 of 6 or more) lets you
-                            feed the team. When a Digimon can no longer pay the battle cost, Retire / Continue is asked.</p>
-                    </div>
-                </div>
+        <h3>Adventure</h3>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/adventure_areas.png" alt="Adventure: the road and its areas">
+        <div>
+        <p>Adventure fights a module's enemies area by area. It is the main source of items and unlocks. The tab has a card for
+        each module, your party's first, with the place where you continue ("Area 3-2" is area 3, round 2).</p>
+        <ol class="steps">
+        <li><strong>Journey</strong>: a module can hold several adventures, each with its own progress: the Digital Monster X has
+        one for each pair of versions, the Digivice iC one for each Coliseum. Choose one from the list; modules with a single
+        journey skip this step.</li>
+        <li><strong>Area</strong>: the road shows a flag on each cleared area; the ones not reached are dark. LEFT/RIGHT choose an
+        area already reached. BOARD shows the areas as numbers, TRAIL the road again.</li>
+        <li><strong>FIGHT</strong> starts the area at round 1, or continues where you stopped. An entry fee shows here (100P on
+        some iC areas); without the money FIGHT is dimmed.</li>
+        </ol>
+        <p>The DM20, DMVR and PEN20 have <strong>NEXT</strong> and <strong>RESET</strong> in place of a choice of area: NEXT fights the
+        next battle, RESET (pressed twice) starts again from area 1. The Mini Xros Wars' X Battle picks a random opponent. DMOG,
+        PENOG, TWIN, TAMA and DINOKUN have no adventure of their own: their Digimon fight in the other modules'.</p>
+        </div>
+        </div>
+        <p><strong>Battle items.</strong> ITEMS lists the module's battle items that fit your Digimon. One works at a time, and it
+        stays marked IN USE until it wears off: on most modules at the area's boss; on the iC the list opens before every round and
+        an item lasts that round. iC weapons need a Digimon of the right Field.</p>
+        <p>Examples: Digital Monster X HP Rom (+2 HP), AP Chip (+2 attack), Jumper Gate (straight to the boss), EXP Coat
+        (double experience); iC weapons (+1 or +2 attack); Digimon World disks; Vital Bracelet HP, ATK and POWER Temp items.</p>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/battle_charge.png" alt="Charge: the Dummy bar">
+        <img class="shot" src="../assets/manual/battle_fight.png" alt="Battle in progress with the HP bar">
+        </div>
+        <div>
+        <p><strong>A round</strong> shows the area and the enemy, the enemies arriving, READY, then the module's charge minigame
+        (the same games as Training; the table in <a href="#training" onclick="openSection('training')">Training</a> gives
+        each module's). The team shares the result. Modules with no minigame use a fixed charge.</p>
+        <p>The battle itself lasts at most 12 turns. The bar at the top shows the enemies' HP (left, red) and the team's (right,
+        blue). Each Digimon faces its own enemy. A boss, at the end of an area, is a single enemy with HP multiplied by the
+        team size that attacks every Digimon each turn. The side that knocks out the other wins; after 12 turns the side with
+        more HP wins.</p>
+        <ul>
+        <li><strong>Hit chance</strong>: Power / (Power + enemy Power), plus the Attribute advantage (Vaccine &gt; Virus &gt;
+        Data &gt; Vaccine), minus the enemy's handicap.</li>
+        <li><strong>HP</strong>: the module's fixed HP, or the species' HP, plus 2 at levels 2, 5, 6, 8 and 10 on the DMX and PENZ.
+        Vital Bracelet Digimon get up to 6 more from Vital Values.</li>
+        </ul>
+        <p>B skips the entry animations and the battle animation.</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/battle_win.png" alt="WIN animation">
+        <div>
+        <p><strong>Result.</strong> After the WIN or LOSE animation the game shows what the battle gave: experience and levels
+        (DMX and PENZ), G-Cells (Godzilla modules), the prize item, and the currency earned, such as Fight Money on the iC or Bits in
+        Digimon World. With nothing to show it goes on at once.</p>
+        <ul>
+        <li>Every round, won or lost, counts a battle, pays the battle cost and, on some modules, takes off Weight.</li>
+        <li>A win counts a win, adds Reliability (iC, Digimon World), advances the round or area, and the area's last win grants
+        its unlocks. A loss sends you back to round 1 of the area.</li>
+        <li>Experience goes to every Digimon of the team that has levels, +10% when all of them survive; a loss gives none. At most
+        one level a battle. Levels need 50, 150, 500, 800, 1000, 1500, 2000, 3000 and 5000 experience (levels 2 to 10).</li>
+        <li>Every battle can injure: after a loss at the Digimon's injury chance plus the module's, the protein overdose and
+        the disturbance penalty; after a win at the module's win chance. Battles never make a Digimon sick.</li>
+        <li>Connect Points: on the Vital Bracelets each won adventure or connection battle has a 44% chance to drop an item
+        ("Found ...!"). The iC and Digimon World fill their meter only in battles against other devices.</li>
+        </ul>
+        <p>The Digital Monster X's areas have a <strong>REST AREA</strong>: FOOD feeds the team, NEXT goes on. When a Digimon can no
+        longer pay the battle cost, <strong>CONTINUE?</strong> asks whether the others go on; RETIRE leaves and keeps what was
+        won.</p>
+        </div>
+        </div>
 
-                <h3>Versus</h3>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/versus.png" alt="Versus: two Digimon chosen">
-                        <img class="shot" src="../assets/manual/protocol_grid.png" alt="Versus: device line grid">
-                    </div>
-                    <div>
-                        <p>Versus makes two of your own Digimon battle each other by a real device's rules. Choose exactly two Digimon in the
-                            strip (the first goes on the right, the second on the left), press CONFIRM, then pick the device line in the grid.
-                            The battle has no charge minigame and counts as a connection battle for both.</p>
-                        <table class="data-table">
-                            <thead><tr><th>Line</th><th>HP</th><th>Turns</th></tr></thead>
-                            <tbody>
-                                <tr><td>DMOG (Original)</td><td>5</td><td>4</td></tr>
-                                <tr><td>PENOG (Pendulum)</td><td>3</td><td>5</td></tr>
-                                <tr><td>DMM (Digimon Mini)</td><td>6</td><td>up to 10</td></tr>
-                                <tr><td>IC (Digivice iC)</td><td>16</td><td>5</td></tr>
-                                <tr><td>DM20 (20th Anniversary), PEN20 (Pendulum 20th)</td><td>10</td><td>until one falls</td></tr>
-                                <tr><td>DMX (Digimon X), PENZ (Pendulum Z)</td><td>the Digimon's own</td><td>5</td></tr>
-                                <tr><td>DMC (Color)</td><td>5</td><td>4</td></tr>
-                                <tr><td>PENC (Pendulum Color), DMXW (Color Xros Wars)</td><td>3</td><td>6</td></tr>
-                            </tbody>
-                        </table>
-                        <p>Greyed lines in the grid are not available yet. The same grid is used for DCom battles (<a href="#connect" onclick="openSection('connect')">Connect</a>).</p>
-                    </div>
-                </div>
+        <h3 id="link">Link</h3>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/connect_local.png" alt="Battle: the LINK tab">
+        <div>
+        <table class="data-table">
+        <thead><tr><th>Button</th><th>Battle</th></tr></thead>
+        <tbody>
+        <tr><td>LOCAL</td><td>Two of your own Digimon against each other</td></tr>
+        <tr><td>D-COM</td><td>A real device on a USB adapter</td></tr>
+        <tr><td>WIFI</td><td>Another Omnipet on the same network: see <a href="online-play.html#wifi">Online Play</a></td></tr>
+        <tr><td>DISCORD</td><td>Another player over the internet: see <a href="online-play.html#discord">Online Play</a></td></tr>
+        <tr><td>EVENT</td><td>The Digimon Twin's Event Communication: see <a href="#twin" onclick="openSection('twin')">Digimon Twin</a></td></tr>
+        </tbody>
+        </table>
+        <p>The WIFICOM button is off: "WiFiCom battles are not open yet".</p>
+        <p>Link battles count for evolution like the device's own: battles, wins, Connect Points, and the unlocks that ask for
+        connection wins.</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/versus.png" alt="Local: two Digimon chosen">
+        <div>
+        <p><strong>LOCAL</strong> follows a real device's rules. Pick two Digimon in the strip: the first is green, on the left; the
+        second blue, on the right. LEFT/RIGHT on the FIGHT button choose the device, A fights. There is no charge minigame, and the
+        battle counts for both.</p>
+        <table class="data-table">
+        <thead><tr><th>Line</th><th>HP</th><th>Turns</th></tr></thead>
+        <tbody>
+        <tr><td>DMOG (Original)</td><td>5</td><td>4</td></tr>
+        <tr><td>PENOG (Pendulum)</td><td>3</td><td>5</td></tr>
+        <tr><td>DMM (Digimon Mini)</td><td>6</td><td>up to 10</td></tr>
+        <tr><td>IC (Digivice iC)</td><td>16</td><td>5</td></tr>
+        <tr><td>TWIN (Digimon Twin)</td><td>6</td><td>up to 11</td></tr>
+        <tr><td>XWM (Mini Xros Wars)</td><td>6</td><td>up to 7</td></tr>
+        <tr><td>DM20 (20th Anniversary), PEN20 (Pendulum 20th)</td><td>10</td><td>until one falls</td></tr>
+        <tr><td>DMX (Digimon X), PENZ (Pendulum Z)</td><td>the Digimon's own</td><td>5</td></tr>
+        <tr><td>DMC (Color)</td><td>5</td><td>4</td></tr>
+        <tr><td>PENC (Pendulum Color), DMXW (Color Xros Wars)</td><td>3</td><td>6</td></tr>
+        </tbody>
+        </table>
+        </div>
+        </div>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/dcom_protocol.png" alt="D-Com: the adapter is ready">
+        <img class="shot" src="../assets/manual/dcom_waiting.png" alt="D-Com: waiting for the device">
+        </div>
+        <div>
+        <p><strong>D-COM</strong> battles a real device through an adapter: an Arduino or Pico running DMComm firmware, plugged in over
+        USB. Android has no D-Com.</p>
+        <ol class="steps">
+        <li>Plug the adapter in. The screen shows READY, or NO ADAPTER with RETRY.</li>
+        <li>Pick one Digimon in the strip. LEFT/RIGHT on the BATTLE button choose the real device's line; it starts on the
+        Digimon's own. A Digimon of another module fights as that line's compatible Digimon. A starts.</li>
+        <li>If the Digimon has a DigiXros or Mode Change, choose the form. On the iC line, weapons can be chosen; the one sent is
+        used up by the battle.</li>
+        <li>Play the line's charge minigame (B ends it early and keeps the charge).</li>
+        <li>"PRESS THE BUTTON ON THE DEVICE": start the battle there within 60 seconds, or press START to let Omnipet open the
+        exchange. On the Pendulum Color and Xros Wars Color lines Omnipet starts by itself: hold the device to the adapter.</li>
+        <li>The battle plays from the DigiROM exchanged, then the result is counted.</li>
+        </ol>
+        <p>CANCEL gives up at any time. When the wait ends without a battle, the screen says why: see
+        <a href="troubleshooting.html#dcom">Troubleshooting</a>.</p>
+        </div>
+        </div>
 
-                <h3>Jogress</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/jogress.png" alt="Jogress: two Digimon chosen">
-                    <div>
-                        <p>Jogress joins two Digimon. Choose two Digimon in the strip; when the pair is compatible, the top shows "?"
-                            ("??" when both evolve) and CONFIRM starts the Jogress. Digimon that can never jogress are greyed out.</p>
-                        <ul>
-                            <li><strong>Single</strong>: the partner is absorbed and the first Digimon evolves.</li>
-                            <li><strong>Dual</strong>: both stay and each evolves (the Pendulum Color's attribute Jogress, for example).</li>
-                        </ul>
-                        <p>Partners are matched by name, by name prefix (the Ancient Digimon), or by Attribute and Evolution Stage, as each
-                            module's routes say; a route's own level and area requirements also apply. Two Digimon of modules on the same
-                            connection line can jogress, each by its own module's route: DMC with DMGZ and DMH, PENC with PENGZ, DM20 with DMRV,
-                            DMX with Digimon World.</p>
-                        <p>Cost: a full DP meter on both (DMC, DMGZ, DMH, DMXW, PEN20, PENOG and the Vital Bracelets), a full Strength meter
-                            (D-3, PENZ), or nothing (the others). "Both pets need full DP!" means one of them is short.</p>
-                        <p>With a DCom adapter, a Pendulum Color or Pendulum Z Digimon can also jogress with a real device: slot 2 then shows
-                            "Serial" and the game waits 60 seconds for the device.</p>
-                    </div>
-                </div>
+        <h3>DigiXros and Mode Change</h3>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/xros.png" alt="DigiXros selector: Shoutmon X2, DP 1">
+        <img class="shot" src="../assets/manual/mode_change.png" alt="Mode Change selector: Erlangmon Blast Mode">
+        </div>
+        <div>
+        <p>Some Digimon can take a temporary form for a battle. Before the round, a selector shows each eligible Digimon with
+        its options: LEFT/RIGHT change the form, CONFIRM fights. Leaving every box on the normal form fights as usual.</p>
+        <table class="data-table">
+        <thead><tr><th>Module</th><th>Forms</th><th>Requirement</th></tr></thead>
+        <tbody>
+        <tr><td>Digital Monster Color Xros Wars</td><td>32 DigiXros (Shoutmon X2, X3, ...) and 6 Mode Changes</td><td>The Friends the DigiXros names, and its DP cost (1-7 DP, spent); Mode Changes need Strength 14 or more</td></tr>
+        <tr><td>Pendulum Color</td><td>Erlangmon Blast Mode, Nezhamon Crimson Mode, Takutoumon Wrath Mode, Ravemon Burst Mode</td><td>Strength 8 or more</td></tr>
+        <tr><td>Pendulum Color Godzilla</td><td>Super Mechagodzilla</td><td>Strength 8 or more</td></tr>
+        </tbody>
+        </table>
+        <p>The form fights; the Digimon in the party is unchanged and returns to its form on the result screen. Each form
+        reached is registered in the Digidex. The selector also appears before D-Com battles; never in LOCAL.</p>
+        </div>
+        </div>
 
-                <h3>Armor and item evolution</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/armor.png" alt="Armor: evolution items">
-                    <div>
-                        <p>Armor lists the evolution items you hold: the D-3's DigiMentals, the iC's evolution items (Ouryujin, Platinum,
-                            Leo Cap, Chaos-G, Marine Extract, Professor Hat, Giga Lance, Mame Chip) and R-Shinka (a random next stage),
-                            Digimon World's Black Wing and others. Choose an item with UP/DOWN and a Digimon in the strip; CONFIRM is enabled
-                            when the item evolves that Digimon. The item is used up only when the Digimon evolves; routes that need several
-                            uses count each one.</p>
-                    </div>
-                </div>
-
-                <h3>Specials</h3>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/specials.png" alt="Specials: iC tiles">
-                        <img class="shot" src="../assets/manual/module_shop.png" alt="iC Weapon Shop">
-                    </div>
-                    <div>
-                        <p>SPECIALS lists what each module of the party offers. Choose the module at the top, then a tile, and OPEN.</p>
-                        <table class="data-table">
-                            <thead><tr><th>Module</th><th>Tiles</th></tr></thead>
-                            <tbody>
-                                <tr><td>Digivice iC</td><td>Item Shop, Weapon Shop, Rare Shop, the DigiShops opened by connection wins, Minigames</td></tr>
-                                <tr><td>Digimon World</td><td>Item Shop, Recycled Goods, Card Shop, Secret Item Shop, Merit Shop, Restaurant (each once unlocked)</td></tr>
-                                <tr><td>D-3</td><td>Password</td></tr>
-                                <tr><td>Pendulum Ver.20th</td><td>Copymon (codes)</td></tr>
-                            </tbody>
-                        </table>
-                        <p>A shop lists items with their price and your balance; BUY (or A on a row) buys one. Items can be bought again.
-                            Messages: "Not enough!" (money), "You have 99!" (the limit). Card packs open at once.</p>
-                        <p>The Vital Bracelet modules have no shop: their items drop through Connect Points.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/password.png" alt="Copymon code entry">
-                    <div>
-                        <p><strong>Password and Copymon</strong>: enter a code with LEFT/RIGHT (box) and UP/DOWN or A (character), or type it;
-                            START confirms. A valid code adds its Digimon to the party, or to the Freezer when the party is full. Each code
-                            works once.</p>
-                    </div>
-                </div>
-
-                <h3>DigiXros and Mode Change</h3>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/xros.png" alt="DigiXros selector: Shoutmon X2, DP 1">
-                        <img class="shot" src="../assets/manual/mode_change.png" alt="Mode Change selector: Erlangmon Blast Mode">
-                    </div>
-                    <div>
-                        <p>Some Digimon can take a temporary form for a battle. Before the round, a selector shows each eligible Digimon with
-                            its options: LEFT/RIGHT change the form, CONFIRM fights. Leaving every box on the normal form fights as usual.</p>
-                        <table class="data-table">
-                            <thead><tr><th>Module</th><th>Forms</th><th>Requirement</th></tr></thead>
-                            <tbody>
-                                <tr><td>Digital Monster Color Xros Wars</td><td>32 DigiXros (Shoutmon X2, X3, ...) and 6 Mode Changes</td><td>The Friends the DigiXros names, and its DP cost (1-7 DP, spent); Mode Changes need Strength 14 or more</td></tr>
-                                <tr><td>Pendulum Color</td><td>Erlangmon Blast Mode, Nezhamon Crimson Mode, Takutoumon Wrath Mode, Ravemon Burst Mode</td><td>Strength 8 or more</td></tr>
-                                <tr><td>Pendulum Color Godzilla</td><td>Super Mechagodzilla</td><td>Strength 8 or more</td></tr>
-                            </tbody>
-                        </table>
-                        <p>The form fights; the Digimon in the party is unchanged and returns to its form on the result screen. Each form
-                            reached is registered in the Digidex. The selector also appears before DCom battles; never in Versus.</p>
-                    </div>
-                </div>
-            </div>
+        <h3>Air Signal and Burst Evolution (Digivice Burst)</h3>
+        <p>Digivice Burst Digimon that can Burst Evolve hold up to 200 Burst Points, shown on Status. Before each round a prompt offers
+        the Air Signal: Y, a shake or a tap plays it in place of the RPM charge; A, or waiting, skips it. Wave (A, Y, a shake or a tap)
+        while a shadow crosses the middle of the screen; the points decide what happens for that battle.</p>
+        <table class="data-table">
+        <thead><tr><th>Points</th><th>Effect</th><th>Burst Points spent</th></tr></thead>
+        <tbody>
+        <tr><td>0-3</td><td>None</td><td>0</td></tr>
+        <tr><td>4-8</td><td>Aura: +1 attack</td><td>10</td></tr>
+        <tr><td>9-11</td><td>Burst Evolution 1</td><td>20</td></tr>
+        <tr><td>12-14</td><td>Burst Evolution 2</td><td>20</td></tr>
+        <tr><td>15</td><td>Full Burst Evolution and an Aura</td><td>20</td></tr>
+        </tbody>
+        </table>
+        <p>The Air Signal in Training earns the points back.</p>
+      </div>
         </div>
 
         <!-- ============================================================ CLEAN -->
@@ -772,19 +788,20 @@
                     and on the Xros Wars Color from 5 days of age.</p>
                 <p>Some devices drop a <strong>Jumbo</strong> poop (20% on D-3, PENC, PENGZ, DMX and PENZ), drawn larger but counted as one.
                     The DMX and PENZ also drop doubles and triples.</p>
-                <p>The <strong>Clean</strong> icon flushes every poop. On most devices the flush wakes sleeping Digimon, which counts as a
-                    sleep disturbance; it does not on DM20, DMC, DMM, DMOG, DMRV and Digimon World.</p>
+                <p>The <strong>Clean</strong> icon flushes every poop; with a Tamagotchi or a DinoKun in the party, it opens CARE, where CLEAN does. The
+          flush wakes sleeping Digimon, which counts as a sleep disturbance, except on DINOKUN, DM20, DMC, DMOG, DMVR, DW1, PEN20, TAMA
+          and TWIN. On DMM and XWM poop cannot be flushed while the whole party sleeps.</p>
                 <h3>When poop makes Digimon sick</h3>
                 <p>When the poop on screen reaches the count below times the party size minus one (at least once the count), every
                     Digimon from Baby II up gets the device's ailment.</p>
                 <table class="data-table">
                     <thead><tr><th>Poops</th><th>Ailment</th><th>Modules</th></tr></thead>
                     <tbody>
-                        <tr><td>4</td><td>Injury (skull)</td><td>DM20, DMRV</td></tr>
+                        <tr><td>4</td><td>Injury (skull)</td><td>DM20, DMVR</td></tr>
                         <tr><td>4</td><td>Sickness (dots)</td><td>PEN20</td></tr>
-                        <tr><td>6</td><td>Sickness</td><td>DMM, IC</td></tr>
-                        <tr><td>8</td><td>Injury</td><td>DMC, DMGZ, DMH, DMOG, DMXW, DW1, VB, VBE, VH</td></tr>
-                        <tr><td>8</td><td>Sickness</td><td>D-3, DMX, PENC, PENGZ, PENOG, PENZ</td></tr>
+                        <tr><td>6</td><td>Sickness</td><td>DMM, IC, TWIN, XWM</td></tr>
+                        <tr><td>8</td><td>Injury</td><td>DINOKUN, DMC, DMGZ, DMH, DMOG, DMXW, DW1, VB, VBE, VH</td></tr>
+                        <tr><td>8</td><td>Sickness</td><td>D-3, DMX, PENC, PENGZ, PENOG, PENZ, TAMA</td></tr>
                     </tbody>
                 </table>
                 <p>In Digimon World each poop left 42 minutes also costs a care mistake and adds a Virus point.</p>
@@ -795,34 +812,51 @@
         <div class="content-section" id="sleep" data-theme="sleep">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_sleep.png" alt=""> Sleep</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/sleep_menu.png" alt="Sleep menu">
-                    <div>
-                        <p>The light icon opens SLEEP. <strong>Sleep</strong> turns the light off for the selected Digimon (or every Digimon
-                            that can sleep); <strong>Wake</strong> turns it on. Tap the strip at the bottom to pick Digimon; with none picked,
-                            every eligible one is affected.</p>
-                        <ul>
-                            <li>At its bedtime (the Sleeps value) an awake Digimon gets tired and calls. It does not fall asleep by itself:
-                                use Sleep. Ignoring the call costs one care mistake per night, after 60 minutes on most devices (30 on DMX,
-                                PEN20, PENOG, PENZ; 10 on DM20, DMM, DMRV; 3 on the iC).</li>
-                            <li>A Digimon can be put to sleep at any hour without penalty. It wakes by itself at its wake time.</li>
-                            <li>Waking after 8 hours or more of sleep refills DP.</li>
-                            <li>Baby I Digimon (except on the Vital Bracelets) and a few others have no sleep times and cannot sleep.</li>
-                            <li>On DM20, DMRV and DMX a sleeping Digimon cannot be woken, fed or trained during its sleep time.</li>
-                        </ul>
-                    </div>
-                </div>
-                <h3>While asleep</h3>
-                <p>Hunger and Strength do not drain, no poop comes, no call sounds and the ailment timers stop. The time in form keeps
-                    running, so a sleeping Digimon can evolve, except on DM20, DMOG and VB, whose evolution timer stops during sleep.</p>
-                <h3>Sleep disturbances</h3>
-                <p>Feeding, training, battling or (on most devices) cleaning wakes a sleeping Digimon and counts a sleep disturbance.
-                    It falls back asleep after 10 minutes (15 on DMXW, PENC, PENGZ) if it is still its sleep time. Disturbances are an
-                    evolution requirement on some devices (DMC, DMOG). Each one also adds disturbance penalty points that raise the injury
-                    chance of a lost battle on DMXW, PENOG, PENC and PENGZ; a won training removes 2. On DMM, IC and PENOG every 10th
-                    disturbance in a form makes the Digimon sick.</p>
-                <p>Settings &gt; Gameplay &gt; Wake and Sleep set one schedule for every Digimon; it is used only when both are set.</p>
-            </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/sleep_menu.png" alt="Sleep: the light switch">
+        <div>
+        <p>The light icon opens SLEEP: a clock and one light switch. A turns the light off or on for the Digimon lit in the strip;
+        SELECT switches between <strong>ALL</strong>, <strong>ONLY</strong> (those at bedtime with the light on) and
+        <strong>SEL</strong>, the Digimon you choose. The line at the bottom says what the switch will do. B or EXIT leaves.</p>
+        <p>Each Digimon keeps its species' times (Settings &gt; Gameplay &gt; Wake and Sleep replace them for every Digimon, when
+        both are set). It wakes, and its light comes on, by itself. Baby I Digimon and a few others have no sleep times.</p>
+        <p>At bedtime a Digimon calls until its light is off. Ignoring the call costs one care mistake a night (the minutes are in
+        <a href="#death" onclick="openSection('death')">Care Mistakes and Death</a>); then it sleeps in the light.</p>
+        </div>
+        </div>
+        <table class="data-table">
+        <thead><tr><th>At bedtime</th><th>Modules</th></tr></thead>
+        <tbody>
+        <tr><td>Falls asleep by itself and calls for the light to go off</td><td>D-3, DINOKUN, DMC, DMGZ, DMH, DMM, DMOG, DMXW, DW1, IC, PENC, PENGZ, TAMA, TWIN, XWM</td></tr>
+        <tr><td>Gets tired, and sleeps only when you turn the light off</td><td>DM20, DMVR, DMX, PEN20, PENOG, PENZ</td></tr>
+        <tr><td>Sleeps by itself, with no light and no call</td><td>VB, VBE, VH</td></tr>
+        </tbody>
+        </table>
+        <table class="data-table">
+        <thead><tr><th>The switch at other times</th><th>Modules</th></tr></thead>
+        <tbody>
+        <tr><td>Light off by day: it naps for 3 hours</td><td>DM20</td></tr>
+        <tr><td>Light off by day: Cold Mode, everything stops until the light is on</td><td>DMVR, DMX, PEN20, PENZ</td></tr>
+        <tr><td>Light off by day: it stays awake in the dark</td><td>The others</td></tr>
+        <tr><td>Light on while it sleeps: a sleep disturbance</td><td>D-3, DMXW, PENC, PENGZ</td></tr>
+        <tr><td>Light on while it sleeps: it wakes, with no disturbance</td><td>DM20, DMVR, DMX, PEN20, PENOG, PENZ</td></tr>
+        <tr><td>Light on while it sleeps: it sleeps on</td><td>The others</td></tr>
+        </tbody>
+        </table>
+        <p>With a DinoKun in the party an AC switch stands beside the light: see
+        <a href="#other-pets" onclick="openSection('other-pets')">Tamagotchi and DinoKun</a>.</p>
+        <h3>While asleep</h3>
+        <p>Hunger and Strength do not drain (they do on TWIN), no poop comes and the ailment timers stop. The time in form keeps
+        running, so a sleeping Digimon can evolve, except on DM20, DMOG, TAMA and VB, whose evolution timer stops during sleep.
+        Waking after 8 hours or more of sleep refills DP. On DM20, DMVR, DMX and TAMA a sleeping Digimon cannot be fed or trained.</p>
+        <h3>Sleep disturbances</h3>
+        <p>Feeding, training, battling or (on some devices) cleaning wakes a sleeping Digimon and counts a sleep disturbance.
+        It falls back asleep after 10 minutes (15 on DMXW, PENC, PENGZ) if it is still its sleep time. Disturbances are an
+        evolution requirement on some devices (DMC, DMOG). Each one also adds disturbance penalty points that raise the injury
+        chance of a lost battle on DMXW, PENOG, PENC and PENGZ; a won training removes 2. On DMM, IC, PENOG, TWIN and XWM every
+        10th disturbance in a form makes the Digimon sick. On DMM, TWIN and XWM a disturbance is also a care mistake, and on
+        TWIN it empties Strength.</p>
+      </div>
         </div>
 
         <!-- ============================================================ HEAL -->
@@ -830,11 +864,10 @@
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_heal.png" alt=""> Sickness and Injury</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
                 <div class="screen-row">
-                    <img class="shot" src="../assets/manual/healing.png" alt="Healing: Dots or Skull">
+                    <img class="shot" src="../assets/manual/healing.png" alt="Healing: Sick or Injured">
                     <div>
-                        <p>A Digimon can be <strong>sick</strong> (dots) or <strong>injured</strong> (skull), one ailment at a time. The Heal icon
-                            gives one dose to every ailing Digimon. When the party has both kinds, HEALING opens and you choose: Dots treats
-                            the sick, Skull the injured. Most forms need one dose; some Adult and Perfect forms need 2 or 3. Forms whose doses
+                        <p>A Digimon can be <strong>sick</strong> (dots) or <strong>injured</strong> (skull), one ailment at a time. The Heal icon opens HEALING: SICK gives one dose to every sick Digimon, INJURED to every injured one, and the marks show the
+              doses each still needs. Most forms need one dose; some Adult and Perfect forms need 2 or 3. Forms whose doses
                             are 0 (most Baby I) never fall ill.</p>
                         <p>Evolution clears both ailments and their counts.</p>
                     </div>
@@ -844,8 +877,8 @@
                     <tbody>
                         <tr><td>Battles</td><td>Injury only, on every device. Arena battles never injure.</td></tr>
                         <tr><td>Poop piling up</td><td>The device's ailment (table in <a href="#clean" onclick="openSection('clean')">Poop and Cleaning</a>)</td></tr>
-                        <tr><td>Reaching 99G</td><td>Sickness on D-3, DMM, DMX, IC, PEN20, PENC, PENGZ, PENOG, PENZ; injury on VB, VBE, VH; nothing elsewhere</td></tr>
-                        <tr><td>Every 10th sleep disturbance</td><td>Sickness on DMM, IC, PENOG</td></tr>
+                        <tr><td>Reaching 99G</td><td>Sickness on D-3, DMM, DMX, IC, PEN20, PENC, PENGZ, PENOG, PENZ; injury on VB, VBE, VH; nothing elsewhere. A Twin Digimon becomes Burpmon at 80G</td></tr>
+                        <tr><td>Every 10th sleep disturbance</td><td>Sickness on DMM, IC, PENOG, TWIN, XWM</td></tr>
                     </tbody>
                 </table>
                 <h3>Limits</h3>
@@ -854,16 +887,17 @@
                 <table class="data-table">
                     <thead><tr><th>Sicknesses / Injuries per form</th><th>Modules</th></tr></thead>
                     <tbody>
-                        <tr><td>20 / 20</td><td>DMX, PEN20, PENOG, PENZ</td></tr>
+                        <tr><td>20 / 20</td><td>DMX, PEN20, PENOG, PENZ, TWIN</td></tr>
                         <tr><td>12 / 12</td><td>D-3, PENC, PENGZ</td></tr>
-                        <tr><td>30 / 30</td><td>IC, DMM</td></tr>
-                        <tr><td>injuries only: 20</td><td>DM20, DMRV</td></tr>
-                        <tr><td>injuries only: 15</td><td>DMC, DMGZ, DMH, DMOG, DW1, VB, VBE, VH</td></tr>
+                        <tr><td>30 / 30</td><td>DMM, IC, XWM</td></tr>
+            <tr><td>sicknesses only: 3</td><td>TAMA</td></tr>
+                        <tr><td>injuries only: 20</td><td>DM20, DMVR</td></tr>
+                        <tr><td>injuries only: 15</td><td>DINOKUN, DMC, DMGZ, DMH, DMOG, DW1, VB, VBE, VH</td></tr>
                         <tr><td>injuries only: 12</td><td>DMXW</td></tr>
                     </tbody>
                 </table>
                 <p>A sick or injured Digimon cannot train. iC Cold Medicine and Injury Medicine cure their own kind at once; Digi Bedding
-                    cures both. D-3, the Pendulum Color and the Pendulum Color Godzilla show Sicknesses and Injuries boxes on the Status screen.</p>
+                    cures both. D-3, the Pendulum Color and the Pendulum Color Godzilla show Sicknesses and Injuries on the Status screen.</p>
             </div>
         </div>
 
@@ -874,9 +908,8 @@
                 <p>Each form has an evolution time and a list of routes. The routes and their requirements are in each module's
                     documentation (<a href="module-guide.html">Module Guide</a>, Charts page).</p>
                 <ol class="steps">
-                    <li><strong>The timer</strong> counts minutes in the form. It runs during sleep too, except on DM20, DMOG and VB.</li>
-                    <li><strong>When the time is up</strong>, the Digimon evolves as soon as it needs no care: no empty meter, no ailment,
-                        not tired at bedtime. A sleeping Digimon can evolve.</li>
+                    <li><strong>The timer</strong> counts minutes in the form. It runs during sleep too, except on DM20, DMOG, TAMA and VB.</li>
+                    <li><strong>When the time is up</strong>, the Digimon evolves as soon as it needs no care: no empty meter, no ailment, not kept up past its bedtime. A sleeping Digimon can evolve.</li>
                     <li><strong>The first route met wins.</strong> Routes are checked in the module's order; the first whose requirements are
                         all met is taken. A route with a chance (the Pendulum Color Godzilla's win-ratio roll) rolls last.</li>
                 </ol>
@@ -885,21 +918,24 @@
                     (iC), Vital Values and trophies (Vital Bracelets), G-Cells (Godzilla modules) or condition hearts (Pendulum Color).
                     Routes that count defeated enemies or virus evolve the Digimon the moment they are met.</p>
 
-                <h3>Failed evolutions</h3>
-                <p>On devices whose routes read the win ratio (D-3, DM20, DMC, DMGZ, DMH, DMM, DMOG, DMRV, PEN20, PENC, PENGZ and the
+                <p>The evolution plays as a scene with evolution music; A, B, START or a tap skips it. Settings &gt; Audio turns the music off.
+          On Android, evolutions that happened while the app was closed are listed when you come back: WATCH plays them, SKIP goes on.</p>
+
+          <h3>Failed evolutions</h3>
+                <p>On devices whose routes read the win ratio (D-3, DM20, DMC, DMGZ, DMH, DMM, DMOG, DMVR, PEN20, PENC, PENGZ and the
                     Vital Bracelets) a Digimon gets one try when its time comes. If it meets no route, or loses the chance roll, the
                     evolution fails and the timer never evolves it again. The Digital Monster X (from Perfect) and the Pendulum Z (from
-                    Adult) work the same way. Items, Jogress, Armor and Level Reverse can still evolve it. Nothing on screen announces a
+                    Adult) work the same way. Items and Jogress can still evolve it, and Level Reverse can take it back. Nothing on screen announces a
                     failure.</p>
                 <p>On the Pendulum Color, Pendulum Color Godzilla, Pendulum Ver.20th, Digital Monster X and Pendulum Z a failed Digimon's
                     Hunger and Strength drain twice as fast and it poops twice as often, as an Ultimate does after 48 hours in its form.</p>
 
                 <h3>Seeing the next evolution</h3>
                 <ul>
-                    <li>Digivice iC: the Status screen's <strong>Next Evolution</strong> box shows the silhouette of the form the Digimon would
+                    <li>Digivice iC: the Status screen's <strong>Next Evolution</strong> shows the silhouette of the form the Digimon would
                         take now, or a ? while it meets no route.</li>
                     <li>Every module: the <a href="#digidex" onclick="openSection('digidex')">Digidex</a> tree shows the line's forms (names only for
-                        forms already met), and the module's documentation shows each route's requirements.</li>
+            forms already met) and how to evolve into a form you have met; the module's documentation shows every route's requirements.</li>
                 </ul>
 
                 <h3>Generations (Digivice iC)</h3>
@@ -908,23 +944,129 @@
             </div>
         </div>
 
-        <!-- ============================================================ DEATH -->
+        <!-- ============================================================ DIGIMON TWIN AND MINI XROS WARS -->
+  <div class="content-section" id="twin" data-theme="battle">
+    <h2 class="section-title" onclick="toggleSection(this)">Digimon Twin and Mini Xros Wars<span class="arrow">&#9660;</span></h2>
+    <div class="section-content" style="display:none;">
+        <h3>Digimon Twin</h3>
+        <p>The Twin comes in two devices, L and R. It has no adventure of its own; its Digimon fight in the other modules'.</p>
+        <ul>
+        <li><strong>Baby I</strong> falls sick 30 minutes after hatching and naps 5 minutes at 40.</li>
+        <li><strong>Calls</strong> are short: 3 minutes for Hunger, Strength or bedtime. Hunger mistakes, bedtime mistakes and sleep
+        disturbances are counted apart, and 20 of one kind in a form bring it near death.</li>
+        <li><strong>Late nights</strong>: each bedtime call ignored and each disturbance make it wake an hour later, up to 6. Turning
+        the light off while the call still stands takes an hour back.</li>
+        <li><strong>80G</strong>: a Digimon that reaches 80G becomes Burpmon.</li>
+        </ul>
+        <h3>Event Communication</h3>
+        <p>Battle &gt; LINK &gt; EVENT links two or more Twin Digimon of your party, or one of them with a real Twin on a D-Com adapter.
+        They must be Baby II or later, awake and not injured. Each Event costs a Hunger heart and counts for the evolutions that ask
+        for Events.</p>
+        <table class="data-table">
+        <thead><tr><th>Link</th><th>What it brings</th></tr></thead>
+        <tbody>
+        <tr><td>L with R</td><td>One of: Giant Meat (Hunger full), Sandbag (Strength full), an Apple, Medicine, a Cake, a Bomb, a Timer, or a
+        Special Digitama, which the next hatch of that device uses</td></tr>
+        <tr><td>L with L, R with R</td><td>A Banana</td></tr>
+        </tbody>
+        </table>
+        <p>These items take effect when received, go to the Inventory too, and are gone at midnight. A Bomb empties Hunger, fills Strength
+        and takes Weight to its minimum; Digitamamon and Minervamon ask for a number of them. The Timer checks the evolution at once.
+        A sick Digimon makes the others in the link sick, and a Burpmon makes them Burpmon.</p>
+
+        <h3>Digimon Mini Xros Wars</h3>
+        <ul>
+        <li>There is no egg: each of the three versions (Shoutmon Red, Greymon Blue, DarkKnightmon Black) starts with its Digimon.</li>
+        <li>It does not evolve with time. Beat a Digimon in the adventure (X Battle), and when it can DigiXros with yours the game asks:
+        YES takes the DigiXros, NO leaves it until you beat that Digimon again. Wins over other players and devices do not count.</li>
+        <li>When it would die, a DigiXros is released: it goes back to the Digimon it started as.</li>
+        </ul>
+    </div>
+  </div>
+
+  <!-- ============================================================ TAMAGOTCHI AND DINOKUN -->
+  <div class="content-section" id="other-pets" data-theme="care">
+    <h2 class="section-title" onclick="toggleSection(this)">Tamagotchi and DinoKun<span class="arrow">&#9660;</span></h2>
+    <div class="section-content" style="display:none;">
+        <p>The Tamagotchi (TAMA) and RakuRaku DinoKun (DINOKUN) modules live beside the Digimon in the same party, with needs of their
+        own. Both use the CARE screen, and fight only with Settings &gt; Gameplay &gt; All Pets Fight on.</p>
+
+        <h3>Care screen</h3>
+        <p>While one of them is in the party, past its egg, the Clean icon opens CARE. UP/DOWN choose, A does it; the strip shows who it is for.</p>
+        <table class="data-table">
+        <thead><tr><th>Action</th><th>For</th><th>Effect</th></tr></thead>
+        <tbody>
+        <tr><td>CLEAN</td><td>Everyone</td><td>Flushes the poop</td></tr>
+        <tr><td>BATH</td><td>DinoKun</td><td>Happiness +1</td></tr>
+        <tr><td>PET</td><td>DinoKun</td><td>Happiness +1, Education up a grade</td></tr>
+        <tr><td>SCOLD</td><td>Tamagotchi</td><td>Discipline +25%, only while it misbehaves</td></tr>
+        </tbody>
+        </table>
+
+        <h3>Tamagotchi</h3>
+        <p>GEN1 and GEN2 hatch 5 minutes after you choose the egg. Weight is in oz.</p>
+        <ul>
+        <li><strong>Hunger</strong>: a Meal gives +1 (and 1 oz).</li>
+        <li><strong>Happiness</strong>: a Snack gives +1 (and 2 oz) and is never refused. A game won in Training, Good or better, gives +1;
+        GEN1 plays Look This Way!, GEN2 Higher or Lower.</li>
+        <li><strong>Calls</strong>: an empty meter calls for 14 minutes, then costs a care mistake and calls again until it is filled.</li>
+        <li><strong>Discipline</strong>: now and then it calls with nothing wrong and refuses its meals and games. Scold it within 14
+        minutes, or it counts as a discipline mistake. The more Discipline it has, the less often it does this.</li>
+        <li><strong>Sickness</strong>: it falls ill by itself, and from 8 poops. Cure it before the third sickness and within 6 hours.</li>
+        </ul>
+        <p>Its care mistakes and discipline mistakes, counted over its whole life, decide who it grows up to be. Each generation has two
+        secret characters. Its last form does not evolve: past its time it needs more from you every day, and 5 care mistakes from then
+        on bring its farewell. Hunger or Happiness left empty for 12 hours does too.</p>
+
+        <h3>RakuRaku DinoKun</h3>
+        <p>Weight is in kg.</p>
+        <table class="data-table">
+        <thead><tr><th>Food</th><th>Effect</th></tr></thead>
+        <tbody>
+        <tr><td>Burger, Chicken (meat)</td><td>Hunger +1, Weight +1</td></tr>
+        <tr><td>Apple, Carrot (fruit and vegetables)</td><td>Hunger +1</td></tr>
+        <tr><td>Noodles</td><td>Hunger +1, Weight +1</td></tr>
+        <tr><td>Ice Cream</td><td>Happiness +2, Weight +2</td></tr>
+        <tr><td>Drink</td><td>Thirst +1</td></tr>
+        </tbody>
+        </table>
+        <ul>
+        <li><strong>Hunger and Thirst</strong> are its needs: empty, they call, cost a care mistake after 10 minutes, and kill after 12
+        hours. <strong>Happiness</strong> costs nothing when empty; every training raises it by 1.</li>
+        <li><strong>Diet</strong>: what Mochikun eats decides its line. 75% meat gives Piyokun, 75% fruit and vegetables Shizukun, anything
+        else Korokun.</li>
+        <li><strong>Final form</strong>: 0 to 3 care mistakes in the form before it lead to Angekun, more to Devikun. Either one dies of old age a day later.</li>
+        <li><strong>Education</strong> runs from E+ to A+. Study (in Training) and petting raise it.</li>
+        <li><strong>Medicine</strong> empties its needs and takes Education back to E+.</li>
+        <li><strong>Room temperature</strong>: the room warms by itself. At 32&deg;C or more, or 12&deg;C or less, the DinoKun calls: a care
+        mistake after 10 minutes, an ailment after an hour. The AC switch is in SLEEP, whose clock shows the temperature. It cools the
+        room while it is on; turn it off before the room is too cold.</li>
+        </ul>
+        <p>Its training is Jokenpo.</p>
+    </div>
+  </div>
+
+  <!-- ============================================================ DEATH -->
         <div class="content-section" id="death" data-theme="care">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_call.png" alt=""> Care Mistakes and Death</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
                 <h3>Calls and care mistakes</h3>
-                <p>The call sign lights when a Digimon's Hunger or Strength is empty, or when it is tired at bedtime with the light on.
+                <p>The call sign lights when a Digimon's Hunger or Strength is empty, or when its bedtime has come and the light is on.
                     A call left unanswered for the device's time costs one care mistake; the call then goes out until the meter is
                     refilled or the next night. On the Pendulum Color a care mistake takes a condition heart instead. Mistakes are
                     counted per form and reset on evolution.</p>
                 <table class="data-table">
                     <thead><tr><th>Minutes before a mistake: Hunger / Strength / bedtime</th><th>Modules</th></tr></thead>
                     <tbody>
-                        <tr><td>10 / 10 / 60</td><td>D-3, DMC, DMGZ, DMH, DMXW, PENC, PENGZ, VB, VBE, VH</td></tr>
+                        <tr><td>10 / 10 / 60</td><td>D-3, DMC, DMGZ, DMH, DMXW, PENC, PENGZ</td></tr>
+            <tr><td>10 / 10 / no bedtime call</td><td>VB, VBE, VH</td></tr>
+            <tr><td>10 / Thirst 10 / 60</td><td>DINOKUN</td></tr>
+            <tr><td>14 / Happiness 14 / 64</td><td>TAMA</td></tr>
+            <tr><td>3 / 3 / 3</td><td>TWIN, XWM</td></tr>
                         <tr><td>10 / 10 / 30</td><td>DMX, PEN20, PENOG, PENZ</td></tr>
-                        <tr><td>10 / 10 / 10</td><td>DM20, DMM, DMRV</td></tr>
+                        <tr><td>10 / 10 / 10</td><td>DM20, DMVR</td></tr>
                         <tr><td>20 / 20 / 60</td><td>DMOG</td></tr>
-                        <tr><td>3 / - / 3</td><td>IC</td></tr>
+                        <tr><td>3 / - / 3</td><td>DMM, IC</td></tr>
                         <tr><td>90 / - / 60</td><td>DW1</td></tr>
                     </tbody>
                 </table>
@@ -934,17 +1076,18 @@
                     <thead><tr><th>Cause</th><th>Modules</th></tr></thead>
                     <tbody>
                         <tr><td>Too many sicknesses or injuries in one form, or one untreated too long</td><td>Every module (limits in <a href="#heal" onclick="openSection('heal')">Sickness and Injury</a>)</td></tr>
-                        <tr><td>Hunger or Strength empty for 12 hours awake</td><td>DMC, DMGZ, DMH, DM20, DMRV (6 hours on DMOG)</td></tr>
+                        <tr><td>Hunger or Strength empty for 12 hours awake</td><td>DMC, DMGZ, DMH, DM20, DMVR (6 hours on DMOG); Hunger or Thirst on DINOKUN, Hunger or Happiness on TAMA</td></tr>
                         <tr><td>Hunger found empty 20 times without a full refill</td><td>D-3, PENC, PENGZ (18 on DMXW, which also counts Strength)</td></tr>
-                        <tr><td>20 care mistakes in one form</td><td>D-3, DM20, DMGZ, DMH, DMM, DMRV, DMX, PEN20, PENOG, PENZ, VB, VBE, VH</td></tr>
-                        <tr><td>5 care mistakes at Adult or Perfect, once past the evolution time</td><td>D-3, DM20, DMC, DMGZ, DMH, DMRV, DMX, PEN20, PENGZ, PENOG, PENZ, VB, VBE, VH</td></tr>
+                        <tr><td>20 care mistakes in one form</td><td>D-3, DM20, DMGZ, DMH, DMM, DMVR, DMX, PEN20, PENOG, PENZ, VB, VBE, VH, XWM; on TWIN, 20 of one kind (Hunger, bedtime, disturbances)</td></tr>
+                        <tr><td>5 care mistakes at Adult or Perfect, once past the evolution time</td><td>D-3, DINOKUN, DM20, DMC, DMGZ, DMH, DMVR, DMX, PEN20, PENC, PENGZ, PENOG, PENZ, VB, VBE, VH</td></tr>
                         <tr><td>5 care mistakes at Ultimate or later, after 48 hours in the form</td><td>As above, plus DMOG and DW1</td></tr>
                         <tr><td>From 5 days of age: 16 care mistakes in one form (and Hunger and poop twice as fast)</td><td>DMXW</td></tr>
                         <tr><td>Still unable to evolve 2 hours after the evolution time (an Ultimate: at 144 hours); again an hour after a save</td><td>IC</td></tr>
                         <tr><td>Old age: 15 days of the Digimon's own life (time in the Freezer or with the desktop game closed does not count)</td><td>DW1</td></tr>
                     </tbody>
                 </table>
-                <p>Digimon on the other devices do not die of old age.</p>
+                <p>Digimon on the other devices do not die of old age; the <a href="#other-pets" onclick="openSection('other-pets')">Tamagotchi and
+          the DinoKun</a> do.</p>
 
                 <h3>Death save</h3>
                 <div class="screen-row">
@@ -957,11 +1100,12 @@
                         <table class="data-table">
                             <thead><tr><th>Save</th><th>Modules</th></tr></thead>
                             <tbody>
-                                <tr><td>60 presses of B in 30 s, then a 1 in 20 chance</td><td>IC</td></tr>
+                                <tr><td>60 presses of B in 30 s, then a 1 in 2 chance</td><td>IC</td></tr>
+                <tr><td>60 presses of B in 30 s</td><td>TWIN</td></tr>
                                 <tr><td>100 presses of B in 60 s</td><td>DMM, DMX</td></tr>
                                 <tr><td>50 shakes in 30 s</td><td>PENC, PENGZ</td></tr>
                                 <tr><td>100 shakes in 60 s</td><td>D-3, PEN20, PENOG, PENZ</td></tr>
-                                <tr><td>No save: the Digimon dies at once</td><td>DM20, DMC, DMGZ, DMH, DMOG, DMRV, DMXW, DW1, VB, VBE, VH</td></tr>
+                                <tr><td>No save: the Digimon dies at once</td><td>DINOKUN, DM20, DMC, DMGZ, DMH, DMOG, DMVR, DMXW, DW1, TAMA, VB, VBE, VH, XWM</td></tr>
                             </tbody>
                         </table>
                         <p>A dead Digimon is removed 5 minutes later. When the party is empty, egg selection opens.</p>
@@ -974,242 +1118,204 @@
         <div class="content-section" id="library" data-theme="library">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_library.png" alt=""> Library</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/library.png" alt="Library with three quests">
-                        <img class="shot" src="../assets/manual/library_reward.png" alt="Quest reward">
-                    </div>
-                    <div>
-                        <p>The Library shows the day's three quests and opens the <a href="#freezer" onclick="openSection('freezer')">Freezer</a>,
-                            the <a href="#digidex" onclick="openSection('digidex')">Digidex</a>, <a href="#settings" onclick="openSection('settings')">Settings</a>
-                            and <a href="#cards" onclick="openSection('cards')">Cards</a> (the four buttons at the bottom). It is the only menu that opens
-                            while a Digimon is dying.</p>
-                        <p>Quests come from the modules of the Digimon in the party. A module's daily gift takes a slot first (Digimon World's
-                            Meat Farm: 3 Giant Meat, to claim at once). Each panel shows the quest, its progress, the module and the reward.
-                            The border turns from red (no progress) to yellow (some) to green (complete).</p>
-                        <table class="data-table">
-                            <thead><tr><th>Input</th><th>Action</th></tr></thead>
-                            <tbody>
-                                <tr><td>Tap CLAIM</td><td>Claim one completed quest</td></tr>
-                                <tr><td>START</td><td>Claim every completed quest</td></tr>
-                                <tr><td>A</td><td>Press the focused button</td></tr>
-                                <tr><td>B or EXIT</td><td>Back to the main screen</td></tr>
-                            </tbody>
-                        </table>
-                        <p>Rewards: an item, experience for every Digimon in the party, trophies (for the devices that show them) or Vital
-                            Values. Quests reset at the first visit to the main screen after midnight; unclaimed rewards are lost.</p>
-                        <p>Modules with quests: the Vital Bracelets (win and train quests), D-3 (experience, armor evolution and boss quests)
-                            and Digimon World (Meat Farm). With no such module in the party the panels read "No quest".</p>
-                    </div>
-                </div>
-            </div>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/library.png" alt="Library: the day's quests">
+        <img class="shot" src="../assets/manual/library_reward.png" alt="Quest reward">
+        </div>
+        <div>
+        <p>The Library has six tabs; L/R change tab from anywhere. It is the only menu that opens while a Digimon is dying.</p>
+        <table class="data-table">
+        <thead><tr><th>Tab</th><th>Holds</th></tr></thead>
+        <tbody>
+        <tr><td>QUESTS</td><td>The day's quests (below)</td></tr>
+        <tr><td>CARDS</td><td>Your <a href="#cards" onclick="openSection('cards')">card collection</a></td></tr>
+        <tr><td>DIGIDEX</td><td>The <a href="#digidex" onclick="openSection('digidex')">Digimon you have met</a></td></tr>
+        <tr><td>SECRETS</td><td>Each device's unlocks, and its codes (below)</td></tr>
+        <tr><td>FREEZER</td><td>The <a href="#freezer" onclick="openSection('freezer')">Digimon stored outside the party</a>, and the party itself</td></tr>
+        <tr><td>SETTINGS</td><td><a href="#settings" onclick="openSection('settings')">Settings</a></td></tr>
+        </tbody>
+        </table>
+        </div>
+        </div>
+        <h3>Quests</h3>
+        <p>Three quests a day come from the modules of the Digimon in the party. A module's daily gift takes a slot first (Digimon
+        World's Meat Farm: 3 Giant Meat, to claim at once). Each row shows the quest, its progress, the module and the reward. Its
+        colour goes from red (no progress) to yellow (some) to green (complete). A claims the quest under the cursor, START every
+        completed one. The Library opens on this tab when a reward is waiting.</p>
+        <p>Rewards: an item, experience for every Digimon in the party that has levels, trophies (for the devices that show them) or
+        Vital Values. Quests reset at the first visit to the main screen after midnight; unclaimed rewards are lost.</p>
+        <p>Modules with quests: the Vital Bracelets (win and train quests), D-3 and Digimon World (Meat Farm).</p>
+        <h3>Secrets</h3>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/settings_secrets.png" alt="Library: the SECRETS tab">
+        <div>
+        <p>SECRETS lists a device's unlocks: Digitama, backgrounds, forms and the rest. A locked one shows ??? and how it is won, for
+        example "adventure" or "versus". LEFT/RIGHT change device, UP/DOWN scroll.</p>
+        <p><strong>Codes</strong>: the Pendulum Ver.20th's Copymon and the D-3's Password have a button under the list while one of
+        their Digimon is in the party. Enter the code with LEFT/RIGHT (box) and UP/DOWN (character), or type it. A valid code adds its
+        Digimon to the party, or to the Freezer when the party is full. Each code works once.</p>
+        </div>
+        </div>
+      </div>
         </div>
 
         <!-- ============================================================ FREEZER -->
         <div class="content-section" id="freezer" data-theme="freezer">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/FreezerIcon.png" alt=""> Freezer</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/freezer_party.png" alt="Freezer: party view">
-                        <img class="shot" src="../assets/manual/freezer_box.png" alt="Freezer: box view">
-                    </div>
-                    <div>
-                        <p>The Freezer stores Digimon outside the party: 10 boxes of 25. A stored Digimon does not need care.</p>
-                        <ul>
-                            <li><strong>Party view</strong>: the party; an empty slot (+) opens egg selection.</li>
-                            <li><strong>Box view</strong>: one box at a time ("Box 1/10"). L/R, or LEFT/RIGHT at a grid edge, change box.</li>
-                        </ul>
-                        <p>SELECT, or the Party and Box buttons, switch views. A on a Digimon opens its menu:</p>
-                        <table class="data-table">
-                            <thead><tr><th>Where</th><th>Options</th></tr></thead>
-                            <tbody>
-                                <tr><td>Party</td><td><strong>Store</strong> (into the current box), <strong>Stats</strong></td></tr>
-                                <tr><td>Party, dead Digimon</td><td><strong>Clear</strong> (deletes it, without confirmation), Stats</td></tr>
-                                <tr><td>Box</td><td><strong>Add</strong> (to the party, if it has room: "Party is full"), Stats</td></tr>
-                                <tr><td>Box, Arena team</td><td><strong>Arena</strong> with the time left, Stats. The Digimon stays locked until the season ends.</td></tr>
-                            </tbody>
-                        </table>
-                        <p>The party size is set in Settings &gt; Gameplay &gt; Max Pets (1-10). Changes are saved at once.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/freezer_menu.png" alt="Freezer: Store / Stats menu">
-                    <div><p>The Stats panel shows the Digimon's main values; any button closes it.</p></div>
-                </div>
-            </div>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/freezer_box.png" alt="Freezer: a box and the party under it">
+        <img class="shot" src="../assets/manual/freezer_menu.png" alt="Freezer: a Digimon's menu">
+        </div>
+        <div>
+        <p>The Freezer (Library &gt; FREEZER) stores Digimon outside the party: 10 boxes of 25. A stored Digimon does not need care. The
+        box is at the top, the party under it. A on a Digimon opens its menu; SELECT opens its Status at once. The arrows beside the
+        box change box. A on an empty party slot (+) opens egg selection.</p>
+        <table class="data-table">
+        <thead><tr><th>Where</th><th>Options</th></tr></thead>
+        <tbody>
+        <tr><td>Party</td><td><strong>STORE</strong> (into the box shown), <strong>STATUS</strong></td></tr>
+        <tr><td>Party, dead Digimon</td><td><strong>CLEAR</strong> (deletes it; asks again first), STATUS</td></tr>
+        <tr><td>Box</td><td><strong>TAKE</strong> (to the party, if it has room), <strong>MOVE</strong> (to another place or box), STATUS</td></tr>
+        <tr><td>Box, Arena team</td><td>Locked until the season ends; STATUS</td></tr>
+        </tbody>
+        </table>
+        <p>The party holds up to 8 Digimon, or fewer with Settings &gt; Gameplay &gt; Max Pets. A save with 9 or 10 in the party opens
+        here: store the extra ones, and EXIT works again. Changes are saved at once.</p>
+        </div>
+        </div>
+      </div>
         </div>
 
         <!-- ============================================================ DIGIDEX -->
         <div class="content-section" id="digidex" data-theme="digidex">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/DigidexIcon.png" alt=""> Digidex</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/digidex_modules.png" alt="Digidex: modules">
-                        <img class="shot" src="../assets/manual/digidex_list.png" alt="Digidex: list">
-                    </div>
-                    <div>
-                        <p>The Digidex lists every Digimon of every installed module and marks the ones you have met.</p>
-                        <ol class="steps">
-                            <li><strong>Modules</strong>: All, then each module with "known/total". Digimon World and the Xros Wars Color
-                                also offer their Friends list (recruits, Friends won in battle).</li>
-                            <li><strong>List</strong>: sprite, name, Attribute and Evolution Stage (dub names, as on Status). Unknown Digimon show
-                                "????". FILTER narrows the list by module, stage, known or Friend (by touch or mouse).</li>
-                            <li><strong>Tree</strong>: A on a known Digimon shows its line's evolution tree, from the egg, with boxes coloured by
-                                Attribute. The arrows or a drag move around it.</li>
-                        </ol>
-                        <p>A Digimon becomes known when it hatches or evolves in your party, when a code gives it, when it joins as a Friend,
-                            or when a temporary form (DigiXros, Mode Change) is reached in battle. In Progress Mode each first discovery pays
-                            Coins. Some unlocks ask for a number of known Digimon (for example Digimon World's eggs at 5, 10 and 15).</p>
-                        <p>B goes back one level; from the module list, to the main screen.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/digidex_tree.png" alt="Digidex: evolution tree">
-                    <div><p>The tree of the Digital Monster Color Ver.1, centred on Agumon. Only forms already met show their name.</p></div>
-                </div>
-            </div>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/digidex_modules.png" alt="Digidex: devices">
+        <img class="shot" src="../assets/manual/digidex_list.png" alt="Digidex: a device's Digimon">
+        </div>
+        <div>
+        <p>The Digidex (Library &gt; DIGIDEX) holds every Digimon of every installed module and marks the ones you have met.</p>
+        <ol class="steps">
+        <li><strong>Devices</strong>: ALL, then your party's, then the others, each with the number met.</li>
+        <li><strong>Digimon</strong>: pages of pictures by Evolution Stage; the marks I to VII at the top jump to a stage. A Digimon not
+        yet met is a question mark. Digimon World and the Xros Wars Color have a last mark, F: their Friends.</li>
+        <li><strong>Tree</strong>: A on a Digimon you have met shows its line's evolution tree, from the egg, with boxes coloured by
+        Attribute. The arrows or a drag move around it, L/R zoom. A on a Digimon you have met shows how to evolve into it.</li>
+        </ol>
+        <p>A Digimon is met when it hatches or evolves in your party, when a code gives it, when it joins as a Friend,
+        or when a temporary form (DigiXros, Mode Change, Burst Evolution) is reached in battle. In Progress Mode each first discovery
+        pays Coins. Some unlocks ask for a number of Digimon met (for example Digimon World's eggs at 5, 10 and 15).</p>
+        <p>B goes back one level.</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/digidex_tree.png" alt="Digidex: evolution tree">
+        <div><p>The tree of the Digital Monster Color Ver.1, centred on Agumon. Only forms already met show their name.</p></div>
+        </div>
+      </div>
         </div>
 
         <!-- ============================================================ CARDS -->
         <div class="content-section" id="cards" data-theme="library">
             <h2 class="section-title" onclick="toggleSection(this)">Cards<span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/cards_grid.png" alt="CARDS: the iC plates">
-                        <img class="shot" src="../assets/manual/cards_view.png" alt="CARDS: a card">
-                    </div>
-                    <div>
-                        <p>CARDS (Library &gt; Collections) holds each module's card collection: the Digivice iC's 50 plates (Soul Plates and
-                            iD Plates) and Digimon World's 66 cards. The header shows the module, the cards owned and the copies.</p>
-                        <ul>
-                            <li>A card you do not own shows its number and back, never its name. Badges show the copies (x2), a physical card
-                                (P) and shiny copies (S). Shiny cards have a holographic finish.</li>
-                            <li><strong>VIEW</strong> (A) shows a card; <strong>USE</strong> reads it for a Digimon of its module (asking which, when
-                                there are several). A read card waits an hour before it can be read again. Its effect can be an item, DigiSoul,
-                                an unlock or a special battle.</li>
-                            <li><strong>READ</strong> (START) scans a physical card with an NFC reader (an ACR122U over USB, or a PN532 over
-                                I2C). There is no NFC on Android.</li>
-                            <li><strong>FILTER</strong> (SELECT) shows one module, or only obtained cards.</li>
-                        </ul>
-                        <p>Card packs, won or bought, open with a reveal: the pack bursts and each card turns over; A or a tap shows the next,
-                            B skips. A pack bought in a shop opens at once; one won in battle waits for the main screen.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/cards_read.png" alt="CARDS: scan a card">
-                    <div><p>The scan page waits for a card on the reader. BACK returns to the grid.</p></div>
-                </div>
-            </div>
+        <div class="screen-row">
+        <div class="screen-stack">
+        <img class="shot" src="../assets/manual/cards_grid.png" alt="CARDS: the iC plates">
+        <img class="shot" src="../assets/manual/cards_view.png" alt="CARDS: a card">
+        </div>
+        <div>
+        <p>CARDS (Library &gt; CARDS) holds each module's card collection: the Digivice iC's plates (Soul Plates and
+        iD Plates) and Digimon World's 66 cards. It shows the cards you own; ALL (or SELECT) shows every card, the missing ones by
+        their back. The button at the lower left changes device.</p>
+        <ul>
+        <li>A opens a card: its name, number, copies and buttons. TURN shows its back, X closes it.</li>
+        <li>On an iC plate, <strong>PLATE</strong> plays the Plate Charge and <strong>SOUL</strong> the DigiSoul Charge, as on the device.
+        Other cards have <strong>USE</strong>, or <strong>VIEW</strong> when they are only collected.</li>
+        <li>A card is read for one Digimon of its module; the game asks which when there are several. A read card waits an hour before
+        it can be read again. Its effect can be an item, DigiSoul, an unlock or a special battle.</li>
+        <li><strong>READ</strong> (or START) scans a physical card with an NFC reader (an ACR122U over USB, or a PN532 over
+        I2C). There is no NFC on Android.</li>
+        </ul>
+        <p>Card packs, won or bought, open with a reveal: the pack bursts and each card turns over; A or a tap shows the next,
+        B skips.</p>
+        </div>
+        </div>
+      </div>
         </div>
 
-        <!-- ============================================================ CONNECT -->
+        <!-- ============================================================ SHOP -->
         <div class="content-section" id="connect" data-theme="connect">
-            <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_connect.png" alt=""> Connect</span><span class="arrow">&#9660;</span></h2>
+            <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/manual/icons/menu_connect.png" alt=""> Shop</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/connect_menu.png" alt="Connect menu">
-                    <div>
-                        <p>Connect is where Omnipet meets other players and real devices.</p>
-                        <table class="data-table">
-                            <thead><tr><th>Button</th><th>Opens</th></tr></thead>
-                            <tbody>
-                                <tr><td>ARENA</td><td>Arena seasons (Progress Mode, logged in)</td></tr>
-                                <tr><td>LOCAL BATTLE</td><td>DCom battles with a real device, and WiFi battles with another Omnipet</td></tr>
-                                <tr><td>SHOP</td><td>The Omninet Shop. Shows "Loading" while Omninet is checked and "Offline" when it cannot be reached</td></tr>
-                                <tr><td>CONFIG</td><td>Omninet account and Discord link</td></tr>
-                                <tr><td>DISCORD</td><td>Online battles through Discord, once an account is linked</td></tr>
-                                <tr><td>EXIT</td><td>Back to the main screen</td></tr>
-                            </tbody>
-                        </table>
-                        <p>Accounts, the Arena, the Shop, Discord and WiFi battles are explained in <a href="online-play.html">Online Play</a>.</p>
-                    </div>
-                </div>
-                <h3>Local Battle and DCom</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/connect_local.png" alt="Local Battle: WiFi Com, D-Com, Local WiFi">
-                    <div>
-                        <p>Local Battle shows three buttons. Each lights up when its connection is available, checked every 3 seconds:
-                            <strong>D-COM</strong> needs a USB serial adapter, <strong>LOCAL WIFI</strong> a local network. The WiFi Com button stays
-                            off in 1.0.</p>
-                        <p>A DCom adapter (an Arduino or Pico running DMComm firmware, plugged in over USB) lets an Omnipet Digimon battle a real
-                            device. Connection battles count for evolution like the device's own: battles, wins, Connect Points, and the
-                            unlocks that ask for connection wins.</p>
-                    </div>
-                </div>
-                <div class="screen-row">
-                    <div class="screen-stack">
-                        <img class="shot" src="../assets/manual/dcom_protocol.png" alt="DCom: choose the device line">
-                        <img class="shot" src="../assets/manual/dcom_waiting.png" alt="DCom: waiting for the device">
-                    </div>
-                    <div>
-                        <ol class="steps">
-                            <li>Connect &gt; Local Battle &gt; D-COM, and choose one Digimon.</li>
-                            <li>If it has a DigiXros or Mode Change, choose the form.</li>
-                            <li>The game finds the adapter ("Scanning for DCom..."; a menu when there are several) and opens the device line
-                                grid, focused on the Digimon's own line. Choose the line of the real device. A Digimon of another module fights
-                                as that line's compatible Digimon.</li>
-                            <li>On the iC line, weapons can be chosen; the one sent is used up by the battle.</li>
-                            <li>Play the line's charge minigame (B ends it early and keeps the charge).</li>
-                            <li>The game waits 60 seconds ("Waiting for device..."). On the Pendulum Color and Xros Wars Color lines Omnipet
-                                starts the exchange: hold the device to the adapter. On the other lines start the battle on the device.</li>
-                            <li>The battle plays from the DigiROM exchanged, then the result is counted after about 4 seconds.</li>
-                        </ol>
-                        <p>CANCEL (B) gives up at any time. When the window ends without a battle, the status line says why, for example
-                            "No response from the adapter.", "Device refused the battle. Retrying...", or "This adapter cannot send IC - it
-                            needs infrared firmware." See <a href="troubleshooting.html">Troubleshooting</a>.</p>
-                    </div>
-                </div>
-                <h3>Config</h3>
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/connect_config_free.png" alt="Config in Free Mode">
-                    <div>
-                        <p>CONFIG shows the Omninet status and account, with CONNECT / DISCONNECT (in Free Mode: SWITCH MODE), and the
-                            Discord link status with LINK / UNLINK.</p>
-                    </div>
-                </div>
-            </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/connect_menu.png" alt="Shop: Omninet and the iC's shops">
+        <div>
+        <p>The Shop icon opens SHOP: Omninet at the top, and under it the shops of your party's devices, each with its own money.</p>
+        <table class="data-table">
+        <thead><tr><th>Shop</th><th>Sells</th></tr></thead>
+        <tbody>
+        <tr><td>Omninet</td><td>Modules, items, training minigames, backgrounds and Specials, for Coins or contribution points: see
+        <a href="online-play.html#shop">Online Play</a></td></tr>
+        <tr><td>Digivice iC</td><td>Item, Weapon and Rare shops, and the DigiShops opened by connection wins, for Fight Money</td></tr>
+        <tr><td>Digimon World</td><td>Item Shop, Recycled Goods, Card Shop, Secret Item Shop, Merit Shop and Restaurant, each once unlocked</td></tr>
+        </tbody>
+        </table>
+        <p>UP/DOWN move along the goods, LEFT/RIGHT or L/R change shelf, A buys: a small panel shows the price and what you have
+        before you confirm. Items can be bought again, up to 99 of each. Card packs open at once. A shop that is only visiting shows
+        the minutes it stays.</p>
+        <p>The Vital Bracelet modules have no shop: their items drop through Connect Points.</p>
+        </div>
+        </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/connect_config.png" alt="Shop: the account panel">
+        <div>
+        <p><strong>USER</strong> shows your Omninet account, Coins and contribution points, with SIGN OUT (or SIGN IN) and GAME MODE.
+        Accounts and modes are explained in <a href="online-play.html">Online Play</a>.</p>
+        </div>
+        </div>
+      </div>
         </div>
 
         <!-- ============================================================ SETTINGS -->
         <div class="content-section" id="settings" data-theme="settings">
             <h2 class="section-title" onclick="toggleSection(this)"><span class="status-title"><img src="../assets/SettingsMenuIcon.png" alt=""> Settings</span><span class="arrow">&#9660;</span></h2>
             <div class="section-content" style="display:none;">
-                <div class="screen-row">
-                    <img class="shot" src="../assets/manual/settings_top.png" alt="Settings">
-                    <div>
-                        <p>START on the main screen (or a right click, or Library &gt; Settings) opens SETTINGS. Every option is saved with the
-                            game; there is no configuration file to edit.</p>
-                        <p>UP/DOWN move, LEFT/RIGHT change a value, A changes it or opens a page, B goes back. With a mouse or touch screen,
-                            tap the left or right end of a row to lower or raise its value.</p>
-                    </div>
-                </div>
-                <table class="data-table">
-                    <thead><tr><th>Section</th><th>Options</th></tr></thead>
-                    <tbody>
-                        <tr><td>Gameplay</td><td><strong>Max Pets</strong> (1-10; 6 by default on Windows, 4 on Linux, Raspberry Pi and Batocera),
-                            <strong>Wake</strong> and <strong>Sleep</strong> (one schedule for every Digimon, used when both are set),
-                            <strong>Change Mode</strong> (Progress or Free Mode), <strong>Replay Tutorial</strong></td></tr>
-                        <tr><td>Display</td><td><strong>Render Res</strong> (1x-4x), <strong>Window Size</strong> (windowed only), <strong>Show Clock</strong>,
-                            <strong>Show FPS</strong>, <strong>Timeout</strong> (screensaver: OFF, 10s, 20s, 30s, 60s, 120s), <strong>Sprites</strong>
-                            (Default, Color, HD), <strong>Old Sprites</strong></td></tr>
-                        <tr><td>Audio</td><td><strong>Volume</strong>, 0-100% in steps of 10</td></tr>
-                        <tr><td>Input</td><td><strong>Remap Input</strong> (the input setup of the first start), <strong>Test Graphics</strong> (the graphics test)</td></tr>
-                        <tr><td>Backgrounds</td><td>The backgrounds unlocked or bought. LEFT/RIGHT change, SELECT switches High-Res</td></tr>
-                        <tr><td>Secrets</td><td>The unlocks found in each module. LEFT/RIGHT change module, UP/DOWN scroll</td></tr>
-                        <tr><td>System (Android)</td><td>Notification status and a shortcut to Android's notification settings</td></tr>
-                    </tbody>
-                </table>
-                <div class="screen-gallery">
-                    <figure><img class="shot small" src="../assets/manual/settings_gameplay.png" alt="Gameplay settings"><figcaption class="shot-caption">Gameplay</figcaption></figure>
-                    <figure><img class="shot small" src="../assets/manual/settings_display.png" alt="Display settings"><figcaption class="shot-caption">Display</figcaption></figure>
-                    <figure><img class="shot small" src="../assets/manual/settings_background.png" alt="Background settings"><figcaption class="shot-caption">Background</figcaption></figure>
-                    <figure><img class="shot small" src="../assets/manual/settings_secrets.png" alt="Secrets"><figcaption class="shot-caption">Secrets</figcaption></figure>
-                </div>
-                <p>To force fullscreen on a desktop, start the game with <code>--fullscreen</code> (see <a href="installation-guide.html">Installation</a>).</p>
-            </div>
+        <div class="screen-row">
+        <img class="shot" src="../assets/manual/settings_gameplay.png" alt="Settings: Gameplay">
+        <div>
+        <p>START on the main screen (or a right click, or Library &gt; SETTINGS) opens the settings. Every option is saved with the
+        game; there is no configuration file to edit.</p>
+        <p>The sections are on the left, their options on the right. UP/DOWN move, A opens a section, LEFT/RIGHT change a value, B goes
+        back.</p>
+        </div>
+        </div>
+        <table class="data-table">
+        <thead><tr><th>Section</th><th>Options</th></tr></thead>
+        <tbody>
+        <tr><td>Gameplay</td><td><strong>Max Pets</strong> (1-8; 6 by default on Windows, 4 on Linux, Raspberry Pi and Batocera),
+        <strong>Wake</strong> and <strong>Sleep</strong> (one schedule for every Digimon, used when both are set),
+        <strong>Replay Tutorial</strong>, <strong>Animated BGs</strong>, <strong>Flashy Effects</strong>,
+        <strong>All Pets Fight</strong> (Tamagotchi and DinoKun battle too, never at Baby I)</td></tr>
+        <tr><td>Change Mode</td><td>Progress or Free Mode</td></tr>
+        <tr><td>Display</td><td><strong>Render Res</strong> (1x-4x), <strong>Window Size</strong> (windowed only), <strong>Show Clock</strong>,
+        <strong>Show FPS</strong>, <strong>Timeout</strong> (screensaver: OFF, 10s, 20s, 30s, 60s, 120s), <strong>Sprites</strong>
+        (Default, Color, HD), <strong>Old Sprites</strong></td></tr>
+        <tr><td>Audio</td><td><strong>Volume</strong> (0-100% in steps of 10), <strong>Evolution Music</strong>, <strong>Battle Music</strong></td></tr>
+        <tr><td>Input</td><td><strong>Remap Input</strong> (the input setup of the first start), <strong>Test Graphics</strong> (the graphics test)</td></tr>
+        <tr><td>Backgrounds</td><td>The backgrounds unlocked or bought. LEFT/RIGHT change, SELECT switches High-Res</td></tr>
+        <tr><td>System (Android)</td><td>Notification status and a shortcut to Android's notification settings</td></tr>
+        <tr><td>Updates</td><td><strong>New Versions</strong> (Ask, Automatic, Off), <strong>Check Now</strong>, and <strong>Undo Update</strong> after one: see <a href="installation-guide.html#updating">Updating</a></td></tr>
+        </tbody>
+        </table>
+        <p>The unlocks once listed here under Secrets are now in the Library's SECRETS tab.</p>
+        <p>To force fullscreen on a desktop, start the game with <code>--fullscreen</code> (see <a href="installation-guide.html">Installation</a>).</p>
+      </div>
         </div>
 
         <!-- ============================================================ MODULES -->
@@ -1227,10 +1333,14 @@
                         <tr><td>Classics</td><td>DMX</td><td>Digital Monster X</td></tr>
                         <tr><td>Classics</td><td>PENZ</td><td>Digital Monster Pendulum Z</td></tr>
                         <tr><td>Classics</td><td>DM20</td><td>Digital Monster Ver.20th</td></tr>
-                        <tr><td>Classics</td><td>DMRV</td><td>Digital Monster Ver.Revival</td></tr>
+                        <tr><td>Classics</td><td>DMVR</td><td>Digital Monster Ver.Revival</td></tr>
                         <tr><td>Classics</td><td>PEN20</td><td>Digital Pendulum Ver.20th</td></tr>
-                        <tr><td>Classics</td><td>DMM</td><td>Digimon Mini</td></tr>
-                        <tr><td>Classics</td><td>IC</td><td>Digivice iC 10X and 20X</td></tr>
+                        <tr><td>Classics</td><td>DMM</td><td>Digimon Mini Ver.1 to Ver.3</td></tr>
+            <tr><td>Classics</td><td>XWM</td><td>Digimon Mini Xros Wars</td></tr>
+            <tr><td>Classics</td><td>TWIN</td><td>Digimon Twin L and R</td></tr>
+                        <tr><td>Classics</td><td>IC</td><td>Digivice iC 10X and 20X, Digivice Burst</td></tr>
+            <tr><td>Classics</td><td>TAMA</td><td>Tamagotchi GEN1 and GEN2</td></tr>
+            <tr><td>Classics</td><td>DINOKUN</td><td>RakuRaku DinoKun (Dinkie Dino)</td></tr>
                         <tr><td>Modern</td><td>DMC</td><td>Digital Monster Color</td></tr>
                         <tr><td>Modern</td><td>DMGZ</td><td>Digimon Color Godzilla 70th Edition</td></tr>
                         <tr><td>Modern</td><td>DMH</td><td>Digimon Monster Hunter</td></tr>
@@ -1246,8 +1356,9 @@
                 </table>
                 <ul>
                     <li>Modules on the same connection line can battle and jogress together (DMC with DMGZ and DMH, PENC with PENGZ, DM20
-                        with DMRV, DMX with Digimon World).</li>
-                    <li>Do not remove a module while a Digimon of it is in the party or the Freezer.</li>
+                        with DMVR, DMX with Digimon World).</li>
+                    <li>A module can need a newer Omnipet: the Shop then shows it closed, with the version it needs. A Digimon whose module is
+            missing or too new is kept, and comes back when the module can be loaded.</li>
                     <li>An updated module keeps the Digimon you have and refreshes their evolution routes.</li>
                     <li>New modules are made with the <a href="module-editor.html">Module Editor</a>.</li>
                 </ul>

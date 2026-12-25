@@ -38,7 +38,6 @@ class DocPassStartup(unittest.TestCase):
 
     # ------------------------------------------------------------ 43
     def test_random_picks_only_what_the_player_owns(self):
-        from scenes.scene_eggselection import SceneEggSelection
         from utils import navigation_utils
         owned = {"DMC"}
         with patch.object(self.gg, "is_progress_mode", return_value=True), \
@@ -47,21 +46,27 @@ class DocPassStartup(unittest.TestCase):
                 patch.object(navigation_utils, "has_owned_modules", return_value=True):
             for seed in range(25):
                 random.seed(seed)
-                scene = self.env.game("egg", SceneEggSelection).scene
-                scene.on_random_selection()
-                if scene.phase in ("egg_selection", "device_selection"):
-                    picked = scene.available_modules[scene.current_module_index]
-                    self.assertEqual(picked, "DMC", f"seed {seed}")
+                scene = self.env.game("egg").scene
+                self.assertEqual(type(scene).__name__, "SceneEggSelection")
+                self.assertTrue(scene.board.random(), f"seed {seed}: RANDOM found nothing")
+                _category, picked, _device, egg = scene.board.spin[-1][1]   # where RANDOM lands
+                self.assertEqual(picked, "DMC", f"seed {seed}")
+                self.assertEqual(egg.get("module", "DMC"), "DMC")
                 # And the fallback of an empty category lists owned modules only.
-                scene.load_available_modules("NoSuchCategory")
-                self.assertEqual(set(scene.available_modules), owned)
+                scene.rules.load_available_modules("NoSuchCategory")
+                self.assertEqual(set(scene.rules.available_modules), owned)
 
     def test_no_egg_text_does_not_say_no_modules(self):
-        from scenes.scene_eggselection import SceneEggSelection
-        with patch.object(SceneEggSelection, "_has_any_modules_with_eggs", return_value=False):
-            scene = self.env.game("egg", SceneEggSelection).scene
-        self.assertEqual(scene.phase, "no_modules")
-        texts = " ".join(str(getattr(c, "text", "")) for c in scene.ui_manager.components)
+        from ui import library_kit as kit
+        from utils.egg_rules import EggRules
+        with patch.object(EggRules, "_has_any_modules_with_eggs", return_value=False):
+            game = self.env.game("egg")
+        scene = game.scene
+        self.assertTrue(scene.board.notice)
+        with patch.object(kit, "T", wraps=kit.T) as text:
+            scene.board.needs_redraw = True
+            self.env.frames(game, 1)
+        texts = " ".join(str(c.args[1]) for c in text.call_args_list)
         self.assertNotIn("No modules installed", texts)
         self.assertIn("No installed module has an egg", texts)
 

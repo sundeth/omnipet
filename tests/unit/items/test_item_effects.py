@@ -166,6 +166,19 @@ class ExtraEffectTests(unittest.TestCase):
             self.assertEqual(currency_utils.get_balance("Test", "Fight Money"), 1000)
         self.assertEqual(notes, ["+1000P"])
 
+    def test_bp_fills_to_the_forms_maximum(self):
+        """BP-MAX (the Burst's DigiShop 4, 2026-12-05): status "bp" within
+        the form's Burst Points; a form without them takes nothing."""
+        pet = _pet(burst_points=200, bp=30)
+        self.assertTrue(item_effects.apply_status(pet, "bp", 999))
+        self.assertEqual(pet.bp, 200)
+        self.assertFalse(item_effects.apply_status(pet, "bp", 999), "already full")
+        self.assertTrue(item_effects.apply_status(pet, "bp", -50))
+        self.assertEqual(pet.bp, 150)
+        none = _pet(burst_points=0, bp=0)
+        self.assertFalse(item_effects.apply_status(none, "bp", 999))
+        self.assertEqual(none.bp, 0)
+
     def test_nothing_happens_without_a_pet(self):
         pet_free = item_effects.apply_extra_effects(
             _item(extra_effects=[{"effect": "currency", "currency": "X", "amount": 5}]), [])
@@ -321,6 +334,24 @@ class ICItemDataTests(unittest.TestCase):
         self.assertEqual(items["Level Reverse"]["extra_effects"][0]["status"], "hunger")
         self.assertEqual(items["Digi Bedding"]["effect"], "bedding")
         self.assertNotIn("extra_effects", items["Meat"])
+
+    def test_the_bursts_shop_items(self):
+        """The owner's Burst shops (2026-12-05): the Rare Shop's evolution
+        items reach their Ultimates from Child on, BP-MAX fills BP."""
+        path = os.path.join(REPO_ROOT, "modules", "IC", "item.json")
+        if not os.path.exists(path):          # modules/ is gitignored
+            return
+        items = {i["name"]: i for i in json.load(open(path, encoding="utf-8"))["item"]}
+        for name, target in (("Sleep S", "Belphemon: Rage Mode"), ("Berenjena", "Beelzemon")):
+            self.assertEqual((items[name]["effect"], items[name]["target"]), ("evolve", target), name)
+        self.assertEqual((items["BP-MAX"]["effect"], items["BP-MAX"]["status"]), ("status_change", "bp"))
+        # The BP items a Burst wins after connection battles (owner): 5 and 10.
+        for name, amount in (("BP-MAX", 999), ("BP-5", 5), ("BP-10", 10)):
+            self.assertEqual((items[name]["effect"], items[name]["status"], items[name]["amount"]),
+                             ("status_change", "bp", amount), name)
+        self.assertEqual(items["Silk Hat"]["effect"], "accessory", "just worn (owner)")
+        for name in ("Silk Hat", "Royal TIC", "Forest TIC"):
+            self.assertIn(name, items)
 
 
 if __name__ == "__main__":

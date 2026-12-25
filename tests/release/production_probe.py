@@ -11,15 +11,28 @@ Only public GET requests; nothing is written to the server.
     MOD-17  every release module is published at the checkout's version, and no
             file of the checkout changed after the published upload under that
             same version (the server would refuse such pets: arena.md, VBE).
+            Asked as the checkout's game (X-Omnipet-Version), so a server that
+            serves each game its own versions answers with this release's.
+            The 1.0 view (no version sent, what 1.0 games get) still lists the
+            1.0 launch modules at their launch versions, or later versions
+            that need no newer game, and nothing a 1.0 game cannot run
+            (plan-module-min-version.md); --deep also compares its downloads
+            with the release folder's modules\1.0 copies byte for byte.
 
-The change check compares file times with the module's `updated_at`; --deep
-downloads each published zip (about 1.3 GB in all) and compares the JSON files
-themselves, so a file rewritten with the same content is not reported.
+The change check compares the module's folder, file by file, with the zip that
+was published: the release folder's copy, modules/<release>/<NAME>_<version>.zip
+(checklist LCH-04; read only), which must be as many bytes as the server says
+its own is. JSON is compared as data and a sprite set by its frames, so a file
+only written again is not reported; the generated documentation/ alone is a
+warning. (File times against `updated_at` say nothing: the server touches it
+on every download.) --deep downloads each published zip instead (about 1.3 GB
+in all). A version with no copy there, and no --deep, is a warning: not
+compared.
 
     python -B tests/release/production_probe.py [--url URL] [--deep] [--json PATH]
 """
 import argparse
-import datetime
+import io
 import json
 import os
 import re
@@ -29,6 +42,7 @@ import tempfile
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "support"))
@@ -40,6 +54,31 @@ sys.stdout.reconfigure(encoding="utf-8")
 #: the server's proxy refuses urllib's default agent (403)
 HEADERS = {"User-Agent": "Omnipet-release-probe/1.0", "Accept": "application/json"}
 
+#: What 1.0 games were given at launch, under the names 1.0 published them
+#: (archive/launch-1.0.md, step 5; the release folder's modules\1.0).
+LAUNCH_1_0 = {"D-3": "1.0.4", "DM20": "1.0.7", "DMC": "1.0.4", "DMGZ": "1.0.5", "DMH": "1.0.4",
+              "DMM": "1.0.0", "DMOG": "1.0.4", "DMRV": "1.0.7", "DMX": "1.0.7", "DMXW": "1.0.1",
+              "DW1": "1.0.0", "IC": "1.0.0", "PEN20": "1.0.2", "PENC": "1.0.4", "PENGZ": "1.0.0",
+              "PENOG": "1.0.3", "PENZ": "1.0.3", "VB": "1.0.2", "VBE": "1.0.2", "VH": "1.0.2"}
+RELEASE_FOLDER_1_0 = r"D:\Mega\Omnimon\modules\1.0"
+#: Its folders named as a release (1.0, 1.1; not "1.0 Beta 3") hold the zips
+#: that release published.
+RELEASE_FOLDER = os.path.dirname(RELEASE_FOLDER_1_0)
+#: The newest game a 1.0 view may serve to (Omninet's LEGACY_CLIENT_VERSION).
+LEGACY_CLIENT_VERSION = (1, 0, 1)
+
+
+def game_version():
+    """The checkout's game version (src/core/version.py), as sent to Omninet."""
+    text = open(os.path.join(ROOT, "src", "core", "version.py"), encoding="utf-8").read()
+    m = re.search(r'^VERSION\s*=\s*"([^"]+)"', text, re.M)
+    return m.group(1) if m else ""
+
+
+def version_tuple(text):
+    m = re.fullmatch(r"([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?", (str(text or "").split() or [""])[0])
+    return tuple(int(g or 0) for g in m.groups()) if m else None
+
 
 def production_url():
     text = open(os.path.join(ROOT, "src", "core", "constants.py"), encoding="utf-8").read()
@@ -47,10 +86,12 @@ def production_url():
     return m.group(1).rstrip("/") if m else "https://omnipet.app.br"
 
 
-def get(url, timeout=30):
-    """(status, parsed JSON or None); status 0 when the server cannot be reached."""
+def get(url, timeout=30, version=None):
+    """(status, parsed JSON or None); status 0 when the server cannot be reached.
+    *version*: asked as that game (X-Omnipet-Version); None asks as a 1.0 game."""
+    headers = dict(HEADERS, **({"X-Omnipet-Version": version} if version else {}))
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=timeout) as resp:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
             return resp.status, json.load(resp)
     except urllib.error.HTTPError as exc:
         return exc.code, None
@@ -66,55 +107,71 @@ def local_version(name):
         return None
 
 
-def files_changed_since(name, when):
-    """Files of modules/<name> modified after `when` (a UTC datetime)."""
-    root = os.path.join(MODULES, name)
-    cutoff = when.timestamp()
-    changed = []
-    for folder, _, files in os.walk(root):
-        for f in files:
-            path = os.path.join(folder, f)
-            if os.path.getmtime(path) > cutoff:
-                changed.append(os.path.relpath(path, root).replace(os.sep, "/"))
-    return sorted(changed)
-
-
-def json_differences(name, base, module_id):
-    """JSON files whose content differs between modules/<name> and the published zip."""
-    tmp = tempfile.mkdtemp(prefix="omnipet_probe_")
+def release_copy(name, version, folder=None):
+    """The release folder's zip of *name* at *version*, the newest release's
+    first; None when no release published it."""
+    folder = folder or RELEASE_FOLDER
     try:
-        zpath = os.path.join(tmp, "module.zip")
-        req = urllib.request.Request(f"{base}/api/v1/modules/{module_id}/download", headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=600) as resp, open(zpath, "wb") as fh:
-            shutil.copyfileobj(resp, fh)
-        published = {}
-        with zipfile.ZipFile(zpath) as zf:
-            for member in zf.namelist():
-                if member.lower().endswith(".json"):
-                    rel = member.split("/", 1)[1] if member.split("/", 1)[0] == name and "/" in member else member
-                    try:
-                        published[rel] = json.loads(zf.read(member).decode("utf-8-sig"))
-                    except ValueError:
-                        published[rel] = None
-        root = os.path.join(MODULES, name)
-        diffs = []
+        releases = [d for d in os.listdir(folder) if re.fullmatch(r"[0-9]+(\.[0-9]+)*", d)]
+    except OSError:
+        return None
+    for release in sorted(releases, key=version_tuple, reverse=True):
+        path = os.path.join(folder, release, f"{name}_{version}.zip")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def crc_of(path):
+    crc = 0
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            crc = zlib.crc32(chunk, crc)
+    return crc
+
+
+def same_file(path, zf, info):
+    """Whether the file at *path* says what *info*, a member of the zip *zf*,
+    does: a JSON file the same data, a sprite set the same frames, any other
+    the same bytes."""
+    if os.path.getsize(path) == info.file_size and crc_of(path) == info.CRC:
+        return True
+    low = path.lower()
+    try:
+        if low.endswith(".json"):
+            with open(path, encoding="utf-8-sig") as fh:
+                return json.load(fh) == json.loads(zf.read(info).decode("utf-8-sig"))
+        if low.endswith(".zip"):
+            def frames(source):
+                with zipfile.ZipFile(source) as z:
+                    return {i.filename: (i.file_size, i.CRC) for i in z.infolist() if not i.is_dir()}
+            return frames(path) == frames(io.BytesIO(zf.read(info)))
+    except (ValueError, OSError, zipfile.BadZipFile):
+        pass
+    return False
+
+
+def module_differences(root, zip_path):
+    """[path] of the files that differ between the module folder *root* and
+    the module zip at *zip_path*, one only in either among them;
+    the data files first."""
+    name = os.path.basename(os.path.normpath(root))
+    with zipfile.ZipFile(zip_path) as zf:
+        members = {i.filename.replace("\\", "/"): i for i in zf.infolist() if not i.is_dir()}
+        members = {n: i for n, i in members.items() if not n.endswith("/")}
+        if members and all(n.startswith(name + "/") for n in members):
+            members = {n[len(name) + 1:]: i for n, i in members.items()}
+        out = []
         for folder, _, files in os.walk(root):
             for f in files:
-                if not f.lower().endswith(".json"):
-                    continue
-                rel = os.path.relpath(os.path.join(folder, f), root).replace(os.sep, "/")
-                try:
-                    with open(os.path.join(folder, f), encoding="utf-8-sig") as fh:
-                        mine = json.load(fh)
-                except ValueError:
-                    mine = None
-                if rel not in published:
-                    diffs.append(f"{rel} (not in the published zip)")
-                elif published[rel] != mine:
-                    diffs.append(rel)
-        return diffs
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+                path = os.path.join(folder, f)
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                info = members.pop(rel, None)
+                if info is None:
+                    out.append(f"{rel} (new)")
+                elif not same_file(path, zf, info):
+                    out.append(rel)
+        return sorted(out + [f"{rel} (removed)" for rel in members], key=lambda p: (".json" not in p, "/" in p, p))
 
 
 class Probe:
@@ -126,11 +183,13 @@ class Probe:
     def add(self, check, severity, subject, detail):
         self.findings.append({"check": check, "severity": severity, "subject": subject, "detail": detail})
 
-    def published_modules(self):
-        """{name: item} from the public module list, or None when unreachable."""
+    def published_modules(self, version=""):
+        """{name: item} from the public module list, or None when unreachable;
+        asked as the checkout's game, or as a 1.0 game for *version* None."""
+        version = game_version() if version == "" else version
         found, page = {}, 1
         while True:
-            code, data = get(f"{self.base}/api/v1/modules?page_size=100&page={page}")
+            code, data = get(f"{self.base}/api/v1/modules?page_size=100&page={page}", version=version)
             if code != 200 or not isinstance(data, dict):
                 self.add("MOD-17", "error", "/modules", f"HTTP {code}: {data if code == 0 else ''}".strip())
                 return None
@@ -193,31 +252,132 @@ class Probe:
             if theirs != mine:
                 self.add("MOD-17", "error", name, f"published {theirs}, checkout {mine}")
                 continue
-            when = datetime.datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00"))
-            changed = files_changed_since(name, when)
-            if changed and self.deep:
-                changed = json_differences(name, self.base, item["id"])
-            if changed:
-                shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-                self.add("MOD-17", "error", name, f"{theirs} published {when:%Y-%m-%d %H:%M} UTC; changed since "
-                         f"under the same version: {shown}")
-            else:
-                self.add("MOD-17", "info", name, f"{theirs}, unchanged since {when:%Y-%m-%d}")
+            self.compare(name, item)
         extra = sorted(set(published) - set(RELEASE_MODULES))
         if extra:
             self.add("MOD-17", "warn", "/modules", "published, not in the release set: " + ", ".join(extra))
+
+    def compare(self, name, item):
+        """The module's folder against the zip published at its version."""
+        version, root = item.get("version"), os.path.join(MODULES, name)
+        if self.deep:
+            source = "the published zip"
+            tmp = tempfile.mkdtemp(prefix="omnipet_probe_")
+            try:
+                path = os.path.join(tmp, "module.zip")
+                req = urllib.request.Request(f"{self.base}/api/v1/modules/{item['id']}/download",
+                                             headers=dict(HEADERS, **{"X-Omnipet-Version": game_version()}))
+                with urllib.request.urlopen(req, timeout=600) as resp, open(path, "wb") as fh:
+                    shutil.copyfileobj(resp, fh)
+                changed = module_differences(root, path)
+            except (OSError, zipfile.BadZipFile) as exc:
+                self.add("MOD-17", "error", name, f"{version}: the published zip could not be read: {exc}")
+                return
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        else:
+            path = release_copy(name, version)
+            if path is None:
+                self.add("MOD-17", "warn", name, f"{version}: no copy of the published zip under {RELEASE_FOLDER}; "
+                                                 "not compared (--deep downloads it)")
+                return
+            source = os.path.relpath(path, RELEASE_FOLDER)
+            code, data = get(f"{self.base}/api/v1/modules/{item['id']}", version=game_version())
+            size = data.get("file_size") if code == 200 and isinstance(data, dict) else None
+            if size is not None and size != os.path.getsize(path):
+                self.add("MOD-17", "error", name, f"{version}: the published zip is {size} bytes, {source} "
+                                                  f"{os.path.getsize(path)}: another upload (--deep compares it)")
+                return
+            changed = module_differences(root, path)
+        docs = [p for p in changed if p.startswith("documentation/")]
+        changed = [p for p in changed if not p.startswith("documentation/")]
+        if changed:
+            shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+            self.add("MOD-17", "error", name, f"{version} is published and the module changed under the same version "
+                     f"(against {source}): {shown}")
+        elif docs:
+            self.add("MOD-17", "warn", name, f"{version}: only its documentation/ differs from {source} "
+                                             f"({len(docs)} files): players keep the published pages")
+        else:
+            self.add("MOD-17", "info", name, f"{version}, the same as {source}")
+
+    # MOD-17, the 1.0 view ---------------------------------------------------
+    def minimum_of(self, item):
+        """The min_game_version of *item*'s listed version from the public
+        /versions history: "" for none, None when the server has no history."""
+        code, data = get(f"{self.base}/api/v1/modules/{item['id']}/versions")
+        if code != 200 or not isinstance(data, list):
+            return None
+        row = next((r for r in data if r.get("version") == item.get("version")), None)
+        return (row or {}).get("min_game_version") or ""
+
+    def legacy_view(self):
+        legacy = self.published_modules(version=None)
+        if legacy is None:
+            return
+        for name, version in LAUNCH_1_0.items():
+            item = legacy.get(name)
+            if not item:
+                self.add("MOD-17", "error", f"1.0 view {name}", "a 1.0 game no longer sees it")
+                continue
+            if item.get("version") == version:
+                self.add("MOD-17", "info", f"1.0 view {name}", f"{version}, as at launch")
+                continue
+            minimum = self.minimum_of(item)
+            if minimum and (version_tuple(minimum) or (9,)) > LEGACY_CLIENT_VERSION:
+                self.add("MOD-17", "error", f"1.0 view {name}",
+                         f"offers {item.get('version')}, which needs Omnipet {minimum}: 1.0 games would download it")
+            else:
+                self.add("MOD-17", "warn", f"1.0 view {name}",
+                         f"offers {item.get('version')} (launch {version})"
+                         + ("" if minimum == "" else ": the server keeps no version history to check it"))
+        for name in sorted(set(legacy) - set(LAUNCH_1_0)):
+            minimum = self.minimum_of(legacy[name])
+            if minimum and (version_tuple(minimum) or (9,)) > LEGACY_CLIENT_VERSION:
+                self.add("MOD-17", "error", f"1.0 view {name}",
+                         f"listed to 1.0 games at {legacy[name].get('version')}, which needs Omnipet {minimum}")
+            else:
+                self.add("MOD-17", "warn", f"1.0 view {name}", "listed to 1.0 games, not a 1.0 launch module")
+        if self.deep:
+            self.legacy_downloads(legacy)
+
+    def legacy_downloads(self, legacy):
+        """Each 1.0-view download, byte for byte the release folder's copy."""
+        import hashlib
+        if not os.path.isdir(RELEASE_FOLDER_1_0):
+            self.add("MOD-17", "warn", "1.0 view", f"no {RELEASE_FOLDER_1_0} to compare the downloads with")
+            return
+        for name, item in sorted(legacy.items()):
+            mine = os.path.join(RELEASE_FOLDER_1_0, f"{name}_{item.get('version')}.zip")
+            if not os.path.isfile(mine):
+                continue
+            digest = hashlib.sha256()
+            try:
+                req = urllib.request.Request(f"{self.base}/api/v1/modules/{item['id']}/download", headers=HEADERS)
+                with urllib.request.urlopen(req, timeout=600) as resp:
+                    for chunk in iter(lambda: resp.read(1 << 20), b""):
+                        digest.update(chunk)
+            except (urllib.error.URLError, OSError) as exc:
+                self.add("MOD-17", "error", f"1.0 view {name}", f"download failed: {exc}")
+                continue
+            with open(mine, "rb") as fh:
+                same = hashlib.sha256(fh.read()).hexdigest() == digest.hexdigest()
+            self.add("MOD-17", "info" if same else "error", f"1.0 view {name}",
+                     "download identical to the release folder's" if same
+                     else f"download differs from {os.path.basename(mine)}")
 
     def run(self):
         published = self.published_modules()
         self.arena(published)
         self.modules(published)
+        self.legacy_view()
         return self.findings
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", help="server (default: the game's OMNINET_MAIN_URL)")
-    ap.add_argument("--deep", action="store_true", help="download the published zips and compare their JSON")
+    ap.add_argument("--deep", action="store_true", help="download the published zips and compare those")
     ap.add_argument("--json")
     args = ap.parse_args()
     base = (args.url or production_url()).rstrip("/")

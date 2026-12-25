@@ -1,5 +1,5 @@
 """Sickness and injury counted apart (owner, 2026-10-21; the plan in
-utilities/claude/docs/sickness-injury-split-plan.md, with the owner's D4, D8
+utilities/claude/docs/archive/sickness-injury-split-plan.md, with the owner's D4, D8
 and D9). A pet has `sick` (the doses a sickness, Dots, still needs),
 `injury` (an injury, Skull), `sick_total` and `injury_total` (counts in this
 form) and an untreated timer for each. The module's effect fields route each
@@ -31,6 +31,8 @@ REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 SRC = os.path.join(REPO_ROOT, "src")
 MODULES = os.path.join(REPO_ROOT, "modules")
+sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "support"))
+from paths import POC_MODULES  # noqa: E402
 for path in (SRC, REPO_ROOT, os.path.join(REPO_ROOT, "tests", "unit", "android")):
     if path not in sys.path:
         sys.path.insert(0, path)
@@ -167,7 +169,7 @@ class Loader(unittest.TestCase):
     def load(self, **fields):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
-        with open(os.path.join(REPO_ROOT, "assets", "Tutorial", "module.json"), encoding="utf-8-sig") as f:
+        with open(os.path.join(REPO_ROOT, "assets", "tutorial", "module.json"), encoding="utf-8-sig") as f:
             data = json.load(f)
         for k in ("death_max_sicknesses", "death_injury_timer", "care_can_battle_while_injured",
                   "care_can_train_while_injured"):
@@ -247,33 +249,38 @@ class HealAndItems(unittest.TestCase):
         self.assertFalse(ailments.ailing(injured))
 
     def test_the_heal_menu(self):
-        """One kind in the party heals directly; both open SceneHealing,
-        whose Dots button treats the sick and Skull the injured."""
+        """The heal icon opens SceneHealing whenever a Digimon is ailing (one
+        kind or both; owner, 2026-11-20) and cancels with nobody ailing; a
+        dose there treats every Digimon of its kind by one."""
         from scenes.scene_maingame import SceneMainGame
-        from scenes.scene_healing import SceneHealing
+        from scenes.scene_healing import give_dose
         from core import game_globals
         scene = SceneMainGame.__new__(SceneMainGame)
         scene.start_scene = Mock()
         a, b = Mock(sick=1, injury=0), Mock(sick=0, injury=2)
-        with patch.object(game_globals, "pet_list", [a, b]), \
-                patch("scenes.scene_maingame.distribute_pets_evenly"), \
-                patch.object(runtime_globals, "game_sound", Mock()), \
-                patch.object(runtime_globals, "game_console", Mock()):
+        sound = Mock()
+        with patch.object(game_globals, "pet_list", [a, b]),                 patch("scenes.scene_healing.distribute_pets_evenly"),                 patch.object(runtime_globals, "game_sound", sound),                 patch.object(runtime_globals, "game_console", Mock()):
             scene.heal_sick_pets()
             scene.start_scene.assert_called_once_with("healing")
-            healing = SceneHealing.__new__(SceneHealing)
-            with patch("scenes.scene_healing.distribute_pets_evenly"), \
-                    patch("scenes.scene_healing.change_scene"):
-                healing.on_skull_button()
+            give_dose("injury")
             self.assertEqual((a.sick, b.injury), (1, 1))
             with patch.object(game_globals, "pet_list", [b]):
+                scene.start_scene.reset_mock()
                 scene.heal_sick_pets()
+                scene.start_scene.assert_called_once_with("healing")
+                give_dose("injury")
             self.assertEqual(b.injury, 0)
+            with patch.object(game_globals, "pet_list", [b]):
+                scene.start_scene.reset_mock()
+                scene.heal_sick_pets()
+                scene.start_scene.assert_not_called()
+                sound.play.assert_called_with("cancel")
 
 
 def _module_files():
-    files = sorted(glob.glob(os.path.join(MODULES, "*", "module.json")))
-    return files + [os.path.join(REPO_ROOT, "assets", "Tutorial", "module.json")]
+    files = sorted(f for f in glob.glob(os.path.join(MODULES, "*", "module.json"))
+                   if os.path.basename(os.path.dirname(f)) not in POC_MODULES)
+    return files + [os.path.join(REPO_ROOT, "assets", "tutorial", "module.json")]
 
 
 @unittest.skipUnless(os.path.isdir(MODULES), "modules/ is gitignored")
@@ -281,9 +288,18 @@ class ModuleData(unittest.TestCase):
     #: (death_max_sicknesses, death_max_injuries) as migrated (sickness_injury_split_20261021.py).
     COUNTS = {"D-3": (12, 12), "DMX": (20, 20), "PEN20": (20, 20), "PENOG": (20, 20), "PENZ": (20, 20),
               "PENC": (12, 12), "PENGZ": (12, 12), "IC": (30, 30), "DMM": (30, 30), "TWIN": (20, 20),
-              "PENX": (30, 30), "PENPROG": (0, 0)}
-    SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMRV", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
-                  "Tutorial"}
+              "PENX": (30, 30), "PENPROG": (0, 0),
+              # DMM's, the Mini it reshells (utilities/XWM/build_xwm.py).
+              "XWM": (30, 30),
+              # The devices' own (1.1 modules since 2026-12-22): the GEN1's third
+              # sickness in a form kills, and it has no injury (build_tama.py);
+              # the DinoKun's are injuries alone (utilities/DINOKUN, its Skull)
+              "TAMA": (3, 0), "DINOKUN": (0, 15)}
+    #: Modules whose device has sickness but no injury: no injury timer either
+    NO_INJURY = {"TAMA"}
+    #: "tutorial": assets/tutorial/ (lower case since the 2026-11-21 asset folders)
+    SKULL_ONLY = {"DMC", "DMGZ", "DMH", "DM20", "DMVR", "DMOG", "DMXW", "DW1", "VB", "VBE", "VH", "ACCEL",
+                  "tutorial"}
 
     def test_every_module_names_both(self):
         for path in _module_files():
@@ -293,7 +309,10 @@ class ModuleData(unittest.TestCase):
                     data = json.load(f)
                 self.assertIn("death_max_sicknesses", data)
                 self.assertIn("death_injury_timer", data)
-                self.assertEqual(data["death_injury_timer"], data["death_sick_timer"])
+                if name in self.NO_INJURY:
+                    self.assertEqual((data["death_max_injuries"], data["death_injury_timer"]), (0, 0))
+                else:
+                    self.assertEqual(data["death_injury_timer"], data["death_sick_timer"])
                 if name in self.COUNTS:
                     self.assertEqual((data["death_max_sicknesses"], data["death_max_injuries"]), self.COUNTS[name])
                 else:

@@ -1,11 +1,13 @@
-"""DigiSoul family icon used by the status screen and flag row."""
+"""The DigiSoul families' icons (assets/digisoul/<family>.png) and their
+names, for the Status board, the status fields and the evolution shows.
+
+The standalone DigiSoulIcon component was never built and was removed on
+2026-11-24."""
 
 import pygame
 
 from core import constants, runtime_globals
-from ui.components.component import UIComponent
 from utils.asset_utils import image_load
-from utils.pygame_utils import blit_with_cache
 
 
 _sprite_cache = {}
@@ -40,37 +42,8 @@ def load_digisoul_sprite(value, size):
             sprite = pygame.transform.scale(sprite, (size, size))
     except (FileNotFoundError, pygame.error) as exc:
         runtime_globals.game_console.log(
-            f"[DigiSoulIcon] Could not load {path}: {exc}")
+            f"[DigiSoul] Could not load {path}: {exc}")
         return None
 
     _sprite_cache[key] = sprite
     return sprite
-
-
-class DigiSoulIcon(UIComponent):
-    """A standalone DigiSoul icon for the open slot below status flags."""
-
-    def __init__(self, x, y, size=22):
-        super().__init__(x, y, size, size)
-        self.focusable = False
-        self.digisoul = ""
-        self.set_tooltip("DigiSoul")
-
-    def set_digisoul(self, value):
-        digisoul = normalize_digisoul(value)
-        if digisoul == self.digisoul:
-            return
-        self.digisoul = digisoul
-        self.tooltip_text = f"DigiSoul: {digisoul}" if digisoul else "DigiSoul"
-        self.needs_redraw = True
-
-    def render(self):
-        surface = pygame.Surface(
-            (self.rect.width, self.rect.height), pygame.SRCALPHA)
-        sprite = load_digisoul_sprite(
-            self.digisoul, min(self.rect.width, self.rect.height))
-        if sprite is not None:
-            x = (self.rect.width - sprite.get_width()) // 2
-            y = (self.rect.height - sprite.get_height()) // 2
-            blit_with_cache(surface, sprite, (x, y))
-        return surface

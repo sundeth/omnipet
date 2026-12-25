@@ -38,37 +38,50 @@ CHARGE_PRESS = {
     "Xai Roll+Bar": "A", "Xai Bar": "A",
     "Count Match Color": "Y", "Count Match Classic": "Y", "Count Match Z": "Y",
     "Punch": "Y", "Mogera": "Y",
+    # The Twin's charge before every turn (ui/minigames/twin_charge.py).
+    "Command": "A",
 }
 #: Frames between two presses: about five a second, a steady mash.
 PRESS_EVERY = 6
 
 
 def release_modules():
-    """tests/release/module_audit.py's RELEASE_MODULES, read without importing
+    """tests/release/module_audit.py's NEXT_RELEASE_MODULES (the release in the making), read without importing
     it (the audit reconfigures stdout when imported)."""
     path = os.path.join(REPO_ROOT, "tests", "release", "module_audit.py")
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
-                getattr(t, "id", None) == "RELEASE_MODULES" for t in node.targets):
+                getattr(t, "id", None) == "NEXT_RELEASE_MODULES" for t in node.targets):
             return list(ast.literal_eval(node.value))
     raise AssertionError("RELEASE_MODULES not found in module_audit.py")
 
 
 def adventure_modules():
-    """Release modules with adventure_mode, installed, DW1 left out.
+    """Release modules with an adventure, installed, DW1 left out: an
+    adventure journey in battle.json (utilities/claude/docs/journeys.md), or
+    a 1.0 module.json's adventure_mode.
 
-    Read from each module.json, so it can be called at import time, before
-    the game (and its module registry) is loaded.
+    Read from the files, so it can be called at import time, before the
+    game (and its module registry) is loaded.
     """
     import json
     out = []
     for name in release_modules():
-        path = os.path.join(MODULES, name, "module.json")
-        if name in SKIP_MODULES or not os.path.isfile(path):
+        folder = os.path.join(MODULES, name)
+        if name in SKIP_MODULES or not os.path.isfile(os.path.join(folder, "module.json")):
             continue
-        with open(path, encoding="utf-8-sig") as fh:
+        try:
+            with open(os.path.join(folder, "battle.json"), encoding="utf-8-sig") as fh:
+                battle = json.load(fh)
+        except (OSError, ValueError):
+            battle = {}
+        if isinstance(battle, dict) and "journeys" in battle:
+            if any(j.get("type") == "adventure" for j in battle["journeys"]):
+                out.append(name)
+            continue
+        with open(os.path.join(folder, "module.json"), encoding="utf-8-sig") as fh:
             if json.load(fh).get("adventure_mode"):
                 out.append(name)
     return out
@@ -188,8 +201,8 @@ def force_outcome(encounter, win):
         bp.team1_hp[i] = bp.team1_max_hp[i] = strong if win else weak
     for i in range(len(bp.team2)):
         bp.team2_hp[i] = bp.team2_max_hp[i] = weak if win else strong
-    bp.team1_total_hp = bp.team1_max_total_hp = sum(bp.team1_hp[:len(bp.team1)])
-    bp.team2_total_hp = bp.team2_max_total_hp = sum(bp.team2_hp[:len(bp.team2)])
+    bp.team1_total_hp = sum(bp.team1_hp[:len(bp.team1)])
+    bp.team2_total_hp = sum(bp.team2_hp[:len(bp.team2)])
     encounter.hp_bar.set_totals(bp.team2_total_hp, bp.team1_total_hp)
     encounter.hp_bar.set_values(bp.team2_total_hp, bp.team1_total_hp)
 
@@ -299,19 +312,6 @@ class ProxyRandom(types.SimpleNamespace):
 
 
 # ---------------------------------------------------------------- taps
-def selector_cell_center(selector, line):
-    """Screen centre of *line*'s box in a ProtocolSelector (as _index_at reads it)."""
-    import pygame
-    keys = [key for key, _, _ in selector.entries]
-    index = keys.index(line)
-    col, row = selector.cells[index]
-    x, y = selector._cell_origin(col, row)
-    scale = selector._scale()
-    box = pygame.Rect(selector.rect.x + x * scale, selector.rect.y + y * scale,
-                      selector.CELL * scale, selector.CELL * scale)
-    return box.center
-
-
 def pet_cell_center(selector, index):
     """Screen centre of party slot *index* in a PetSelector."""
     if selector.needs_layout_update:
@@ -319,6 +319,52 @@ def pet_cell_center(selector, index):
     base_x, base_y = selector.cell_positions[index]
     scale = selector.manager.scale_value if selector.manager else (lambda v: v)
     return (selector.rect.x + scale(base_x), selector.rect.y + scale(base_y))
+
+
+def pick_pets(env, game, strip, indices):
+    """Tap the party strip (link_common.PickStrip) until exactly *indices*
+    are chosen, in that order."""
+    selector = strip.selector
+    for index in list(selector.selected_pets):
+        env.tap(game, pet_cell_center(selector, index))
+        env.frames(game, 1)
+    for index in indices:
+        env.tap(game, pet_cell_center(selector, index))
+        env.frames(game, 1)
+    return strip.chosen
+
+
+def drag(env, game, start, end, steps=6):
+    """A finger dragged from *start* to *end* (screen pixels) as the input
+    manager hands it on: DRAG_START, a DRAG_MOTION a frame, DRAG_END."""
+    from harness import quiet
+    start, end = tuple(start), tuple(end)
+    with quiet():
+        game.dispatch_input(("DRAG_START", {"pos": start}))
+        for k in range(1, steps + 1):
+            pos = (start[0] + (end[0] - start[0]) * k // steps, start[1] + (end[1] - start[1]) * k // steps)
+            game.dispatch_input(("DRAG_MOTION", {"pos": pos, "start_pos": start, "distance": 1}))
+            env.frames(game, 1)
+        game.dispatch_input(("DRAG_END", {"pos": end}))
+    env.frames(game, 2)
+
+
+def choose_line(env, game, view, line, key=None):
+    """Tap along the device row inside *view*'s line button (link_common)
+    until *line* is chosen: a tap reaches two devices either way."""
+    from scenes.battle_views.link_common import LINE_STEP, ROW_H
+    key = key or view.LINE_KEY
+    for _ in range(40):
+        if view.pick.line == line:
+            return True
+        delta = max(-2, min(2, view.pick.lines.index(line) - view.pick.i))
+        rect = view.card_rect(key)
+        scale = rect.w // view.grid.cards[[c.key for c in view.grid.cards].index(key)].art.get_width() or 1
+        x = rect.centerx + delta * LINE_STEP * scale
+        y = rect.y + (2 + ROW_H // 2) * scale
+        env.tap(game, (x, y))
+        env.frames(game, 10)
+    return view.pick.line == line
 
 
 # ---------------------------------------------------------------- DCom

@@ -51,7 +51,7 @@ class ExchangeRegression(unittest.TestCase):
         self.addCleanup(self.console.stop)
 
     def test_every_protocol_agrees_on_turns_hp_and_winner(self):
-        for fmt in pc.BATTLE_FORMATS:
+        for fmt in pc.EXCHANGE_FORMATS:
             for seed in range(20):
                 with self.subTest(fmt=fmt, seed=seed):
                     random.seed(seed)
@@ -73,7 +73,7 @@ class ExchangeRegression(unittest.TestCase):
                                          [(a.hit, a.damage, a.hp_damage) for a in reversed(yt.attacks)])
 
     def test_local_versus_is_the_same_exchange_and_replay(self):
-        for fmt in pc.BATTLE_FORMATS:
+        for fmt in pc.EXCHANGE_FORMATS:
             with self.subTest(fmt=fmt):
                 a, b = mon(), mon('B', power=75)
                 random.seed(23)
@@ -88,7 +88,7 @@ class ExchangeRegression(unittest.TestCase):
 
     def test_stock_adapter_commands_match_the_shared_exchange(self):
         from wificom.digirom import parse_command
-        for fmt in pc.BATTLE_FORMATS:
+        for fmt in pc.EXCHANGE_FORMATS:
             with self.subTest(fmt=fmt):
                 opens = PacketExchange.cable_opens(fmt)
                 cable = PacketExchange(fmt, mon(), opens=opens)
@@ -247,7 +247,9 @@ class ExchangeRegression(unittest.TestCase):
         data = json.loads(manifest.read_text(encoding='utf-8'))
         self.assertEqual(data['battle_protocol'], 'DMXW')
         self.assertEqual(data['battle_minigame'], pc.DMXW.MINIGAME)
-        self.assertEqual(data['battle_global_hit_points'], pc.DMXW.FIXED_HP)
+        # the protocol owns the battle HP (journeys, 2026-10-27)
+        self.assertNotIn('battle_global_hit_points', data)
+        self.assertEqual(pc.fixed_hp(data['battle_protocol']), pc.DMXW.FIXED_HP)
 
         for stage, effort, band in ((3, 0, 0), (4, 12, 2), (5, 25, 3)):
             sim = GlobalBattleSimulator(battle_format='DMXW', charge=band)

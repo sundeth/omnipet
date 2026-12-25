@@ -11,6 +11,9 @@ An event has a **trigger** and a **type** (models.quest_event_data.EventData):
     area_clear   after an adventure area     }  in 100, rolled for each event
     connection   after a battle with another } in turn; ``outcome`` win, loss
                  device or pet               }  or any
+    any_battle   after a battle of any type  }
+                 (adventure, connection or
+                 Event Battle)
     schedule     at the times of the pet's ``encounter_time_group`` in the
                  module's ``schedule`` (the Godzilla devices)
 
@@ -39,7 +42,10 @@ An event has a **trigger** and a **type** (models.quest_event_data.EventData):
 
 ``until_friend`` ends a special encounter event once its Digimon is a Friend
 of the module (Digimon World's recruits: met until recruited).
-``versions`` keeps an event to pets of those versions; ``trigger_areas`` keeps
+``versions`` keeps an event to pets of those versions, ``min_stage`` to pets
+of at least that stage, ``min_effort`` to pets with at least that effort and
+``forms`` to pets of those names (`_for_pet`; a random event needs such a pet
+in the party); ``trigger_areas`` keeps
 an adventure or area_clear event to battles in those adventure areas (the
 area fought in, or the area just cleared); a connection event may
 name the ``opponent_device_version`` it needs (combat_constants.
@@ -48,6 +54,13 @@ battle format it is fought on (device numbers repeat across formats).
 Battle-triggered events sharing a ``draw`` are a single roll: at most one of
 those fitting the battle happens, each taking its ``chance_percent`` of the
 hundred in turn.
+
+**Event chains.** ``after_event`` names the event whose battle must have been
+won first, and ``after_event_wins`` (default 1) how many more battles of any
+type must be won after it; ``once`` ends an event when its own battle is won.
+The progress is module-wide, like the Friends: ``game_globals.event_progress``
+{module: {event id: battles won since}}, holding only the events a chain asks
+about (`event_open`, `note_battle_won`, `after_event_battle`).
 
 A battle-triggered event of type 1-4 becomes the pending event the main game
 offers (the alert), unless one is pending already. A Friend battle with
@@ -66,8 +79,6 @@ import random
 import time
 
 from core import game_globals, runtime_globals
-
-TRIGGERS = ("random", "adventure", "area_clear", "connection", "schedule")
 
 #: A shop event's ``access_minutes`` for one visit: offered as the pending
 #: event, opened when accepted, closed as the player leaves it.
@@ -110,8 +121,29 @@ def _monster_field(pet, module, field):
 
 
 def _for_pet(data, pet) -> bool:
+    """Whether *pet* meets *data*'s pet conditions: ``versions``,
+    ``min_stage``, ``min_effort``, ``forms``."""
     versions = data.versions or []
-    return not versions or getattr(pet, "version", None) in versions
+    if versions and getattr(pet, "version", None) not in versions:
+        return False
+    if int(getattr(data, "min_stage", 0) or 0) > int(getattr(pet, "stage", 0) or 0):
+        return False
+    if int(getattr(data, "min_effort", 0) or 0) > int(getattr(pet, "effort", 0) or 0):
+        return False
+    forms = getattr(data, "forms", None)
+    return not forms or getattr(pet, "name", None) in forms
+
+
+def _has_pet_rules(data) -> bool:
+    return bool(data.versions or getattr(data, "min_stage", 0) or getattr(data, "min_effort", 0)
+                or getattr(data, "forms", None))
+
+
+def _party_fits(module_name, data, pets) -> bool:
+    """Whether a pet of *module_name* in *pets* meets *data*'s pet
+    conditions (always, for an event without any)."""
+    return not _has_pet_rules(data) or any(
+        getattr(p, "module", None) == module_name and _for_pet(data, p) for p in pets or [])
 
 
 def _awake(pet) -> bool:
@@ -126,18 +158,69 @@ def advance_rotation(pets):
         pet.encounter_rotation = int(getattr(pet, "encounter_rotation", 0) or 0) + 1
 
 
+# Event chains ---------------------------------------------------------------------
+
+def event_open(module_name, data, progress=None) -> bool:
+    """Whether *data*'s chain lets it happen: not already won if it is
+    ``once``, and its ``after_event`` won with ``after_event_wins`` more wins
+    since. *progress* is the save's ``event_progress`` (the Android offline
+    replay passes its own copy)."""
+    store = getattr(game_globals, "event_progress", None) if progress is None else progress
+    won = (store or {}).get(module_name) or {}
+    if getattr(data, "once", False) and data.id in won:
+        return False
+    needed = getattr(data, "after_event", "") or ""
+    if not needed:
+        return True
+    wins = getattr(data, "after_event_wins", 1)
+    return needed in won and won[needed] >= (1 if wins is None else int(wins))
+
+
+def note_battle_won(pets):
+    """*pets* won a battle: one more win, once a battle, for every chain step
+    already won in each of their modules."""
+    store = getattr(game_globals, "event_progress", None)
+    if not store:
+        return
+    for module_name in {getattr(p, "module", None) for p in pets or []}:
+        won = store.get(module_name)
+        for event_id in won or ():
+            won[event_id] += 1
+
+
+def _note_event_won(module_name, event_id):
+    """Remember that *event_id*'s battle was won, if a chain asks about it
+    (an ``after_event`` naming it, or its own ``once``)."""
+    from utils.module_utils import get_module
+    try:
+        module = get_module(module_name)
+    except KeyError:
+        return
+    if module is None:
+        return
+    if not any(e.after_event == event_id or (e.once and e.id == event_id)
+               for e in module.load_events_json()):
+        return
+    store = getattr(game_globals, "event_progress", None)
+    if not isinstance(store, dict):
+        store = game_globals.event_progress = {}
+    store.setdefault(module_name, {}).setdefault(event_id, 0)
+
+
 # Resolving an event ---------------------------------------------------------------
 
-def _special_encounters(module):
-    import os
-    return [e for e in module._parse_battle_json(os.path.join(module.folder_path, "battle.json"))
-            if e.get("special_encounter")]
+def _event_journey(module, data, area=None, round_=None, name=None):
+    """The special or event journey an event's battle is in: its `journey`,
+    else the one holding *name* or *area*/*round_* (models.journey)."""
+    return module.journey_for_encounter(area if area is not None else data.area,
+                                        round_ if round_ is not None else data.round, name,
+                                        getattr(data, "journey", "") or None)
 
 
-def _battle(data, module_name, name, area, round_):
+def _battle(data, module_name, name, area, round_, journey=""):
     from models.game_event import EventType, GameEvent
     return GameEvent(data.id, name, module_name, data.global_event, EventType.ENEMY_BATTLE,
-                     data.chance_percent, area, round_)
+                     data.chance_percent, area, round_, journey=journey or "")
 
 
 def _pool_slot(data, module, pet):
@@ -165,7 +248,8 @@ def _friend_battle(data, module_name, module, pets, friends, rng):
             for name in evo.get("friend") or []:
                 if name in known:
                     continue
-                encounter = next((e for e in module.get_friend_encounters() if e.get("name") == name), None)
+                encounter = next((e for e in module.get_friend_encounters(getattr(data, "journey", "") or None)
+                                  if e.get("name") == name), None)
                 if encounter and (pet, name, encounter) not in choices:
                     choices.append((pet, name, encounter))
     if not choices:
@@ -177,12 +261,19 @@ def _friend_battle(data, module_name, module, pets, friends, rng):
     return pet, name, encounter
 
 
-def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None):
-    """The GameEvent *data* comes to now, or None (nothing to offer: a pooled
-    slot left empty, no Friend missing, no such encounter). *pet* is the pet
-    a scheduled event is for."""
+def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None, progress=None):
+    """The GameEvent *data* comes to now, or None (nothing to offer: its chain
+    closed, a pooled slot left empty, no Friend missing, no such encounter).
+    *pet* is the pet a scheduled event is for; *progress* the event chains'
+    state where it is not game_globals' (the Android offline replay)."""
     from models.game_event import EventType, GameEvent
     kind = int(data.type or 0)
+    if not event_open(module_name, data, progress):
+        return None
+    if kind in (EventType.ENEMY_BATTLE.value, EventType.ITEM_PACKAGE.value,
+                EventType.SHOP_ACCESS.value, EventType.BATTLE_RUN.value) \
+            and not _party_fits(module_name, data, [pet] if pet else pets):
+        return None
     # An item pool pays one of its items at random, drawn as the event happens.
     pool = getattr(data, "item_pool", None)
     item = rng.choice(pool) if pool else data.item
@@ -194,20 +285,17 @@ def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None)
                          data.chance_percent, data.area, data.round, shop=data.shop,
                          access_minutes=data.access_minutes)
     if kind == EventType.BATTLE_RUN.value:
-        # A run's area is its own: one the adventure also plays would mix the
-        # two, so it is refused (the editor's report flags it too).
-        area_exists = getattr(module, "area_exists", None)
-        if area_exists is not None and area_exists(int(data.area)):
-            _log(f"[Events] {data.name}: area {data.area} is an adventure area; a battle run needs its own")
-            return None
-        rounds = sorted({int(e.get("round", 1)) for e in _special_encounters(module)
-                         if int(e.get("area", -1)) == int(data.area)})
+        # A run fights every round of an area of an event or special
+        # journey, never the adventure's.
+        journey = _event_journey(module, data, round_=None)
+        area = journey.area_at(int(data.area)) if journey and journey.type != "adventure" else None
+        rounds = [r.round for r in area.rounds if not r.feeding] if area else []
         if not rounds:
-            _log(f"[Events] {data.name}: area {data.area} has no special encounters")
+            _log(f"[Events] {data.name}: area {data.area} has no rounds to run")
             return None
         return GameEvent(data.id, data.name, module_name, data.global_event, EventType.BATTLE_RUN,
                          data.chance_percent, data.area, rounds[0], item, data.item_quantity,
-                         reward_round=data.reward_round)
+                         reward_round=data.reward_round, journey=journey.id)
     if kind == EventType.CARD_BATTLE.value:
         from utils import card_battle
         pet = pet or next((p for p in pets if getattr(p, "module", None) == module_name
@@ -228,7 +316,7 @@ def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None)
         if not found:
             return None
         _pet, name, encounter = found
-        return _battle(data, module_name, name, encounter["area"], encounter["round"])
+        return _battle(data, module_name, name, encounter["area"], encounter["round"], encounter["journey"])
     if kind == EventType.POOL_BATTLE.value:
         pet = pet or next((p for p in pets if getattr(p, "module", None) == module_name
                            and _for_pet(data, p)), None)
@@ -237,33 +325,46 @@ def resolve(module_name, module, data, pets, rng=random, friends=None, pet=None)
         name = _pool_slot(data, module, pet)
         if not name:
             return None
-        encounter = next((e for e in _special_encounters(module) if e.get("name") == name), None)
-        if encounter is None:
-            _log(f"[Events] {data.name}: no special encounter named {name}")
+        journey = _event_journey(module, data, name=name)
+        spot = journey.round_with_pet(name) if journey else None
+        if spot is None:
+            _log(f"[Events] {data.name}: no encounter named {name}")
             return None
-        return _battle(data, module_name, name, encounter["area"], encounter["round"])
-    if getattr(data, "until_friend", False):
-        encounter = next((e for e in _special_encounters(module)
-                          if int(e.get("area", -1)) == int(data.area)
-                          and int(e.get("round", -1)) == int(data.round)), None)
-        from utils.xros_utils import get_module_friends
-        if encounter is not None and encounter.get("name") in get_module_friends(module_name):
-            return None
-    return _battle(data, module_name, data.name, data.area, data.round)
+        return _battle(data, module_name, name, spot[0], spot[1], journey.id)
+    journey = _event_journey(module, data)
+    if _friend_done(module_name, module, data, journey):
+        return None
+    return _battle(data, module_name, data.name, data.area, data.round, journey.id if journey else "")
+
+
+def _friend_done(module_name, module, data, journey=None) -> bool:
+    """An ``until_friend`` event whose Digimon is already the module's
+    Friend."""
+    if not getattr(data, "until_friend", False):
+        return False
+    journey = journey or _event_journey(module, data)
+    rnd = journey.round_at(data.area, data.round) if journey else None
+    from utils.xros_utils import get_module_friends
+    return rnd is not None and any(p.name in get_module_friends(module_name) for p in rnd.pets)
 
 
 # Random (hourly) ----------------------------------------------------------------
 
-def random_events(module, party: bool):
-    """*module*'s random-trigger events; only the global ones when no pet of
-    the party is of the module."""
-    entries = [e for e in module.load_events_json() if (e.trigger or "random") == "random"]
+def random_events(module, party: bool, progress=None, pets=None):
+    """*module*'s random-trigger events its chains leave open, and whose pet
+    conditions a pet of *pets* meets (when given); only the global ones when
+    no pet of the party is of the module."""
+    name = getattr(module, "name", None)
+    entries = [e for e in module.load_events_json()
+               if (e.trigger or "random") == "random" and event_open(name, e, progress)
+               and (pets is None or _party_fits(name, e, pets))
+               and not _friend_done(name, module, e)]
     return entries if party else [e for e in entries if e.global_event]
 
 
 # Scheduled --------------------------------------------------------------------------
 
-def scheduled_event(pets, modules, now, rng=random, friends=None):
+def scheduled_event(pets, modules, now, rng=random, friends=None, progress=None):
     """The scheduled event due this minute for the first pet whose time it
     is, or None. Each pet's minute is used once (``_encounter_stamp``), and a
     time consumes the pet's pool slot whether or not it holds an opponent."""
@@ -284,7 +385,8 @@ def scheduled_event(pets, modules, now, rng=random, friends=None):
         pet._encounter_stamp = stamp
         for data in module.load_events_json():
             if data.trigger == "schedule" and _for_pet(data, pet):
-                event = resolve(pet.module, module, data, pets, rng, friends, pet=pet)
+                event = resolve(pet.module, module, data, pets, rng, friends, pet=pet,
+                                progress=progress)
                 if event is not None:
                     return event
     return None
@@ -390,6 +492,8 @@ def after_battle(trigger, module_name, pets, won, opponent_device_version=None, 
     for data in module.load_events_json():
         if data.trigger != trigger or not _outcome_ok(data, won):
             continue
+        if not event_open(module_name, data):
+            continue
         if data.trigger_areas and (area is None or int(area) not in data.trigger_areas):
             continue
         mine = [p for p in pets if _for_pet(data, p)]
@@ -427,22 +531,62 @@ def after_connection(results, opponent_device_version=None, battle_format=None):
         for pet, won in entries:
             connect_points.award(pet, won, battle="connection")
         won_any = any(won for _pet, won in entries)
+        winners = [p for p, won in entries if won]
+        note_battle_won(winners)
         after_battle("connection", module_name, [p for p, _w in entries], won_any,
                      opponent_device_version, battle_format=battle_format)
+        if _has_any_battle(module_name):
+            after_battle("any_battle", module_name, winners or [p for p, _w in entries], won_any)
 
 
 def after_adventure(module_name, pets, won, area=None):
     """After an adventure battle: the Connect Points of each pet that fought
     whose module counts adventure battles (``connect_points.battles``; the
-    Vital Bracelets' battle drops), then *module_name*'s "adventure" events.
-    Returns what `after_battle` returns."""
+    Vital Bracelets' battle drops), the win for the event chains, then
+    *module_name*'s "adventure" events and the "any_battle" ones of the pets'
+    modules. Returns the names of what happened."""
     from utils import connect_points
     for pet in pets or []:
         try:
             connect_points.award(pet, won, battle="adventure")
         except Exception as exc:
             _log(f"[Connect Points] adventure award failed: {exc}")
-    return after_battle("adventure", module_name, pets, won, area=area)
+    if won:
+        note_battle_won(pets)
+    done = after_battle("adventure", module_name, pets, won, area=area)
+    return done + _after_any_battle(pets, won, module_name, area)
+
+
+def _has_any_battle(module_name) -> bool:
+    """Whether *module_name* has an "any_battle" event to roll (a pet's module
+    may not be loaded: get_module raises for it)."""
+    from utils.module_utils import get_module
+    try:
+        module = get_module(module_name)
+    except KeyError:
+        return False
+    return module is not None and any(e.trigger == "any_battle" for e in module.load_events_json())
+
+
+def _after_any_battle(pets, won, battle_module=None, area=None):
+    """The "any_battle" events of each module with a pet in the battle;
+    *area* is an area of *battle_module* only."""
+    done = []
+    for module_name in dict.fromkeys(getattr(p, "module", None) for p in pets or []):
+        if module_name is not None and _has_any_battle(module_name):
+            done += after_battle("any_battle", module_name, pets, won,
+                                 area=area if module_name == battle_module else None)
+    return done
+
+
+def after_event_battle(module_name, pets, won, event_id=None):
+    """After an Event Battle (a battle run: its last round). A win of event
+    *event_id* is remembered for the chains, then the "any_battle" events
+    roll. The win itself is counted by `note_battle_won`, before this, so an
+    event's own win is never the "one more" its next step asks for."""
+    if won and event_id:
+        _note_event_won(module_name, event_id)
+    return _after_any_battle(pets, won, module_name)
 
 
 def _announce(text):

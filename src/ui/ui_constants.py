@@ -2,7 +2,6 @@ BLACK = (31,32,38)
 GREY = (162, 173, 193)
 
 PURPLE_DARK = (76, 46, 77)
-PURPLE_DARK_LINE = (30, 17, 30)
 PURPLE = (204, 82, 133)
 PURPLE_LIGHT = (255, 238, 217)
 
@@ -54,6 +53,11 @@ LIME_DARK = (69, 77, 46)
 LIME = (139, 195, 74)
 LIME_LIGHT = (230, 255, 217)
 
+# The Shop scene's (UI rework 3.0, 2026-11-20): a theme no other scene has
+ORANGE_DARK = (92, 52, 30)
+ORANGE = (232, 136, 62)
+ORANGE_LIGHT = (255, 236, 214)
+
 TEAL_DARK = (33, 77, 64)
 TEAL = (38, 166, 120)
 TEAL_LIGHT = (217, 248, 235)
@@ -64,19 +68,11 @@ NAVY_DARK = (12, 22, 46)
 NAVY = (50, 90, 168)
 NAVY_LIGHT = (210, 222, 255)
 
-
-BATTLE_COLORS = {
-    "orange_dark": (226, 129, 69),
-    "orange_light": (247, 172, 37),
-    "blue_dark": (30, 82, 101),
-    "blue": (65, 79, 231),
-    "yellow": (245, 231, 109),
-    "green": (178, 249, 154),
-    "lime": (210, 224, 183),
-    "cyan": (38, 230, 233),
-    "pink": (230, 76, 233),
-    "red": (169, 81, 72)
-}
+# LILAC — the Care scene's (the DinoKun's spa, 2026-12-18): soap and bath
+# water, the one hue left between the eggs' VIOLET and Status's PURPLE
+LILAC_DARK = (66, 46, 90)
+LILAC = (176, 118, 222)
+LILAC_LIGHT = (244, 232, 255)
 
 # ===============================
 # Scene Color Theme Mapping
@@ -92,6 +88,7 @@ BATTLE_COLORS = {
 # SceneInventory: BLUE (current - organized, structured)
 # SceneLibrary: YELLOW_BRIGHT (bright, knowledge-focused yellow)
 # SceneSettings: GRAY (neutral, functional)
+# SceneShop: ORANGE (a market's awning)
 # SceneSleep: BLUE/YELLOW (current - alternating themes)
 # SceneStatus: PURPLE (current - main character theme)
 # SceneTraining: GREEN (current - growth, development)
@@ -99,8 +96,8 @@ BATTLE_COLORS = {
 
 # Base sizes for 240x240 resolution (1x scale)
 BASE_RESOLUTION = 240
-TITLE_FONT = "assets/DigimonBasic.ttf"
-TEXT_FONT = "assets/ProggySmall.ttf"
+TITLE_FONT = "assets/fonts/digimon_basic.ttf"
+TEXT_FONT = "assets/fonts/proggy_small.ttf"
 
 # Font sizes per scale level (to avoid blurry text)
 TITLE_FONT_SIZES = {1: 24, 2: 48, 3: 72, 4: 96}
@@ -108,109 +105,3 @@ TEXT_FONT_SIZES = {1: 16, 2: 32, 3: 48, 4: 64}
 
 # Border sizes per scale level
 BORDER_SIZES = {1: 2, 2: 4, 3: 6, 4: 8}
-
-# Spacing values per scale level
-SPACING_VALUES = {1: 1, 2: 2, 3: 3, 4: 4}
-
-# Sprite scale mapping: UI scale -> sprite suffix to load
-# NEW SYSTEM: Always load _1 sprites and scale them with integer scaling
-# This simplifies asset management - only need one resolution per sprite
-SPRITE_SCALE_MAP = {1: 1, 2: 1, 3: 1, 4: 1}
-
-# List sizing constants for different component types
-# Fixed list components (like inventory) maintain fixed slot counts at different scales
-FIXED_LIST_SLOTS = {1: 4, 2: 6, 3: 8, 4: 10}
-
-# Adaptive list components (like pet selector) scale content to fit available space
-ADAPTIVE_LIST_MIN_SLOTS = {1: 1, 2: 1, 3: 1, 4: 1}
-ADAPTIVE_LIST_MAX_SLOTS = {1: 4, 2: 6, 3: 8, 4: 10}
-
-# Standardized size constraints for different component types
-HEXAGON_SIZE_LIMITS = {
-    "min_base": 24,  # Minimum size at 1x scale 
-    "max_base": 64,  # Maximum size at 1x scale
-    "scaling_type": "adaptive"  # adaptive = scales to fit content, fixed = uses scale multiplier
-}
-
-BUTTON_SIZE_CONSTRAINTS = {
-    "min_base": 32,
-    "max_base": 128,
-    "scaling_type": "fixed"
-}
-
-# ===============================
-# Unified Scaling Utility Functions
-# ===============================
-
-def get_sprite_scale_factor(ui_scale):
-    """Get the integer scaling factor to apply to _1 sprites"""
-    # Always load _1 sprites and scale them by the UI scale
-    return ui_scale
-
-def get_font_size(font_type, ui_scale):
-    """Get font size for given type and UI scale"""
-    if font_type == "title":
-        return TITLE_FONT_SIZES.get(ui_scale, 24)
-    elif font_type == "text":
-        return TEXT_FONT_SIZES.get(ui_scale, 16)
-    else:
-        return 16
-
-def get_border_size(ui_scale):
-    """Get border size for UI scale"""
-    return BORDER_SIZES.get(ui_scale, 2)
-
-def get_spacing_value(ui_scale):
-    """Get spacing value for UI scale"""
-    return SPACING_VALUES.get(ui_scale, 1)
-
-def scale_component_size(base_size, ui_scale, scaling_type="fixed"):
-    """
-    Scale a component size based on UI scale and scaling type.
-    
-    Args:
-        base_size: Base size at 1x scale
-        ui_scale: Current UI scale factor  
-        scaling_type: "fixed" (multiplies by ui_scale) or "adaptive" (uses constraints)
-    """
-    if scaling_type == "fixed":
-        return base_size * ui_scale
-    elif scaling_type == "adaptive":
-        # For adaptive scaling, use size constraints
-        return base_size  # Base size is used as-is for adaptive components
-    else:
-        return base_size
-
-def get_list_capacity(list_type, ui_scale):
-    """
-    Get the number of items a list should display at the given UI scale.
-    
-    Args:
-        list_type: "fixed" for inventory-style lists, "adaptive" for pet selectors
-        ui_scale: Current UI scale
-    """
-    if list_type == "fixed":
-        return FIXED_LIST_SLOTS.get(ui_scale, 4)
-    elif list_type == "adaptive":
-        return ADAPTIVE_LIST_MAX_SLOTS.get(ui_scale, 4)
-    else:
-        return 4
-
-def apply_size_constraints(calculated_size, constraints, ui_scale):
-    """
-    Apply size constraints to a calculated size.
-    
-    Args:
-        calculated_size: The size calculated by layout algorithms
-        constraints: Dictionary with min_base, max_base, scaling_type
-        ui_scale: Current UI scale
-    """
-    min_size = constraints["min_base"]
-    max_size = constraints["max_base"] 
-    
-    if constraints["scaling_type"] == "fixed":
-        # For fixed scaling, scale the limits by UI scale
-        min_size *= ui_scale
-        max_size *= ui_scale
-    
-    return max(min_size, min(calculated_size, max_size))

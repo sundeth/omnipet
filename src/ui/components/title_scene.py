@@ -33,11 +33,6 @@ class TitleScene(UIComponent):
         self.gray_background_sprite = None
         self.font = None
         
-        # Animation properties for background fade (used by sleep scene)
-        self.current_mode = None  # "sleep", "wake", or None (use theme directly)
-        self.is_animating = False
-        self.animation_alpha = 255  # 0-255 for fade effect
-        
     def on_manager_set(self):
         """Called when UI manager is set - load scaled assets"""
         if not self.manager:
@@ -64,12 +59,6 @@ class TitleScene(UIComponent):
         # Force redraw
         self.needs_redraw = True
         
-    def set_mode(self, mode):
-        """Set the background mode (sleep=blue, wake=yellow) - used by sleep scene for animations"""
-        if mode != self.current_mode:
-            self.current_mode = mode
-            self.needs_redraw = True
-            
     def set_text(self, text):
         """Update the title text"""
         self.title_text = text
@@ -81,45 +70,36 @@ class TitleScene(UIComponent):
             self.cached_surface = pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
         surface = self.cached_surface
         
-        # Choose background sprite based on current mode (for sleep scene animation) or theme
+        # The theme picks the background sprite
         background_sprite = None
-        
-        if self.current_mode is not None:
-            # Special mode behavior for sleep scene animations
-            if self.current_mode == "wake":
-                background_sprite = self.yellow_background_sprite
-            elif self.current_mode == "sleep":
+        if self.manager and hasattr(self.manager, 'theme'):
+            theme = self.manager.theme
+            if theme == "BLUE":
                 background_sprite = self.blue_background_sprite
-        else:
-            # Use theme to determine background sprite for other scenes
-            if self.manager and hasattr(self.manager, 'theme'):
-                theme = self.manager.theme
-                if theme == "BLUE":
-                    background_sprite = self.blue_background_sprite
-                elif theme == "YELLOW":
-                    background_sprite = self.yellow_background_sprite
-                elif theme == "GREEN":
-                    background_sprite = self.green_background_sprite
-                elif theme == "RED":
-                    background_sprite = self.red_background_sprite
-                elif theme == "GRAY":
-                    background_sprite = self.gray_background_sprite
-                elif theme == "YELLOW_BRIGHT":
-                    background_sprite = self.yellow_bright_background_sprite
-                elif theme == "CYAN":
-                    background_sprite = self.cyan_background_sprite
-                elif theme == "LIME":
-                    background_sprite = self.lime_background_sprite
-                elif theme == "RED_DARK_VARIANT":
-                    background_sprite = self.dark_red_background_sprite
-                elif theme == "VIOLET":
-                    background_sprite = self.violet_background_sprite
-                elif theme == "TEAL":
-                    background_sprite = self.teal_background_sprite
-                else:
-                    # Fallback to blue if unknown theme
-                    background_sprite = self.blue_background_sprite
-        
+            elif theme == "YELLOW":
+                background_sprite = self.yellow_background_sprite
+            elif theme == "GREEN":
+                background_sprite = self.green_background_sprite
+            elif theme == "RED":
+                background_sprite = self.red_background_sprite
+            elif theme == "GRAY":
+                background_sprite = self.gray_background_sprite
+            elif theme == "YELLOW_BRIGHT":
+                background_sprite = self.yellow_bright_background_sprite
+            elif theme == "CYAN":
+                background_sprite = self.cyan_background_sprite
+            elif theme == "LIME":
+                background_sprite = self.lime_background_sprite
+            elif theme == "RED_DARK_VARIANT":
+                background_sprite = self.dark_red_background_sprite
+            elif theme == "VIOLET":
+                background_sprite = self.violet_background_sprite
+            elif theme == "TEAL":
+                background_sprite = self.teal_background_sprite
+            else:
+                # Fallback to blue if unknown theme
+                background_sprite = self.blue_background_sprite
+
         # Draw the selected background sprite
         if background_sprite:
             from utils.pygame_utils import blit_with_cache

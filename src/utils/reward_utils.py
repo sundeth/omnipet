@@ -23,9 +23,17 @@ Server reward values (configured server-side):
 import uuid
 
 from core import runtime_globals
+from utils.module_names import reward_key_name
 
 
 def _claim(event_type: str, idempotency_key: str) -> None:
+    # Nothing is earned in the tutorial: its battle cleared the Tutorial's
+    # area and adventure (11 coins in Progress Mode) until 2026-12-01, when
+    # the owner had it leave the save untouched (core.game_globals.progress_held)
+    from core import game_globals
+    if game_globals.progress_held():
+        runtime_globals.game_console.log(f"[Reward] not claimed in the tutorial ({event_type})")
+        return
     try:
         from services.omninet_service import omninet_service
         omninet_service.claim_reward(event_type, idempotency_key)
@@ -36,7 +44,7 @@ def _claim(event_type: str, idempotency_key: str) -> None:
 
 def reward_unlock(module: str, unlock_type: str, name: str) -> None:
     """First-time unlock of a module item (egg, background, evolution, …)."""
-    _claim("unlock", f"unlock:{module}:{unlock_type}:{name}")
+    _claim("unlock", f"unlock:{reward_key_name(module)}:{unlock_type}:{name}")
 
 
 def reward_evolution(module: str = "", name: str = "") -> None:
@@ -51,14 +59,14 @@ def reward_evolution(module: str = "", name: str = "") -> None:
 
 def reward_new_pet(module: str, name: str, version: int) -> None:
     """First-time discovery of a pet (per module + pet + version)."""
-    _claim("new_pet", f"new_pet:{module}:{name}:{version}")
+    _claim("new_pet", f"new_pet:{reward_key_name(module)}:{name}:{version}")
 
 
 def reward_area_clear(module: str, area) -> None:
     """First-time clear of an adventure area by defeating its boss."""
-    _claim("area_clear", f"area_clear:{module}:{area}")
+    _claim("area_clear", f"area_clear:{reward_key_name(module)}:{area}")
 
 
 def reward_adventure_complete(module: str) -> None:
     """First-time completion of a module's entire adventure mode."""
-    _claim("adventure", f"adventure:{module}")
+    _claim("adventure", f"adventure:{reward_key_name(module)}")

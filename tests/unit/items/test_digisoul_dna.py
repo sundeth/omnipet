@@ -1,14 +1,15 @@
-"""DigiSoul DNA as a queue, and evolution by the leading DNA (owner,
-2026-10-05).
+"""DigiSoul DNA as a queue, and evolution by the group fed most (owner,
+2026-10-05 and 2026-10-25).
 
-The devices do not count DigiSoul: one DNA fed is enough to take a route,
-and of two types held the one fed most leads -- the latest fed on a tie, so
-a Digimon holding Beast that is fed Bird goes the Bird way. A Digimon
-remembers its last ``DNA_QUEUE_SIZE`` (16) feeds. A route names the types it
-takes (``digisoul_dna``); routes are tried in order, and a route without DNA
-after the DNA ones is where a Digimon with no fitting DNA goes. An egg's DNA
-hatches with it (its device's DigiSoul Plate is charged into it when it is
-started); every other evolution clears the DNA.
+One DNA fed is enough to take a route. A route names the types it takes
+(``digisoul_dna``), its group, and the devices add the DigiSoul up by group:
+the group fed most leads, the latest fed on a tie, so a Digimon holding
+Beast that is fed Bird goes the Bird way, and one fed Bird, Holy and Water
+still goes the Dragon/Bird/Holy way (the owner's 10X). A Digimon remembers
+its last ``DNA_QUEUE_SIZE`` (16) feeds. Routes are tried in order, and a
+route without DNA after the DNA ones is where a Digimon with no fitting DNA
+goes. An egg's DNA hatches with it (its device's DigiSoul Plate is charged
+into it when it is started); every other evolution clears the DNA.
 """
 
 import json
@@ -86,9 +87,7 @@ class RouteTests(unittest.TestCase):
     ]
 
     def target(self, pet):
-        forms = {name: {"name": name, "stage": 2} for name in
-                 ("Koromon", "Wanyamon", "Budmon", "Chuumon")}
-        module = SimpleNamespace(get_monster=lambda name, version: forms.get(name), unlocks=[])
+        module = SimpleNamespace(get_monster=lambda name, version: {"name": name, "stage": 2}, unlocks=[])
         with patch("models.game_pet.get_module", return_value=module):
             match = pet.find_evolution()
         return match[0]["to"] if match else None
@@ -107,6 +106,93 @@ class RouteTests(unittest.TestCase):
                   {"to": "Wanyamon", "digisoul_dna": list(constants.DIGISOUL_DNA_TYPES)}]
         self.assertEqual(self.target(make_pet(["Dragon"], routes)), "Koromon")
         self.assertEqual(self.target(make_pet(["Holy"], routes)), "Wanyamon")
+
+    def test_the_group_fed_most_leads_as_on_the_10x(self):
+        # The owner's 10X Adult, fed one at a time (2026-10-25).
+        all_types = list(constants.DIGISOUL_DNA_TYPES)
+        routes = [
+            {"to": "RizeGreymon", "reliability": [21, 31], "digisoul_dna": ["Dragon", "Bird", "Holy"]},
+            {"to": "MachGaogamon", "reliability": [21, 31], "digisoul_dna": ["Beast", "Water", "Dark"]},
+            {"to": "Lilamon", "reliability": [21, 31], "digisoul_dna": ["Insect", "Machine"]},
+            {"to": "RizeGreymon", "chance": 33, "reliability": [21, 31], "digisoul_dna": all_types},
+            {"to": "Whamon", "reliability": [11, 20], "digisoul_dna": all_types},
+            {"to": "Garbagemon", "reliability": [11, 31]},
+        ]
+        fed = ["Bird", "Holy", "Water", "Water", "Dark", "Insect", "Insect", "Insect"]
+        device = ["RizeGreymon"] * 3 + ["MachGaogamon"] * 4 + ["Lilamon"]
+        for count, form in enumerate(device, 1):
+            pet = make_pet(fed[:count], routes)
+            pet.reliability = 21
+            self.assertEqual(self.target(pet), form, fed[:count])
+        pet = make_pet(["Bird"], routes)
+        pet.reliability = 15
+        self.assertEqual(self.target(pet), "Whamon")
+        pet = make_pet([], routes)
+        pet.reliability = 21
+        self.assertEqual(self.target(pet), "Garbagemon")
+
+    def test_only_sibling_routes_compete(self):
+        # A 20X Perfect: Holy/Dragon at Reliability 21-31 shares no type with
+        # Barbamon's 11-20 group, which must not take its lead away.
+        routes = [
+            {"to": "Ravemon", "reliability": [21, 31], "digisoul_dna": ["Bird", "Insect", "Machine"]},
+            {"to": "Kentaurosmon", "reliability": [21, 31], "digisoul_dna": ["Holy", "Dragon"]},
+            {"to": "JumboGamemon", "reliability": [21, 31], "digisoul_dna": ["Water", "Beast"]},
+            {"to": "MetalGarurumon", "reliability": [11, 20],
+             "digisoul_dna": ["Holy", "Beast", "Dragon", "Machine"]},
+            {"to": "Barbamon", "reliability": [11, 20], "digisoul_dna": ["Dark", "Insect", "Water", "Bird"]},
+        ]
+        pet = make_pet(["Holy", "Holy", "Bird", "Water"], routes)
+        pet.reliability = 25
+        self.assertEqual(self.target(pet), "Kentaurosmon")
+        pet.reliability = 15
+        self.assertEqual(self.target(pet), "Barbamon", "two each: Water was fed last")
+        pet.dna = ["Bird", "Water", "Holy", "Holy"]
+        self.assertEqual(self.target(pet), "MetalGarurumon")
+
+    def test_the_20x_pair_follows_the_digisoul_fed_last(self):
+        """The owner's 20X Perfect at Reliability 11-20 (2026-11-06), fed one
+        at a time: the form after each feed is the side of the one just fed,
+        whatever came before; a forced reverse cleared it (no DigiSoul, no
+        evolution) and a second run did the same."""
+        routes = [
+            {"to": "Ravemon", "reliability": [21, 31], "digisoul_dna": ["Bird", "Insect", "Machine"]},
+            {"to": "MetalGarurumon", "reliability": [11, 20],
+             "digisoul_dna": ["Holy", "Beast", "Dragon", "Machine"], "digisoul_latest": True},
+            {"to": "Barbamon", "reliability": [11, 20],
+             "digisoul_dna": ["Dark", "Insect", "Water", "Bird"], "digisoul_latest": True},
+        ]
+        M, B = "MetalGarurumon", "Barbamon"
+        runs = [
+            [("Insect", B), ("Dragon", M), ("Holy", M), ("Dark", B), ("Machine", M), ("Beast", M),
+             ("Bird", B), ("Water", B)],
+            [("Water", B), ("Holy", M), ("Insect", B), ("Beast", M)],
+        ]
+        for run in runs:
+            fed = []
+            for kind, form in run:
+                fed.append(kind)
+                pet = make_pet(list(fed), routes)
+                pet.reliability = 15
+                self.assertEqual(self.target(pet), form, fed)
+        pet = make_pet([], routes)
+        pet.reliability = 15
+        self.assertIsNone(self.target(pet), "no DigiSoul, no evolution")
+        # The group rule would have kept MetalGarurumon at the Bird (4 to 3).
+        for route in routes[1:]:
+            route.pop("digisoul_latest")
+        pet = make_pet([kind for kind, _ in runs[0][:7]], routes)
+        pet.reliability = 15
+        self.assertEqual(self.target(pet), M)
+
+    def test_a_type_in_no_group_still_competes_alone(self):
+        # The Burst: one type a route, and Insect, Machine, Dark in none.
+        routes = [{"to": "Agumon", "digisoul_dna": ["Dragon"]},
+                  {"to": "Gaomon", "digisoul_dna": ["Beast"]},
+                  {"to": "Kudamon", "digisoul_dna": list(constants.DIGISOUL_DNA_TYPES)}]
+        self.assertEqual(self.target(make_pet(["Dragon", "Beast", "Beast"], routes)), "Gaomon")
+        self.assertEqual(self.target(make_pet(["Dragon", "Insect", "Insect"], routes)), "Kudamon")
+        self.assertEqual(self.target(make_pet(["Insect", "Dragon"], routes)), "Agumon")
 
     def test_an_empty_or_missing_list_is_no_requirement(self):
         pet = make_pet()
@@ -170,7 +256,9 @@ class ICDataTests(unittest.TestCase):
         cls.cards = load("cards.json")
         cls.monsters = load("monster.json")["monster"]
         cls.unlocks = {u["name"]: u for u in load("module.json")["unlocks"]}
-        cls.enemies = load("battle.json")["enemies"]
+        # (area, round) of every adventure round with its prizes (journeys)
+        cls.adventure_rounds = [(a["area"], r) for j in load("battle.json")["journeys"]
+                                if j["type"] == "adventure" for a in j["areas"] for r in a["rounds"]]
         cls.shops = {s["name"]: s for s in load("shop.json")["shop"]}
 
     def name_of(self, card_id):
@@ -192,10 +280,18 @@ class ICDataTests(unittest.TestCase):
                               self.name_of(unlock["card"])), (kind, version, area, card), name)
 
     def test_area_clears_can_drop_a_pack(self):
-        drops = {(e["area"], self.pack_of(e["prize_card_pack"]), e["prize_chance"])
-                 for e in self.enemies if e.get("prize_card_pack")}
+        drops = {(area, self.pack_of(p["name"]), p.get("chance", 100))
+                 for area, r in self.adventure_rounds for p in r.get("prizes") or []
+                 if p["type"] == "card_pack"}
+        # Areas 5 and 6 are the Burst's Zone 2 (Coliseums 5 and 6, 2026-12-06):
+        # their champions' pack is the 10X's Coliseum 4's, ASSUMED (the
+        # Burst's guide names none; ic_burst_coliseum_6_20261205.py).
         self.assertEqual(drops, {(1, "iD Plate 01", 10), (2, "iD Plate 02", 10),
-                                 (3, "iD Plate 03", 10), (4, "Digimon iD Plate Limited", 10)})
+                                 (3, "iD Plate 03", 10), (4, "Digimon iD Plate Limited", 10),
+                                 (5, "Digimon iD Plate Limited", 10),
+                                 (6, "Digimon iD Plate Limited", 10),
+                                 # Coliseum 7 is a 1.1 guess (utilities/IC/guesses_1.1.json).
+                                 (7, "Digimon iD Plate Limited", 10)})
 
     def test_the_digishops_sell_packs(self):
         sold = {name: [(self.pack_of(line["card_pack"]), line["price"])
@@ -210,6 +306,26 @@ class ICDataTests(unittest.TestCase):
                                 "DigiShop 6": [], "DigiShop 7": [],
                                 "DigiShop 8": [], "DigiShop 9": [], "DigiShop 10": [], "DigiShop 13": [],
                                 "DigiShop 14": [], "DigiShop 15": [], "DigiShop 16": []})
+
+    def test_the_20x_perfects_metalgarurumon_and_barbamon(self):
+        """The owner's feeding test (2026-11-06): every 20X Perfect's pair at
+        Reliability 11-20, the measured split, the DigiSoul fed last."""
+        split = {"MetalGarurumon": {"Dragon", "Holy", "Machine", "Beast"},
+                 "Barbamon": {"Insect", "Dark", "Bird", "Water"}}
+        perfects = [m for m in self.monsters if m["version"] == 2 and m["stage"] == 5
+                    and m.get("availability") != "Unobtainable" and m.get("evolve")]
+        self.assertTrue(perfects)
+        for monster in perfects:
+            pair = {r["to"]: r for r in monster["evolve"] if r.get("to") in split}
+            self.assertEqual(set(pair), set(split), monster["name"])
+            for target, route in pair.items():
+                with self.subTest(perfect=monster["name"], target=target):
+                    self.assertEqual(set(route["digisoul_dna"]), split[target])
+                    self.assertTrue(route.get("digisoul_latest"))
+                    self.assertEqual(route["reliability"], [11, 20])
+        flagged = {m["name"] for m in self.monsters for r in m.get("evolve") or []
+                   if r.get("digisoul_latest") and m["version"] != 2}
+        self.assertEqual(flagged, set(), "only the 20X was fed this way")
 
     def test_routes_name_types_only_and_no_dna_routes_come_last(self):
         for monster in self.monsters:

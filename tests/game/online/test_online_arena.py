@@ -1,18 +1,25 @@
-"""Arena views against the fake Omninet: hub, team creation, battles,
-history, replays and the end of a season.
+"""The arena against the fake Omninet, through the Battle scene's ARENA:
+what tests/game/online/test_battle_arena.py does not already play.
 
-Protects ARN-05 (a team is exactly three pets; creating it moves them into
-the freezer locked until the season ends, the upload names the species and
-carries only care status; pets never leave the save; a season the server
-reports completed releases them), ARN-07 (the results and history views,
-and replays opened from the hub or from history return where they came
-from) and the reward side of a finished season (coins claimed once, the
-local balance mirrors the server's). The fake fights battles with the
-game's own arena engine (src/battle/arena/engine.py), as the server does.
-Replay playback itself is covered by tests/game/battle/test_arena_replay_scene.py;
-here the replay scene is entered and left.
+Protects ARN-05 (a team's upload names the species and carries only care
+status; registering moves the pets into the freezer locked until the season
+ends; a pet the season's modules cannot field is refused in the picker; a
+season the server reports completed releases them, and no lock outlives its
+date even when Omninet never answers), ARN-06 client side (no attacks left
+today: BATTLE is off and asks the server nothing) and ARN-07 (the results
+screen shows the finished team's Digimon; its battles stay in HISTORY).
+The fake fights battles with the game's own arena engine
+(src/battle/arena/engine.py), as the server does.
 
-Checklist: ONL-03 (Arena works against a server), ARN-05, ARN-07.
+Ported 2026-11-21 from the Connect scene's arena hub (removed). Its tests
+that test_battle_arena.py already plays through the ARENA were dropped
+there: the hub offering CREATE TEAM (test_no_team_offers_create_team), FIND
+BATTLE's replay coming back (test_battle_plays_the_replay_and_comes_back_to_
+the_tab), HISTORY's WATCH coming back to it (test_ranks_history_and_rules)
+and the results paying once (test_a_finished_season_shows_results_and_pays_
+once).
+
+Checklist: ONL-03 (Arena works against a server), ARN-05, ARN-06, ARN-07.
 """
 import os
 import sys
@@ -22,25 +29,29 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "support"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "game", "battle"))
 sys.path.insert(0, HERE)
 MODULES = os.path.join(REPO_ROOT, "modules")
 ARENA_MODULES = ["DMC", "PENC", "IC", "VB"]       # the harness party's modules
 
-from fake_omninet import (FakeOmninet, isolate_client, login_service, reset_service,  # noqa: E402
-                          wait_for)
-from online_ui import (button, connect, freezer_pets, labels, progress_mode,  # noqa: E402
-                       scene_name, settle, tap_button, tap_pet, view)
+from fake_omninet import (FakeOmninet, isolate_client, login_service, reset_service)  # noqa: E402
+from online_ui import freezer_pets, progress_mode  # noqa: E402
+import battle_flow as bf  # noqa: E402
 
 
-@unittest.skipUnless(all(os.path.isdir(os.path.join(MODULES, m)) for m in ARENA_MODULES),
-                     "party modules not present")
-class OnlineArenaTests(unittest.TestCase):
+class ArenaCase(unittest.TestCase):
+    """The Battle scene's ARENA against the fake server: a season running,
+    a rival team, an account signed in in Progress Mode."""
+
+    ARENA_MODULES = ARENA_MODULES
+    TIMEOUT = 3.0
+
     @classmethod
     def setUpClass(cls):
         from harness import Env
         cls.env = Env("240x240", network="local")
-        cls.fake = FakeOmninet(arena_modules=ARENA_MODULES).start()
-        cls._iso = isolate_client(cls.env, cls.fake, timeout=3.0)
+        cls.fake = FakeOmninet(arena_modules=cls.ARENA_MODULES).start()
+        cls._iso = isolate_client(cls.env, cls.fake, timeout=cls.TIMEOUT)
         cls.svc = cls._iso.__enter__()
 
     @classmethod
@@ -49,6 +60,8 @@ class OnlineArenaTests(unittest.TestCase):
         cls.fake.stop()
 
     def setUp(self):
+        from scenes.battle_views.arena_data import ArenaData
+        from scenes.battle_views.battle_tabs_view import BattleTabsView
         env, fake = self.env, self.fake
         env.reset(input_mode=env.rg.TOUCH_MODE)
         fake.clear_faults()
@@ -58,6 +71,8 @@ class OnlineArenaTests(unittest.TestCase):
         fake.teams.clear()
         fake.battles.clear()
         reset_service(self.svc)
+        ArenaData.forget()
+        BattleTabsView._tab, BattleTabsView._focus = "arena", {}
         self.season = fake.start_season(f"Season {len(fake.seasons) + 1}", days=7)
         self.rival_acc, self.rival = fake.add_opponent_team("Rival", seed=7, modules=["DMC"])
         self.acc = fake.add_account(f"Arena{len(fake.accounts)}", coins=100)
@@ -66,71 +81,89 @@ class OnlineArenaTests(unittest.TestCase):
         env.gg.coins = 100
         with __import__("harness").quiet():
             env.gg.save()
+        self.log_mark = len(env.logs)
 
     def tearDown(self):
-        tracebacks = [l for l in self.env.logs if "Traceback" in l]
+        from scenes.battle_views.arena_data import ArenaData
+        ArenaData.forget()
+        tracebacks = [line for line in self.env.logs[self.log_mark:] if "Traceback" in line]
         self.assertEqual(tracebacks, [], "a scene or view logged a traceback")
 
     # ------------------------------------------------------------ helpers
-    def _arena(self):
-        game = connect(self.env, "arena")
-        v = game.scene.current_view
-        self.assertTrue(settle(self.env, game, lambda: not v._loading), "the arena never loaded")
-        return game, v
+    def until(self, game, cond, timeout=10.0):
+        """Step frames until *cond* (the screens take the workers' answers
+        on the main thread)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return True
+            self.env.frames(game, 1)
+            time.sleep(0.002)
+        return bool(cond())
 
-    def _create_team(self):
-        """CREATE TEAM, three pets tapped, CONFIRM, SURE?; back on the hub."""
+    def tab(self, settled=True):
+        """The Battle scene on its ARENA tab, the season loaded (or failed)."""
         env = self.env
-        game, hub = self._arena()
-        tap_button(env, game, "CREATE TEAM")
-        self.assertEqual(view(game), "arena_team_creation")
-        v = game.scene.current_view
-        self.assertTrue(settle(env, game, lambda: v._server_modules is not None),
-                        "arena modules never arrived")
-        self.assertEqual(v._server_modules, set(ARENA_MODULES))
-        self.assertFalse(v.confirm_button.enabled)
-        self.chosen = list(env.gg.pet_list[:3])
-        for i in range(3):
-            tap_pet(env, game, v.pet_selector, i)
-        self.assertEqual(v._selected_pet_indices, [0, 1, 2])
-        self.assertTrue(v.confirm_button.enabled)
-        tap_button(env, game, "CONFIRM")
-        # The first press only warns that the pets stay locked until the
-        # season ends; nothing is sent yet.
-        self.assertIn("Locks them in the freezer until", v.status_label.text)
-        self.assertEqual(self.fake.calls("/api/v1/teams", "POST"), [])
-        tap_button(env, game, "SURE?", frames=0)
-        self.assertTrue(wait_for(lambda: view(game) == "arena"), "team creation never returned")
-        hub = game.scene.current_view
-        self.assertTrue(settle(env, game, lambda: not hub._loading))
-        return game, hub
+        game = env.game("battle")
+        env.frames(game, 3)
+        tabs = game.scene.current_view
+        tabs.turn_to("arena")
+        if settled:
+            self.assertTrue(self.until(game, lambda: tabs._arena_data is not None and tabs._arena_data.rendered
+                                       and not tabs._arena_data._loading
+                                       and tabs._arena_version == tabs._arena_data.version),
+                            "the arena never loaded")
+        env.frames(game, 3)
+        return game, game.scene.current_view
 
-    def _my_team(self):
+    def card(self, view, key):
+        return next(c for c in view.grid.cards if c.key == key)
+
+    def tap(self, game, view, key, frames=30):
+        rect = view.card_rect(key)
+        self.assertIsNotNone(rect, f"{key} is not on screen")
+        self.env.tap(game, rect.center)
+        self.env.frames(game, frames)
+
+    def team_screen(self):
+        """TEAM from the tab, the season's modules in."""
+        game, tabs = self.tab()
+        self.tap(game, tabs, "arena:team")
+        self.assertEqual(game.scene.current_view_name, "arena_team")
+        team = game.scene.current_view
+        self.assertTrue(self.until(game, lambda: team.server_modules is not None or team.modules_note
+                                   not in (None, "Checking the arena's modules...")), "arena modules never came")
+        self.env.frames(game, 2)
+        return game, team
+
+    def register(self):
+        """TEAM: three tapped in the strip, REGISTER, SURE?; back on the tab."""
+        env = self.env
+        game, team = self.team_screen()
+        self.chosen = list(env.gg.pet_list[:3])
+        bf.pick_pets(env, game, team.strip, (0, 1, 2))
+        self.tap(game, team, "go")
+        self.assertTrue(team.armed)
+        self.tap(game, team, "go", frames=1)
+        self.assertTrue(self.until(game, lambda: game.scene.current_view_name == "main_menu"),
+                        "registering never came back to the tab")
+        self.assertTrue(self.until(game, lambda: game.scene.current_view._arena_state == "team"),
+                        "the tab never showed the team")
+        env.frames(game, 3)
+        return game, game.scene.current_view
+
+    def my_team(self):
         return next(t for t in self.fake.teams.values() if t["owner"] == self.acc["id"])
 
-    # ------------------------------------------------------------ hub
-    def test_the_hub_opens_from_the_connect_menu_and_offers_a_team(self):
-        env = self.env
-        game = connect(env)
-        menu = game.scene.current_view
-        self.assertTrue(menu.arena_button.enabled, "Arena is off for a logged-in Progress player")
-        env.tap(game, menu.arena_button.rect.center)
-        env.frames(game, 2)
-        self.assertEqual(view(game), "arena")
-        hub = game.scene.current_view
-        self.assertTrue(settle(env, game, lambda: not hub._loading))
-        self.assertTrue(button(game, "CREATE TEAM").enabled)
-        self.assertFalse(hub.find_button.enabled)
-        self.assertFalse(hub.history_button.enabled)
-        self.assertTrue(hub.rules_button.enabled)
-        self.assertTrue(hub.time_label.text.startswith("TIME LEFT: 6 DAYS"), hub.time_label.text)
 
-    def test_creating_a_team_locks_its_pets_in_the_freezer(self):
+@unittest.skipUnless(all(os.path.isdir(os.path.join(MODULES, m)) for m in ARENA_MODULES),
+                     "party modules not present")
+class OnlineArenaTests(ArenaCase):
+    def test_registering_uploads_care_status_only_and_locks_until_the_season_ends(self):
         """ARN-05."""
         env = self.env
-        game, hub = self._create_team()
-        team = self._my_team()
-        # the upload names the species and carries care status only
+        self.register()
+        team = self.my_team()
         upload = self.fake.calls("/api/v1/teams", "POST")[-1][2]["pets"]
         self.assertEqual([(p["name"], p["module_name"]) for p in upload],
                          [(p.name, p.module) for p in self.chosen])
@@ -138,162 +171,76 @@ class OnlineArenaTests(unittest.TestCase):
             self.assertFalse({"power", "hp", "attribute", "stage", "atk_main"} & set(p))
         # pets left the party for the freezer, still in the save, locked
         self.assertEqual(len(env.gg.pet_list), 1)
-        frozen = freezer_pets(env)
-        self.assertEqual(sorted(p.name for p in frozen), sorted(p.name for p in self.chosen))
         until = self.season["ends_at"].timestamp()
-        for pet in frozen:
+        for pet in freezer_pets(env):
             self.assertEqual(pet.arena_lock["team_id"], team["id"])
             self.assertAlmostEqual(pet.arena_lock["until"], until, delta=1)
             self.assertTrue(env.gg.is_pet_arena_locked(pet))
-        # the hub shows the team
-        from scenes.connect_views.arena_view import short_name
-        self.assertEqual([lbl.text for lbl in hub.pet_labels], [short_name(p.name) for p in self.chosen])
-        self.assertEqual(hub.find_button.text, "FIND BATTLE (10 LEFT)")
-        self.assertTrue(hub.history_button.enabled)
-        self.assertIsNone(button(game, "CREATE TEAM"))
 
-    def test_a_pet_the_server_cannot_field_is_disabled_in_the_picker(self):
-        env = self.env
+    def test_a_pet_the_server_cannot_field_is_refused_in_the_picker(self):
         self.fake._arena_names = ["DMC"]
         self.fake._arena_catalog = None
         try:
-            game, _hub = self._arena()
-            tap_button(env, game, "CREATE TEAM")
-            v = game.scene.current_view
-            self.assertTrue(settle(env, game, lambda: v._server_modules is not None))
-            self.assertEqual(v.pet_selector.enabled_pets, [0])
-            self.assertEqual(set(v._reject_reasons.values()), {"Module not in this arena season"})
+            _game, team = self.team_screen()
+            self.assertEqual(team.server_modules, {"DMC"})
+            reasons = {pet.module: team._reason(pet) for pet in self.env.gg.pet_list}
+            self.assertIsNone(reasons.pop("DMC"))
+            for module, reason in reasons.items():
+                self.assertTrue(reason and reason.endswith("Module not in this arena season"), (module, reason))
         finally:
             self.fake._arena_names = list(ARENA_MODULES)
             self.fake._arena_catalog = None
 
-    def test_find_battle_plays_the_replay_and_comes_back_to_the_hub(self):
-        env = self.env
-        game, hub = self._create_team()
-        tap_button(env, game, "FIND BATTLE (10 LEFT)", frames=0)
-        self.assertTrue(wait_for(lambda: env.rg.game_state == "battle_pvp"
-                                 or hub.status_label.text not in ("", "Finding an opponent...")),
-                        "find battle never answered")
-        self.assertEqual(env.rg.game_state, "battle_pvp", hub.status_label.text)
-        replay = env.rg.pvp_battle_data["arena_replay"]
-        self.assertEqual(replay["return_view"], "arena")
-        env.frames(game, 2)
-        self.assertEqual(scene_name(game), "SceneBattlePvP")
-        team = self._my_team()
-        self.assertEqual(team["attacks_today"], 1)
-        game.scene.battle_encounter.finish_replay()
-        env.frames(game, 2)
-        self.assertEqual(view(game), "arena")
-        hub = game.scene.current_view
-        self.assertTrue(settle(env, game, lambda: not hub._loading))
-        self.assertEqual(hub.find_button.text, "FIND BATTLE (9 LEFT)")
-        self.assertEqual(hub.score_value.value_text, str(team["score"]))
-
-    def test_no_attacks_left_today_disables_find_battle(self):
-        """ARN-06 client side: the hub shows the server's daily allowance."""
-        env = self.env
-        self._create_team()
+    def test_no_attacks_left_today_turns_battle_off(self):
+        """ARN-06 client side: the tab shows the server's daily allowance."""
+        self.register()
         from fake_omninet import MAX_DAILY_BATTLES
-        self._my_team()["attacks_today"] = MAX_DAILY_BATTLES
-        game, hub = self._arena()
-        self.assertEqual(hub.find_button.text, "FIND BATTLE (0 LEFT)")
-        self.assertFalse(hub.find_button.enabled)
-        env.tap(game, hub.find_button.rect.center)
-        env.frames(game, 1)
+        self.my_team()["attacks_today"] = MAX_DAILY_BATTLES
+        game, tabs = self.tab()
+        self.assertEqual(tabs._arena_state, "spent")
+        battle = self.card(tabs, "arena:battle")
+        self.assertTrue(battle.disabled)
+        self.assertTrue(battle.disabled.startswith("No attacks left"), battle.disabled)
+        self.tap(game, tabs, "arena:battle")
+        self.assertEqual(game.scene.current_view_name, "main_menu")
         self.assertEqual(self.fake.calls("/api/v1/battles/find"), [])
 
-    def test_history_lists_attacks_and_defences_and_watch_returns_to_it(self):
-        """ARN-07."""
+    def test_a_finished_season_frees_the_pets_and_keeps_its_history(self):
+        """ARN-05 release + ARN-07: the server said completed, so the locks
+        go before their date; the season's battles stay watchable."""
         env, fake = self.env, self.fake
-        game, hub = self._create_team()
-        mine = self._my_team()
-        attack = fake.fight(mine, self.rival)               # we attacked
-        defence = fake.fight(self.rival, mine)              # we were attacked
-        self.assertTrue(hub.history_button.enabled)
-        game.scene._change_view("arena")                    # refresh the hub
-        hub = game.scene.current_view
-        settle(env, game, lambda: not hub._loading)
-        tap_button(env, game, "HISTORY")
-        self.assertEqual(view(game), "arena_history")
-        hist = game.scene.current_view
-        self.assertTrue(settle(env, game, lambda: hist._battles))
-        rows = [lbl.text for lbl in hist._row_labels if lbl.visible]
-        self.assertEqual(len(rows), 2)
-        self.assertTrue(rows[0].startswith(">"))
-        self.assertIn("Rival", rows[0])
-        roles = sorted(next(t for t in r.split() if ":" in t).split(":")[0] for r in rows)
-        self.assertEqual(roles, ["A", "D"])
-        self.assertEqual({b["id"] for b in hist._battles}, {attack["id"], defence["id"]})
-        hist.handle_event(("DOWN", None))
-        self.assertEqual(hist._selected_index, 1)
-        tap_button(env, game, "WATCH", frames=0)
-        self.assertTrue(wait_for(lambda: env.rg.game_state == "battle_pvp"
-                                 or hist.status_label.text not in ("", "Loading battle...")))
-        self.assertEqual(env.rg.game_state, "battle_pvp", hist.status_label.text)
-        data = env.rg.pvp_battle_data["arena_replay"]
-        self.assertEqual(data["return_view"], "arena_history")
-        self.assertEqual(data["return_kwargs"]["team_id"], mine["id"])
-        env.frames(game, 2)
-        game.scene.battle_encounter.finish_replay()
-        env.frames(game, 2)
-        self.assertEqual(view(game), "arena_history")
-        hist = game.scene.current_view
-        self.assertEqual(hist._team_id, mine["id"])
-        self.assertTrue(settle(env, game, lambda: hist._battles))
-
-    def test_a_finished_season_shows_results_pays_once_and_frees_the_pets(self):
-        """ARN-05 release + ARN-07 results + the season reward."""
-        env, fake = self.env, self.fake
-        self._create_team()
-        mine = self._my_team()
+        self.register()
+        mine = self.my_team()
         fake.fight(mine, self.rival)
         fake.end_season(self.season)
-        reward = mine["rewarded_coins"]
-        self.assertGreater(reward, 0)
-        game, hub = self._arena()
-        # the server said completed: the locks are gone before their date
+        game, tabs = self.tab()
+        self.assertEqual(tabs._arena_state, "pending")
         for pet in freezer_pets(env):
             self.assertIsNone(pet.arena_lock, f"{pet.name} still locked after the season ended")
-        self.assertEqual(hub.find_button.text, "SEASON RESULTS")
-        self.assertIn(f"{self.season['name']} has ended.", labels(game))
-        self.assertTrue(hub.history_button.enabled)   # its battles stay watchable
-        tap_button(env, game, "SEASON RESULTS")
-        self.assertEqual(view(game), "arena_reclaim")
-        shown = labels(game)
-        self.assertTrue(any(t.startswith(f"Rank: {mine['final_rank']}") for t in shown), shown)
-        self.assertIn(f"Reward: {reward} coins", shown)
-        env.tap(game, (120, 120))                           # any tap dismisses
-        self.assertTrue(wait_for(lambda: view(game) == "arena"), "results never closed")
-        hub = game.scene.current_view
-        self.assertTrue(settle(env, game, lambda: not hub._loading))
-        self.assertTrue(mine["reward_claimed"])
-        self.assertEqual(fake.account(self.acc)["coins"], 100 + reward)
-        self.assertEqual(env.gg.coins, 100 + reward)
-        self.assertEqual(hub.time_label.text, "No active season")
-        self.assertEqual(len(fake.calls("/api/v1/teams/claim-rewards")), 1)
-        env.tap(game, (120, 120))
-        env.frames(game, 2)
-        self.assertEqual(len(fake.calls("/api/v1/teams/claim-rewards")), 1, "claimed twice")
+        self.assertEqual(self.card(tabs, "arena:battle").name, "RESULTS")
+        self.assertFalse(self.card(tabs, "arena:history").disabled, "the season's battles stay watchable")
+        lines, _live = tabs._arena_lines(tabs._arena_data, tabs._arena_state)
+        self.assertIn("HAS ENDED", [text for text, _color in lines])
 
     # BUG online-results-without-pets: the results takeover reads the team's
     # pets from GET /teams?include_past=true, whose rows (TeamListResponse)
     # carry only pet_count, so the finished team is shown without its pets.
     # Fixed 2026-10-14; kept as a regression test.
-    def test_the_results_takeover_names_the_finished_teams_pets(self):
-        self._create_team()
-        mine = self._my_team()
+    def test_the_results_show_the_finished_teams_digimon(self):
+        self.register()
+        mine = self.my_team()
         self.fake.fight(mine, self.rival)
         self.fake.end_season(self.season)
-        _game, hub = self._arena()
-        self.assertEqual(hub.find_button.text, "SEASON RESULTS")
-        from scenes.connect_views.arena_view import short_name
-        self.assertEqual([lbl.text for lbl in hub.pet_labels if lbl.text],
-                         [short_name(e["name"]) for e in mine["entries"]])
+        game, tabs = self.tab()
+        self.tap(game, tabs, "arena:battle")
+        self.assertEqual(game.scene.current_view_name, "arena_results")
+        results = game.scene.current_view
+        self.assertEqual([getattr(p, "name", None) for p in results.pets], [e["name"] for e in mine["entries"]])
 
     def test_a_lock_past_its_date_frees_the_pet_without_the_server(self):
         """No pet stays locked past its season even if Omninet never answers."""
         env = self.env
-        self._create_team()
+        self.register()
         pets = freezer_pets(env)
         self.assertTrue(pets)
         later = self.season["ends_at"].timestamp() + 1

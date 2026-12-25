@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""A WiFi battle through the real connect screens, against a second Omnipet.
+"""A WiFi battle through the Battle scene's WIFI screens, against a second
+Omnipet.
 
 The owner (2026-10-21) ran two games on one computer: the first hosted, the
 second never saw it (Join waited two seconds and listed nothing), and the
@@ -8,8 +9,9 @@ under test is driven the way a player does it, and the other Omnipet is
 scripted with the same link and handshake (battle/lan_link.py,
 battle/lan_battle.py) over this computer's loopback, in both roles:
 
-* the WiFi button leads to pet selection; the chosen pets go on to
-  Host/Join;
+* the WIFI screen (link_net_views.WifiView, its core the WifiHostingView)
+  opens with the party chosen in its strip; the chosen pets go on to
+  HOST/JOIN;
 * Host: the game shows its code and waits, the other game finds it by
   discovery and connects; Join: the game lists the other game's host and
   connects to it;
@@ -21,7 +23,9 @@ battle/lan_battle.py) over this computer's loopback, in both roles:
 * the battle counts like any connection battle (battles, wins, PvP counts)
   and the game returns to the main scene.
 
-Checklist: BAT-04 (every battle mode works), BAT-02.
+Checklist: BAT-04 (every battle mode works), BAT-02. Ported 2026-11-21 from
+the old Connect scene (removed); test_battle_wifi.py taps the same flow from
+the LINK tab.
 """
 import os
 import socket
@@ -33,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "online"))
 import battle_flow as bf  # noqa: E402
-from online_ui import tap_button, tap_pet, view, wait_for  # noqa: E402
+from online_ui import wait_for  # noqa: E402
 
 BATTLE_FRAMES = 12000
 PLAYER_MODULE, PEER_MODULE = "DMC", "PENC"
@@ -72,8 +76,18 @@ class WifiBattle(unittest.TestCase):
             delattr(self.env.rg, "pvp_battle_data")
 
     # ------------------------------------------------------------ the flow
+    def view(self, game):
+        """The Battle scene's view name (None on another scene)."""
+        return getattr(game.scene, "current_view_name", None)
+
+    def tap(self, game, view, key, frames=30):
+        rect = view.card_rect(key)
+        self.assertIsNotNone(rect, key)
+        self.env.tap(game, rect.center)
+        self.env.frames(game, frames)
+
     def open_wifi(self):
-        """The game on Host/Join with two pets chosen. Returns (game, pets)."""
+        """The game on HOST/JOIN with two pets chosen. Returns (game, pets)."""
         env = self.env
         for name in (PLAYER_MODULE, PEER_MODULE):
             if bf.installed(name) is None:
@@ -82,17 +96,12 @@ class WifiBattle(unittest.TestCase):
         pets = [bf.ensure_battle_record(bf.battle_pet(PLAYER_MODULE)),
                 bf.ensure_battle_record(bf.battle_pet(PLAYER_MODULE, stage=4))]
         bf.set_party(env, pets)
-        game = env.game("connect")
-        env.frames(game, 2)
-        game.scene.current_view._on_wifi_selected()          # the WiFi button
-        env.frames(game, 1)
-        self.assertEqual(view(game), "pet_selection")
-        selector = game.scene.current_view.pet_selector
-        for i in range(len(pets)):
-            tap_pet(env, game, selector, i)
-        tap_button(env, game, "CONFIRM")
-        self.assertEqual(view(game), "wifi_hosting")
-        self.assertEqual(game.scene.current_view.selected_pets, pets)
+        env.rg.scene_battle_initial_view = ("wifi", {})
+        game = env.game("battle")
+        env.frames(game, 3)
+        self.assertEqual(self.view(game), "wifi")
+        self.assertEqual(game.scene.current_view.strip.chosen, pets)
+        self.assertEqual(game.scene.current_view.core.selected_pets, pets)
         return game, pets
 
     def peer_pets(self):
@@ -113,8 +122,9 @@ class WifiBattle(unittest.TestCase):
         from scenes.scene_battle_pvp import SceneBattlePvP
         from scenes.scene_maingame import SceneMainGame
         env = self.env
-        self.assertTrue(self.frames_until(game, lambda: view(game) == "battle_confirm", peer))
-        confirm = game.scene.current_view
+        self.assertTrue(self.frames_until(game, lambda: self.view(game) == "battle_confirm", peer))
+        vs = game.scene.current_view
+        confirm = vs.core
         self.assertTrue(self.frames_until(
             game, lambda: confirm.session.state == "confirm" and peer.state == "confirm", peer),
             f"no hello: {confirm.session.state}/{peer.state}")
@@ -123,10 +133,11 @@ class WifiBattle(unittest.TestCase):
         self.assertIn(pets[0].name, panel)
 
         record = [(p.battles, p.win, p.pvp_battles, p.pvp_wins) for p in pets]
-        tap_button(env, game, "START")
+        self.assertTrue(self.frames_until(game, lambda: vs.grid.cards and vs.grid.cards[0].key == "start", peer, 60))
+        self.tap(game, vs, "start")
         self.assertEqual(confirm.session.state, "waiting")
         env.frames(game, 5)
-        self.assertEqual(view(game), "battle_confirm", "the battle began before the other START")
+        self.assertEqual(self.view(game), "battle_confirm", "the battle began before the other START")
         self.assertTrue(peer.press_start())
         self.assertTrue(self.frames_until(game, lambda: isinstance(game.scene, SceneBattlePvP), peer),
                         f"the battle never opened: {confirm.session.state} {confirm.session.error}")
@@ -165,9 +176,8 @@ class WifiBattle(unittest.TestCase):
         from battle import lan_battle
         env = self.env
         game, pets = self.open_wifi()
-        env.press(game, "A")                                    # Host Battle
-        env.frames(game, 1)
-        hosting = game.scene.current_view
+        self.tap(game, game.scene.current_view, "host")    # HOST
+        hosting = game.scene.current_view.core
         self.assertEqual(hosting.phase, "hosting")
         self.assertIn(hosting.host_code, hosting.code_label.text)
 
@@ -183,14 +193,14 @@ class WifiBattle(unittest.TestCase):
         env = self.env
         game, pets = self.open_wifi()
         self.peer_host = self.lan_link.LanHost({"code": "PEER", "name": "Peer", "pets": 1}).start()
-        env.press(game, "DOWN")
-        env.press(game, "A")                                    # Join Battle
-        joining = game.scene.current_view
+        screen = game.scene.current_view
+        self.tap(game, screen, "join")                     # JOIN
+        joining = screen.core
         self.assertTrue(self.frames_until(game, lambda: joining.phase == "device_list", frames=900),
                         f"the search never finished: {joining.phase}")
         self.assertEqual([h["code"] for h in joining.hosts], ["PEER"])
-        self.assertTrue(joining.device_list_menu.options[0].startswith("PEER"))
-        env.press(game, "A")                                    # the host listed
+        self.assertTrue(self.frames_until(game, lambda: "host:0" in [c.key for c in screen.grid.cards], frames=60))
+        self.tap(game, screen, "host:0")                   # the host listed
         self.assertTrue(self.frames_until(game, lambda: self.peer_host._joined is not None),
                         f"never connected: {joining.phase}")
         link = self.peer_host.poll()
@@ -201,20 +211,22 @@ class WifiBattle(unittest.TestCase):
         from battle import lan_battle
         env = self.env
         game, _pets = self.open_wifi()
-        env.press(game, "A")
-        env.frames(game, 1)
+        self.tap(game, game.scene.current_view, "host")
         found = self.lan_link.discover(seconds=1.0, interval=0.2)
         link = self.lan_link.connect(found[0]["address"], found[0]["port"])
         self.peer = lan_battle.Session(link, False, self.peer_pets(), name="Peer", game="test")
-        self.assertTrue(self.frames_until(game, lambda: view(game) == "battle_confirm", self.peer))
-        confirm = game.scene.current_view
+        self.assertTrue(self.frames_until(game, lambda: self.view(game) == "battle_confirm", self.peer))
+        vs = game.scene.current_view
+        confirm = vs.core
         self.assertTrue(self.frames_until(game, lambda: confirm.session.state == "confirm", self.peer))
         self.peer.cancel()
         self.assertTrue(self.frames_until(game, lambda: confirm.session.state == "closed"))
         self.assertEqual(confirm.status_label.text, "The opponent left")
         self.assertFalse(confirm.start_button.enabled)
-        tap_button(env, game, "BACK")
-        self.assertEqual(view(game), "wifi_hosting")
+        self.assertTrue(self.frames_until(game, lambda: vs.grid.cards and vs.grid.cards[0].key == "cancel"
+                                          and vs.grid.cards[0].name == "BACK", frames=60))
+        self.tap(game, vs, "cancel")
+        self.assertEqual(self.view(game), "wifi")
         self.assertEqual(bf.battle_errors(env), [])
 
 

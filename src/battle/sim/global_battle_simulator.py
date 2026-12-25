@@ -109,6 +109,20 @@ class GlobalBattleSimulator:
             if is_enemy:
                 return get_dmm_enemy_pattern(stage, attribute)
             return get_dmm_pattern(self.charge, stage=stage, attribute=attribute)
+        if fmt == "XWM":
+            # The Mini Xros Wars' table, by index, Strength and count. An XWM
+            # Digimon carries its own index and Strength (`xwm_index`,
+            # `xwm_strength`, set by the encounter: the sim's `index` is the
+            # team order); anyone else reads them out of its Power. An X
+            # Battle enemy has no count and no Strength meter: it plays
+            # XWM.json's `enemy` rule.
+            from battle.sim.battle_utils import get_xwm_pattern, get_xwm_enemy_pattern
+            power = getattr(pet, "power", 0)
+            index = getattr(pet, "xwm_index", None)
+            if is_enemy:
+                return get_xwm_enemy_pattern(index=index, power=power)
+            return get_xwm_pattern(self.charge, index=index,
+                                   strength=getattr(pet, "xwm_strength", None), power=power)
         if fmt == "IC":
             # The Digivice iC's own table: the Mini's pool of rows, keyed by
             # the RPM bar. The bar is the pet's own -- one rhythm read
@@ -272,7 +286,10 @@ class GlobalBattleSimulator:
             pattern = self._pattern_for(pet, is_enemy=not self.pvp_mode)
             pet.attack_pattern = (pattern * 2)[:12]
 
-        rounds = 12
+        # A line may fight a fixed number of rounds (the Mini Xros Wars'
+        # seven: XWM.ADVENTURE_ROUNDS); every other plays up to twelve.
+        limits = protocol_constants.get_constants(self._format())
+        rounds = getattr(limits, "ADVENTURE_ROUNDS", None) or 12
         battle_log = []
 
         for turn in range(rounds):

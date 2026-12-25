@@ -57,10 +57,44 @@ ever reached at the bottom of the meter:
   attribute with a neighbour on each side**, and its two blocks are what show
   the asymmetry. They disagree about which side wins, which is what the "more
   room" reading resolves; a third Data block would confirm or break it.
+
+**The screens** (UI rework 3.0, owner 2026-11-07: the device's motifs,
+coloured, animated, every shake answered). The Pendulum Z's own READY! and
+COUNT (dot art, so coloured by us: night violet, the LCD's cream paper, gold
+arrows): a rail of the pet's slots over a word panel, the two inverted
+between the phases as on the device -- READY's arrows dark on the paper over
+READY! on the black, COUNT's lit on the black over COUNT on the paper. The
+arrow is the device's own (8 x 5 dots). READY keeps time with its sound
+(owner 2026-11-08: a step a beep, from the first): from the first beep the
+panels slide in a short way, READY! drops in (landed by 0.32 s) and the
+arrows asked for pop in; a light runs along them, each beep (the first
+included) hops them, GO lights them white once and bursts. Each shake pops
+the next arrow in (a flash, sparks), kicks the rail and hops a letter; a full
+rail shimmers. Nothing alternates faster than 0.2 s a state (flash safety).
+With Gameplay > Flashy Effects off (ui.fx_settings) the screens are still, as before
+1.1: the panels in place, the arrows asked for or filled simply shown, no
+pops, hops, runs or particles.
+Drawn at 1x, scaled whole, full screen at any size, pictures made once a
+size (ui.minigames.count_match.CountScreen).
+
+**The words are the device's own letters** (owner 2026-11-10: "change texts
+to fit the device fonts"). The Pendulum Z's screens are kept here dot for dot
+(`PENZ_READY`, `PENZ_COUNT`, `PENZ_BAD`, `PENZ_GOOD`, `PENZ_GREAT`,
+`PENZ_EXCELLENT`: Database PENZ misc/ready_3, count_3, bad, good, great,
+excellent, 32 x 16 dots) and READY!, COUNT and the `penz` banner set's words
+(ui/banners/penz.py) are cut out of them (`DEVICE_WORDS`, `device_glyph`): its
+bold stems and its spacing, a dot `WORD_BLOCK` pixels, in our colours, tones,
+outline and motion.
 """
+import math
+import random
+
 import pygame
 from ui.ui_manager import UIManager
-from ui.minigames.count_match import ShakeDetector
+from ui.components.minigame_banners import OUTLINE
+from ui.minigames.count_match import (KEY, WHITE, CountScreen, Scenery, ShakeDetector, ease_back, mix, paint_ridge,
+                                      upscale)
+from ui.fx_settings import flashy
 from core import runtime_globals
 
 #: Slots at subtype 1. Each subtype adds one.
@@ -118,7 +152,7 @@ def charge_subtype(pet):
     """
     try:
         stage = int(getattr(pet, "stage", 0) or 0)
-        level = int(getattr(pet, "level", 1) or 1)
+        int(getattr(pet, "level", 1) or 1)      # a level that is not a number reads as subtype 1
     except (TypeError, ValueError):
         return 1
 
@@ -209,6 +243,220 @@ def score_arrows(shakes, pet):
     return 1  # GOOD
 
 
+# ====================================================================== the screens
+#: The Pendulum Z coloured: the night behind, the device's black as a deep
+#: violet panel, its LCD paper cream, the arrows gold; (highlight, base,
+#: shadow, deep)
+NIGHT = ((14, 10, 34), (38, 18, 62))
+NIGHT_STRIPES = (46, 28, 76)
+PANEL = ((92, 62, 150), (44, 24, 82), (28, 14, 56), (12, 6, 28))
+PAPER = ((255, 252, 238), (240, 228, 194), (206, 186, 150), (150, 122, 92))
+GOLD = ((255, 250, 196), (255, 210, 52), (234, 134, 22), (150, 62, 10))
+ARROW_INK = (36, 12, 44)
+#: The words: READY! cream on the panel, COUNT violet on the paper
+READY_LETTERS = ((255, 255, 246), (255, 236, 176), (244, 186, 96))
+COUNT_LETTERS = ((112, 78, 170), (60, 34, 108), (34, 18, 66))
+#: The hint's Pendulum Z, in the night's violets
+HINT_BODY = ((226, 214, 250), (172, 156, 214), (110, 94, 160))
+#: The device's arrow (8 x 5 dots), drawn DOT pixels a dot
+ARROW = ("....#...", "....##..", "#######.", "########", "########")
+DOT = 4
+ARROW_W, ARROW_H = len(ARROW[0]) * DOT + 2, len(ARROW) * DOT + 2
+#: The rail and word panels (1x): heights, the gap between, the slots' pitch
+RAIL_H, WORD_H, PANEL_GAP = 42, 48, 8
+PITCH = ARROW_W + 10
+#: Effect lengths (steps)
+POP, KICK, HOP, FLASH, RATTLE = 6, 3, 4, 3, 6
+IDLE_STEPS = 30
+#: How far READY's panels slide in from (1x): short, so READY is on screen
+#: from its first beep (owner 2026-11-08)
+SLIDE = 48
+
+# ---------------------------------------------------------------------- the device's screens
+#: The Pendulum Z's own training screens, dot for dot (32 x 16; '#' a black
+#: dot of its LCD): Database PENZ misc/ready_3, count_3, bad, good, great and
+#: excellent (utilities/claude/ui_rework/references/PENZ/). READY! shows the
+#: arrows asked for in black over the word in light on a black box; COUNT the
+#: arrows shaken in light on the box over the word in black; the results are
+#: light words on a black screen, EXCELLENT between its two rails.
+PENZ_READY = (
+    "................................",
+    "................................",
+    "......#.........#.........#.....",
+    "......##........##........##....",
+    "..#######...#######...#######...",
+    "..########..########..########..",
+    "..########..########..########..",
+    "................................",
+    "################################",
+    "#....##....##...##...###.###.#.#",
+    "#..##.#..###..##.#..#.##.###.#.#",
+    "#..##.#....#..##.#..##.#..#..#.#",
+    "#....##..###.....#..##.##...##.#",
+    "#..##.#..###..##.#..#.####.#####",
+    "#..##.#....#..##.#...#####.###.#",
+    "################################",
+)
+PENZ_COUNT = (
+    "################################",
+    "################################",
+    "######.#########.#########.#####",
+    "######..########..########..####",
+    "##.......###.......###.......###",
+    "##........##........##........##",
+    "##........##........##........##",
+    "################################",
+    "................................",
+    "..###...###..##..#.##...#.#####.",
+    ".##..#.##..#.##..#.###..#...#...",
+    ".##....##..#.##..#.####.#...#...",
+    ".##....##..#.##..#.##.###...#...",
+    ".##..#.##..#.##..#.##..##...#...",
+    "..###...###...###..##...#...#...",
+    "................................",
+)
+PENZ_BAD = (
+    "################################",
+    "################################",
+    "################################",
+    "################################",
+    "#####....######..#####....######",
+    "#####..##.####..#.####..##.#####",
+    "#####..##.###..###.###..##.#####",
+    "#####....####......###..##.#####",
+    "#####..##.###..###.###..##.#####",
+    "#####..##.###..###.###..##.#####",
+    "#####..##.###..###.###..##.#####",
+    "#####....####..###.###....######",
+    "################################",
+    "################################",
+    "################################",
+    "################################",
+)
+PENZ_GOOD = (
+    "################################",
+    "################################",
+    "################################",
+    "################################",
+    "###...####...####...###....###.#",
+    "##..##.##..##.##..##.##..##.##.#",
+    "##..#####..##.##..##.##..##.##.#",
+    "##..#####..##.##..##.##..##.##.#",
+    "##..#..##..##.##..##.##..##.##.#",
+    "##..##.##..##.##..##.##..##.##.#",
+    "##..##.##..##.##..##.##..##.####",
+    "###...####...####...###....###.#",
+    "################################",
+    "################################",
+    "################################",
+    "################################",
+)
+PENZ_GREAT = (
+    "################################",
+    "################################",
+    "################################",
+    "################################",
+    "##...##....##....###.###.....#.#",
+    "#..##.#..##.#..####...####..##.#",
+    "#..####..##.#..###..##.###..##.#",
+    "#..####....##....#..##.###..##.#",
+    "#..#..#..##.#..###.....###..##.#",
+    "#..##.#..##.#..###..##.###..##.#",
+    "#..##.#..##.#..###..##.###..####",
+    "##...##..##.#....#..##.###..##.#",
+    "################################",
+    "################################",
+    "################################",
+    "################################",
+)
+PENZ_EXCELLENT = (
+    "###.....################.....###",
+    ".######..##############..######.",
+    "......##................##......",
+    "################################",
+    "################################",
+    "..#.#.##.##..#.##.##..#.##.#...#",
+    ".##.#.#.#.#.##.##.##.##..#.##.##",
+    "..#.#.#.###..#.##.##..#..#.##.##",
+    ".###.##.###.##.##.##.##.#..##.##",
+    ".##.#.#.#.#.##.##.##.##.#..##.##",
+    "..#.#.##.##..#..#..#..#.##.##.##",
+    "################################",
+    "################################",
+    "......##................##......",
+    ".######..##############..######.",
+    "###.....################.....###",
+)
+#: A device dot of READY! and COUNT (1x): their six rows 36 pixels tall, their
+#: thirty columns 180 across; the word's top in its panel
+WORD_BLOCK = 6
+WORD_ROWS = 6
+WORD_TOP = (WORD_H - WORD_ROWS * WORD_BLOCK) // 2 - 1
+
+
+def device_letters(rows, light=False):
+    """A device word's letters, split at its blank columns: [(first column,
+    the letter's rows)], '#' a dot of the letter. *light*: the word is the
+    light dots on the device's black box (READY!, the results), not the
+    black ones (COUNT)."""
+    if light:
+        rows = tuple("".join("." if c == "#" else "#" for c in row) for row in rows)
+    n = len(rows[0])
+    ink = [any(row[c] == "#" for row in rows) for c in range(n)]
+    out, c = [], 0
+    while c < n:
+        if not ink[c]:
+            c += 1
+            continue
+        start = c
+        while c < n and ink[c]:
+            c += 1
+        out.append((start, tuple(row[start:c] for row in rows)))
+    return out
+
+
+#: The device's words, each letter with its column on the device's screen
+DEVICE_WORDS = {
+    "READY!": device_letters(PENZ_READY[9:15], light=True),
+    "COUNT": device_letters(PENZ_COUNT[9:15]),
+    "BAD": device_letters(PENZ_BAD[4:12], light=True),
+    "GOOD!": device_letters(PENZ_GOOD[4:12], light=True),
+    "GREAT!": device_letters(PENZ_GREAT[4:12], light=True),
+    "EXCELLENT": device_letters(PENZ_EXCELLENT[5:11], light=True),
+}
+
+
+def device_glyph(glyph, colors, outline, block):
+    """One of the device's letters at 1x, in the banners' style
+    (minigame_banners.glyph_surface, for a letter of any height): a dot
+    *block* pixels, *colors* by its rows (top, middle, bottom), an *outline*
+    and a drop shadow; keyed on KEY. Blit at (x - OUTLINE, y - OUTLINE) for
+    its first dot at (x, y)."""
+    rows = len(glyph)
+    out = pygame.Surface((len(glyph[0]) * block + 2 * OUTLINE, rows * block + 2 * OUTLINE + 2))
+    out.fill(KEY)
+    cells = [(i, j) for j, row in enumerate(glyph) for i, c in enumerate(row) if c == "#"]
+    for i, j in cells:
+        out.fill(outline, (i * block, j * block + 2, block + 2 * OUTLINE, block + 2 * OUTLINE))
+    for i, j in cells:
+        out.fill(outline, (i * block, j * block, block + 2 * OUTLINE, block + 2 * OUTLINE))
+    top, mid, bottom = colors
+    edge = max(1, round(rows * 2 / 7))
+    for i, j in cells:
+        color = top if j < edge else (mid if j < rows - edge else bottom)
+        out.fill(color, (OUTLINE + i * block, OUTLINE + j * block, block, block))
+    return out
+
+
+def device_word(text):
+    """*text*'s letters on the device: ([(x in dots from the word's left, the
+    letter's rows)], the word's width and height in dots)."""
+    glyphs = DEVICE_WORDS[text]
+    first = glyphs[0][0]
+    width = glyphs[-1][0] + len(glyphs[-1][1][0]) - first
+    return [(col - first, glyph) for col, glyph in glyphs], width, len(glyphs[0][1])
+
+
 class CountMatchZ:
     """
     Count Match Z minigame - arrow-based counting with attribute-based scoring.
@@ -222,91 +470,73 @@ class CountMatchZ:
         self.ui_manager = ui_manager
         if self.ui_manager is None:
             raise ValueError("UIManager cannot be None")
-            
+
         self.pet = pet
         self.phase = "ready"  # ready, count
         self.press_counter = 0
         #: 1-3. Each step adds one slot and one to the count asked for.
         self.subtype = charge_subtype(pet)
         self.max_count = BASE_MAX_ARROWS + self.subtype - 1
-        
-        # Use the provided AnimatedSprite component
+
+        # The animated sprite the callers share (the screens are drawn here
+        # now; it is only stopped as a phase starts, as before)
         self.animated_sprite = animated_sprite
-        
+
         # Shake detection for mouse/touch fallback
         self.shake_detector = ShakeDetector()
-        
-        # Load arrow sprites from assets/ui/
-        sprite_scale_factor = runtime_globals.UI_SCALE
-        self._arrow_b_sprite = self.ui_manager.load_sprite_non_integer_scaling("assets/ReadyBW_ArrowB.png", sprite_scale_factor)
-        self._arrow_w_sprite = self.ui_manager.load_sprite_non_integer_scaling("assets/ReadyBW_ArrowW.png", sprite_scale_factor)
-        
-        # Calculate arrow positions
-        self._arrow_y = int(78 * runtime_globals.UI_SCALE)  # y=157 scaled
-        
+
+        #: Whether the screens draw their own scenery behind (the night):
+        #: the training sets it; a battle's charge draws only the panels, the
+        #: arrows and the hint over the battle's own background (owner,
+        #: 2026-11-08: the backgrounds are training only)
+        self.scenery = False
+        # The screens' clock, pictures and effects
+        self.view = CountScreen(seed=26, owner="z")
+        self._reset_effects()
+
         self.set_phase("ready")
 
     def get_target_arrow_count(self):
         """How many arrows the player has to fill."""
         return arrows_asked(self.pet)
 
-    def _calculate_arrow_positions(self, count):
-        """Calculate arrow positions from left to right based on max_count mode."""
-        if count <= 0:
-            return []
-            
-        arrow_width = self._arrow_b_sprite.get_width() if self._arrow_b_sprite else int(32 * runtime_globals.UI_SCALE)
-        
-        # Evenly spaced across however many slots this pet plays -- three,
-        # four or five, which is what `charge_subtype` decides.
-        padding = int(20 * runtime_globals.UI_SCALE)
-        available_width = runtime_globals.SCREEN_WIDTH - (2 * padding)
-        spacing = available_width // self.max_count
-        
-        # Start from left side with padding
-        start_x = padding + (spacing - arrow_width) // 2
-        
-        positions = []
-        for i in range(count):
-            x = start_x + (i * spacing)
-            positions.append((x, self._arrow_y))
-        
-        return positions
-
     def set_phase(self, phase):
-        """Set the current phase (ready or count)."""
+        """Set the current phase (ready or count). Entering READY again
+        while on it (the battle's alert asks every frame) changes nothing."""
+        if phase == "ready" and self.phase == "ready" and self.view.started is not None:
+            return
         self.phase = phase
-        if self.animated_sprite:
+        if phase in ("ready", "count") and self.animated_sprite:
             self.animated_sprite.stop()
-            
         if phase == "count":
             # Reset counter when starting count phase
             self.press_counter = 0
-            # Setup count mode in animated sprite - use BW count sprite
-            if self.animated_sprite:
-                self.animated_sprite.setup_countdown_count_bw()
-        elif phase == "ready":
-            # Setup ready mode in animated sprite - use BW ready sprite
-            if self.animated_sprite:
-                self.animated_sprite.setup_countdown_ready_bw()
+        if phase in ("ready", "count"):
+            self.view.restart()
+            self._reset_effects()
 
     def handle_event(self, event):
         """Handle input events for the minigame."""
         if not isinstance(event, tuple) or len(event) != 2:
             return False
-        
+
         event_type, event_data = event
-        
+
         if self.phase == "count" and event_type in ("Y", "SHAKE"):
             # Only count up to max_count
             if self.press_counter < self.max_count:
                 self.press_counter += 1
                 runtime_globals.game_sound.play("menu")
+                self._filled(self.press_counter - 1)
+            else:
+                self._over()
+            self.view.tap(event_data, GOLD[1])
             return True
         return False
 
     def update(self):
         """Update the minigame state each frame."""
+        self.view.advance(self._step)
         self.shake_detector.update()
         if self.phase != "count":
             return
@@ -329,34 +559,400 @@ class CountMatchZ:
         """The 0-3 this pet's arrow count is worth -- see `score_arrows`."""
         return score_arrows(self.press_counter, self.pet)
 
+    # ------------------------------------------------------------ effects
+    def _reset_effects(self):
+        self._pops = {}
+        self._hops = {}
+        self._kick = self._shiver = self._flash = self._rattle = 0
+        self._idle = 0
+        self._beats_seen = 0
+        self._go_burst = False
+        self.view.sparks = []
+
+    def _step(self):
+        self._pops = {i: n - 1 for i, n in self._pops.items() if n > 1}
+        self._hops = {i: n - 1 for i, n in self._hops.items() if n > 1}
+        self._kick = max(0, self._kick - 1)
+        self._shiver = max(0, self._shiver - 1)
+        self._flash = max(0, self._flash - 1)
+        self._rattle = max(0, self._rattle - 1)
+        self._idle += 1
+
+    def _filled(self, i):
+        """A new arrow: it pops in with a flash and sparks, the rail kicks
+        and a letter hops; the last one flashes the rail. None with the
+        flashy effects off (the arrow is simply lit)."""
+        self.view.advance(self._step)
+        self._idle = 0
+        if not flashy():
+            return
+        w, h = self.view.size()
+        self._pops[i] = POP
+        self._kick = KICK
+        self._rattle = RATTLE
+        self._idle = 0
+        self._hops[i % len("COUNT")] = HOP
+        slots = self._slots(w, h)
+        if i < len(slots):
+            x, y = slots[i]
+            self.view.burst(x + ARROW_W // 2, y + 4, 10, (WHITE, GOLD[0], GOLD[1], GOLD[2]), spread=2.2, rise=2.6)
+        if i + 1 >= self.max_count:
+            self._flash = FLASH
+
+    def _over(self):
+        """A shake past a full rail: it shivers (not with the flashy effects
+        off)."""
+        self.view.advance(self._step)
+        self._idle = 0
+        if not flashy():
+            return
+        w, h = self.view.size()
+        self._shiver = KICK + 1
+        self._rattle = RATTLE
+        self._idle = 0
+        x = w // 2 + self.view.rng.randint(-w // 3, w // 3)
+        self.view.burst(x, self._rail_top(h) + 2, 3, (WHITE, GOLD[0]), spread=1.4, rise=1.6)
+
+    # ------------------------------------------------------------ layout
+    @staticmethod
+    def _rail_top(h):
+        return h // 2 - (RAIL_H + PANEL_GAP + WORD_H) // 2 - 14
+
+    def _slots(self, w, h):
+        """Each slot's arrow, its top-left at 1x, centred on the rail."""
+        n = max(1, self.max_count)
+        x0 = w // 2 - (n * PITCH - 10) // 2
+        y = self._rail_top(h) + (RAIL_H - ARROW_H) // 2
+        return [(x0 + i * PITCH, y) for i in range(n)]
+
+    # ------------------------------------------------------------ pictures
+    def _arrow(self, kind):
+        """An arrow at 1x, keyed: 'lit' gold, 'bright' (the light running
+        along), 'flash' white, 'slot' an empty slot on the panel, 'mark' an
+        empty slot on the paper."""
+        view = self.view
+
+        def paint():
+            out = pygame.Surface((ARROW_W, ARROW_H))
+            out.fill(KEY)
+            cells = {(i, j) for j, row in enumerate(ARROW) for i, c in enumerate(row) if c == "#"}
+            rim = fill = None
+            if kind in ("slot", "mark"):
+                rim = (96, 70, 150) if kind == "slot" else PAPER[2]
+                fill = (26, 14, 50) if kind == "slot" else mix(PAPER[1], PAPER[2], 0.35)
+            for (i, j) in cells:
+                x, y = 1 + i * DOT, 1 + j * DOT
+                edge = WHITE if kind == "flash" else (rim if rim else ARROW_INK)
+                out.fill(edge, (x - 1, y - 1, DOT + 2, DOT + 2))
+            if kind == "flash":
+                return view.keyed(out)
+            hi, base, lo, deep = GOLD
+            if kind == "bright":
+                hi, base, lo = mix(hi, WHITE, 0.6), mix(base, WHITE, 0.55), mix(lo, WHITE, 0.4)
+            for (i, j) in cells:
+                x, y = 1 + i * DOT, 1 + j * DOT
+                if fill:
+                    out.fill(fill, (x, y, DOT, DOT))
+                    continue
+                tone = hi if j <= 1 else (base if j <= 3 else lo)
+                out.fill(tone, (x, y, DOT, DOT))
+                if (i, j - 1) not in cells:
+                    out.fill(mix(tone, WHITE, 0.5), (x, y, DOT, 1))
+                if (i + 1, j) not in cells and j >= 2:
+                    out.fill(lo if j <= 3 else deep, (x + DOT - 1, y, 1, DOT))
+                if j == len(ARROW) - 1:
+                    out.fill(deep, (x, y + DOT - 1, DOT, 1))
+            if not fill:
+                out.fill(WHITE, (2, 1 + 2 * DOT + 1, 3, 1))
+            return view.keyed(out)
+        return view.cached(("arrow", kind), paint)
+
+    def _panel(self, kind, height):
+        """A full-width panel at 1x: 'dark' (the device's black) or 'paper'
+        (its LCD; plain since 2026-11-11, its faint dot grid gone: owner,
+        "no checkered patterns anywhere")."""
+        view = self.view
+
+        def paint():
+            w, _h = view.size()
+            out = pygame.Surface((w + 1, height))
+            hi, base, lo, deep = PANEL if kind == "dark" else PAPER
+            half = max(1, height // 2)
+            for y in range(height):
+                if y < half:
+                    tone = mix(base, hi, 0.3 * (1 - y / half))
+                else:
+                    tone = mix(base, lo, 0.4 * (y - half) / half)
+                out.fill(tone, (0, y, w + 1, 1))
+            # Rims: a dark line, a lit line inside on top, a deep one under
+            out.fill(ARROW_INK, (0, 0, w + 1, 1))
+            out.fill(hi, (0, 1, w + 1, 1))
+            out.fill(deep, (0, height - 2, w + 1, 1))
+            out.fill(ARROW_INK, (0, height - 1, w + 1, 1))
+            return upscale(out, view.scale())
+        return view.cached(("panel", kind, height), paint)
+
+    def _word(self, text, colors):
+        """READY! or COUNT in the device's own letters at the screen's
+        scale: ([(picture, x)], width), x the letter's first dot from the
+        word's left at 1x (blit at x - OUTLINE)."""
+        view = self.view
+
+        def paint():
+            letters, width, _rows = device_word(text)
+            return ([(view.keyed(device_glyph(glyph, colors, ARROW_INK, WORD_BLOCK)), col * WORD_BLOCK)
+                     for col, glyph in letters], width * WORD_BLOCK)
+        return view.cached(("word", text, colors), paint)
+
+    def _draw_word(self, surface, text, colors, cx, y, offsets=None, lit=None):
+        """The device's word centred on *cx* (1x) with its top at *y*;
+        *offsets(i)* a letter's (dx, dy) (1x), or None to hide it; *lit*:
+        the letters (a set of indices) drawn lighter."""
+        s = self.view.scale()
+        letters, width = self._word(text, colors)
+        lit_letters = self._word(text, tuple(mix(c, WHITE, 0.7) for c in colors))[0] if lit else None
+        x0 = cx - width // 2
+        for i, (pic, x) in enumerate(letters):
+            dx, dy = (0, 0) if offsets is None else (offsets(i) or (None, None))
+            if dx is None:
+                continue
+            if lit and i in lit:
+                pic = lit_letters[i][0]
+            surface.blit(pic, ((x0 + x - OUTLINE + dx) * s, (y - OUTLINE + dy) * s))
+
+    # ------------------------------------------------------------ drawing
     def draw(self, surface):
-        """Draw the count match Z minigame components."""
+        """The phase's screen: READY! or COUNT."""
         if self.phase == "ready":
             self.draw_ready(surface)
-        else:
+        elif self.phase == "count":
             self.draw_count(surface)
 
+    def _draw_panels(self, surface, rail_kind, word_kind, slide=1.0, rail_dx=0, rail_dy=0):
+        """The backdrop, then the rail (sliding in from the left) and the
+        word panel (from the right). Returns the rail's top and the two
+        panels' x offsets (1x)."""
+        view = self.view
+        s = view.scale()
+        w, h = view.size()
+        if self.scenery:
+            surface.blit(view.backdrop("penz", NIGHT, NIGHT_STRIPES), (0, 0))
+        top = self._rail_top(h)
+        off = int((1 - slide) * SLIDE)
+        surface.blit(self._panel(rail_kind, RAIL_H), ((rail_dx - off) * s, (top + rail_dy) * s))
+        surface.blit(self._panel(word_kind, WORD_H), (off * s, (top + RAIL_H + PANEL_GAP) * s))
+        return top, -off, off
+
     def draw_ready(self, surface):
-        """Draw the ready phase with attribute-based arrows."""
-        # Draw animated sprite (ReadyBW)
-        if self.animated_sprite:
-            self.animated_sprite.draw(surface)
-        
-        # Draw target arrows (black arrows showing what to match)
-        if self._arrow_b_sprite:
-            target_count = self.get_target_arrow_count()
-            positions = self._calculate_arrow_positions(target_count)
-            for x, y in positions:
-                surface.blit(self._arrow_b_sprite, (x, y))
+        """READY!: the arrows asked for on the paper over READY! on the
+        black; they pop in, a light runs along them, each beep hops them,
+        GO flashes them."""
+        view = self.view
+        view.advance(self._step)
+        t = view.elapsed()
+        s = view.scale()
+        w, h = view.size()
+        beats = view.beats()
+        # Still (flashy effects off): the panels in place, the arrows asked
+        # for lit, the word standing
+        still = not flashy()
+        slide = 1.0 if still or t >= 0.25 else min(1.0, ease_back(t / 0.25))
+        top, rail_x, word_x = self._draw_panels(surface, "paper", "dark", slide)
+        passed = sum(1 for b in beats if t >= b)
+        go = bool(beats) and t >= beats[-1]
+        target = self.get_target_arrow_count()
+        slots = self._slots(w, h)
+        if passed > self._beats_seen:
+            # Each beep, the first included, hops the arrows asked for
+            self._beats_seen = passed
+            if not still:
+                self._rattle = RATTLE
+                for i in range(min(target, len(slots))):
+                    self._hops[i] = HOP
+            if go and not self._go_burst:
+                self._go_burst = True
+                if not still:
+                    self._flash = FLASH
+        run = (view.tick // 3) % (target + 4)
+        since_go = t - beats[-1] if go else -1.0
+        for i, (x, y) in enumerate(slots):
+            start = 0.05 * i                     # popping in from the first beep
+            if i >= target or (t < start and not still):
+                surface.blit(self._arrow("mark"), ((x + rail_x) * s, y * s))
+                continue
+            if still:
+                surface.blit(self._arrow("lit"), (x * s, y * s))
+                continue
+            age = t - start
+            dy = int(-8 * (1 - ease_back(age / 0.2)))
+            if i in self._hops:
+                dy -= 3 if self._hops[i] > HOP // 2 else 1
+            # GO: white once (0.1 s), then bright and lit in turn, 0.2 s
+            # each (flash safety)
+            if age < 0.07 or 0 <= since_go < 0.1:
+                kind = "flash"
+            elif go:
+                kind = "bright" if (view.tick // 6) % 2 == 0 else "lit"
+            elif run == i:
+                kind = "bright"
+            else:
+                kind = "lit"
+            surface.blit(self._arrow(kind), ((x + rail_x) * s, (y + dy) * s))
+        if self._flash and not still:
+            surface.fill(WHITE, (0, top * s, runtime_globals.SCREEN_WIDTH, 2 * s))
+            surface.fill(WHITE, (0, (top + RAIL_H + PANEL_GAP + WORD_H - 2) * s, runtime_globals.SCREEN_WIDTH, 2 * s))
+        jolt = any(0 <= t - b < 0.08 for b in beats[1:])
+        letter_y = top + RAIL_H + PANEL_GAP + WORD_TOP
+
+        def offsets(i):
+            start = 0.03 * i                     # from the first beep, landed by 0.32 s
+            if t < start:
+                return None
+            dy = int(-26 * (1 - ease_back((t - start) / 0.17)))
+            return (word_x, dy - (2 if jolt else 0))
+        self._draw_word(surface, "READY!", READY_LETTERS, w // 2, letter_y,
+                        offsets=None if still else offsets,
+                        lit=set(range(6)) if go and not still and (view.tick // 6) % 2 == 0 else None)
+        view.draw_hint(surface, w // 2, h - 66, GOLD[1], self._rattle, False, word_color=GOLD[0], body=HINT_BODY)
+        view.draw_sparks(surface)
+        if go:
+            # GO's stars, every minigame's the same (minigame_banners.go_burst)
+            from ui.components.minigame_banners import go_burst
+            go_burst(surface, t - beats[-1], GOLD[0], s, w // 2, letter_y + WORD_ROWS * WORD_BLOCK // 2)
 
     def draw_count(self, surface):
-        """Draw the count phase with player's shake arrows."""
-        # Draw animated sprite (CountBW)
-        if self.animated_sprite:
-            self.animated_sprite.draw(surface)
-        
-        # Draw white arrows for shakes made
-        if self._arrow_w_sprite:
-            positions = self._calculate_arrow_positions(self.press_counter)
-            for x, y in positions:
-                surface.blit(self._arrow_w_sprite, (x, y))
+        """COUNT: the slots on the black over COUNT on the paper; each shake
+        lights the next arrow."""
+        view = self.view
+        view.advance(self._step)
+        t = view.elapsed()
+        s = view.scale()
+        w, h = view.size()
+        # Still (flashy effects off): the rail in place, the filled arrows lit
+        still = not flashy()
+        rail_dy = 1 if self._kick > 1 and not still else 0
+        rail_dx = (1 if view.tick % 2 else -1) if self._shiver and not still else 0
+        top, _rail_x, _word_x = self._draw_panels(surface, "dark", "paper", 1.0, rail_dx, rail_dy)
+        slots = self._slots(w, h)
+        filled = min(self.press_counter, len(slots))
+        full = filled >= len(slots)
+        # The light runs along the lit arrows now and then (all the time, and
+        # faster, once the rail is full)
+        cycle = (view.tick // 2) % (filled + 3) if full else (view.tick // 3) % (filled + 30)
+        for i, (x, y) in enumerate(slots):
+            x += rail_dx
+            y += rail_dy
+            if i >= filled:
+                surface.blit(self._arrow("slot"), (x * s, y * s))
+                continue
+            pop = 0 if still else self._pops.get(i, 0)
+            dy = -3 if pop > POP - 2 else (-1 if pop > 2 else 0)
+            if still:
+                kind = "lit"
+            elif pop > POP - 2:
+                kind = "flash"
+            elif cycle == i or self._flash:          # the rail full: all bright once (0.1 s)
+                kind = "bright"
+            else:
+                kind = "lit"
+            surface.blit(self._arrow(kind), (x * s, (y + dy) * s))
+        if self._flash and not still:
+            surface.fill(WHITE, (0, (top + rail_dy) * s, runtime_globals.SCREEN_WIDTH, 2 * s))
+        letter_y = top + RAIL_H + PANEL_GAP + WORD_TOP
+        hops = self._hops
+
+        def offsets(i):
+            start = 0.03 * i
+            if t < start:
+                return None
+            dy = int(-18 * (1 - ease_back((t - start) / 0.18)))
+            if i in hops:
+                dy -= 4 if hops[i] > HOP // 2 else 2
+            return (0, dy)
+        self._draw_word(surface, "COUNT", COUNT_LETTERS, w // 2, letter_y,
+                        offsets=None if still else offsets)
+        screen = GOLD[1] if filled else (60, 40, 96)
+        view.draw_hint(surface, w // 2, h - 66, screen, self._rattle, self._idle > IDLE_STEPS,
+                       word_color=GOLD[0], body=HINT_BODY)
+        view.draw_sparks(surface)
+        view.draw_rings(surface)
+
+
+# ====================================================================== the attacks' scenery
+#: The dusk over Count Match Z's attacks: the night violet of its screens at
+#: the top, the glow at the horizon
+DUSK = ((30, 18, 66), (118, 66, 140), (246, 176, 140))
+
+
+def _dusk(y, horizon):
+    top, mid, low = DUSK
+    k = y / max(1, horizon)
+    return mix(top, mid, k / 0.6) if k < 0.6 else mix(mid, low, (k - 0.6) / 0.4)
+
+
+def paint_z_scene(out, w, h):
+    """Count Match Z's scenery under the training's attacks, in the
+    Pendulum Z's spirit (its skies and the crest in them): the night violet
+    of its screens turning to a dusk glow at the horizon, faint stars, a
+    great eight-spoked crest faint in the sky, banks of cloud low down, and
+    violet hills with the arrows' gold along their crests. 1x, painted once."""
+    rng = random.Random(26)
+    horizon = h - 56
+    for y in range(h):
+        out.fill(_dusk(min(y, horizon - 1), horizon), (0, y, w, 1))
+    for _ in range(w // 5):                                     # stars
+        x, y = rng.randrange(w), rng.randrange(0, int(horizon * 0.5))
+        out.fill(mix(PAPER[0], _dusk(y, horizon), 0.25 + y / horizon), (x, y, 1, 1))
+    for _ in range(4):
+        x, y = rng.randrange(8, w - 8), rng.randrange(6, int(horizon * 0.35))
+        star = mix(PAPER[0], _dusk(y, horizon), 0.2)
+        out.fill(star, (x - 1, y, 3, 1))
+        out.fill(star, (x, y - 1, 1, 3))
+    # The crest: a wheel of eight curved spokes, just lighter than the sky
+    cx, cy, r = int(w * 0.30), int(h * 0.30), 40
+    tone = mix(_dusk(cy, horizon), PAPER[0], 0.13)
+    pygame.draw.circle(out, tone, (cx, cy), r, 2)
+    pygame.draw.circle(out, tone, (cx, cy), r - 9, 1)
+    pygame.draw.circle(out, tone, (cx, cy), 8, 2)
+    for k in range(8):
+        a = k * math.pi / 4
+        points = [(cx + math.cos(a + 0.35 * f) * (10 + f * (r - 12)), cy + math.sin(a + 0.35 * f) * (10 + f * (r - 12)))
+                  for f in (0, 0.25, 0.5, 0.75, 1)]
+        pygame.draw.lines(out, tone, False, points, 2)
+    # Banks of cloud low over the horizon
+    for _ in range(w // 18):
+        x, y = rng.randrange(-20, w), rng.randrange(horizon - 40, horizon - 6)
+        bw, bh = rng.randint(30, 70), rng.randint(5, 9)
+        base = mix(_dusk(y, horizon), DUSK[2], 0.35)
+        pygame.draw.ellipse(out, mix(base, DUSK[1], 0.3), (x, y + 2, bw, bh))
+        pygame.draw.ellipse(out, base, (x, y, bw, bh))
+        pygame.draw.ellipse(out, mix(base, WHITE, 0.3), (x + bw // 6, y, bw * 2 // 3, 2))
+    # Far hills in the haze, near ones with the arrows' gold on their crests
+    paint_ridge(out, rng, w, h, horizon + 10, horizon - 10, (26, 46),
+                ((150, 96, 150), (132, 82, 140), (112, 66, 128), (70, 40, 100)))
+    paint_ridge(out, rng, w, h, horizon + 30, horizon + 12, (34, 64),
+                (mix(GOLD[1], (60, 34, 90), 0.35), mix(GOLD[2], (60, 34, 90), 0.55), (88, 50, 104), (24, 12, 44)),
+                fill=(60, 34, 90))
+
+
+def streak_picture(width, height, y):
+    """A long flat cloud of the dusk at 1x, keyed on KEY, for the sky's row
+    *y*: its shade under, its body, a light along its top."""
+    base = mix(_dusk(y, 184), DUSK[2], 0.4)
+    out = pygame.Surface((width, height + 3))
+    out.fill(KEY)
+    pygame.draw.ellipse(out, mix(base, DUSK[1], 0.35), (0, 2, width, height))
+    pygame.draw.ellipse(out, base, (0, 0, width, height))
+    pygame.draw.ellipse(out, mix(base, WHITE, 0.3), (width // 6, 0, width * 2 // 3, 2))
+    pygame.draw.ellipse(out, base, (width // 5, height // 2, width * 3 // 5, height // 2))
+    return out
+
+
+def z_scenery():
+    """Count Match Z's attack scenery (Training.make_backdrop): long flat
+    clouds drifting across the dusk."""
+    return Scenery("z_scene", paint_z_scene, (
+        (lambda: streak_picture(58, 7, 96), 96, 0.2, -3.0),
+        (lambda: streak_picture(40, 6, 120), 120, 0.7, -1.8),
+        (lambda: streak_picture(30, 5, 70), 70, 0.45, -2.4),
+    ))

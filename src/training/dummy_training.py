@@ -1,28 +1,52 @@
 #=====================================================================
-# DummyTraining (Simple Strength Bar Training)
+# DummyTraining (the Ver.20th's Dummy: the strength bar and the wall)
 #=====================================================================
 
-import random
 import pygame
 
 from core import runtime_globals
-from models.animation import PetFrame
+from training.dm20_wall import WallAttack
 from training.training import Training
 from ui.ui_manager import UIManager
 from battle import combat_constants
-import core.constants as constants
-from models.game_module import sprite_load
-from utils.pygame_utils import blit_with_cache
 from ui.minigames.dummy_charge import DummyCharge
-from utils.scene_utils import change_scene
 
-class DummyTraining(Training):
+
+class DummyTraining(WallAttack, Training):
     """
-    Dummy training mode where players build up strength by holding a bar.
+    The Dummy: the Ver.20th's training with one Digimon (owner, 2026-11-10:
+    "we want to finally add the proper minigames to their respective
+    owners"; until then it was a mix of the DMC's and the Ver.20th's, the
+    first minigame the game ever had).
+
+    READY, then the strength bar (ui.minigames.dummy_charge: fourteen
+    presses, the device's seven arrows of two), then the device's attack
+    (training.dm20_wall): the Digimon throws the first attack of the pattern
+    the bar chose, and on the wall's screen all five come in and hit it. The
+    pattern is the Ver.20th's own for that many presses, measured on the
+    device (battle_utils.get_dm20_single_battle_attack_pattern). What is left
+    of the wall is the result: standing (10 presses or fewer: a loss),
+    broken (11-12: GOOD), rubble (13: GREAT, 14: EXCELLENT).
     """
+
+    #: Its own READY and results: ours, the Dummy has no words on the device
+    BANNERS = "dm20_oem"
+    BACKDROP_PHASES = ("charge", "wait_attack", "attack_move", "impact", "result")
+
+    def make_backdrop(self):
+        """Its own background (training only): the DM20's Ver.1 background,
+        its grassland, in pixels (training.dm20_dmgz_backdrops)."""
+        stage = self.__dict__.get("_stage")
+        if stage is None:
+            from training.dm20_dmgz_backdrops import Grassland
+            stage = self._stage = Grassland().prepare()
+        return stage
 
     def __init__(self, ui_manager: UIManager) -> None:
         super().__init__(ui_manager)
+        # Its background painted now, with the rest of the loading, not on
+        # the play's first frame (a Pi takes a moment)
+        self.make_backdrop()
         # Delegate charge/attack logic to the DummyCharge minigame
         self.minigame = DummyCharge(ui_manager)
         # expose commonly accessed fields for compatibility
@@ -31,18 +55,6 @@ class DummyTraining(Training):
         self.bar_timer = 0
         self.attack_phase = 1
         self.flash_frame = 0
-
-        # Restore attack/result assets/positions (training-specific)
-        SPRITE_SETS = [
-            (constants.BAG1_PATH, constants.BAG2_PATH),
-            (constants.ROCK1_PATH, constants.ROCK2_PATH),
-            (constants.TREE1_PATH, constants.TREE2_PATH),
-            (constants.BRICK1_PATH, constants.BRICK2_PATH),
-        ]
-
-        selected_sprites = random.choice(SPRITE_SETS)
-        self.bag1 = sprite_load(selected_sprites[0], size=(60 * runtime_globals.UI_SCALE, 120 * runtime_globals.UI_SCALE))
-        self.bag2 = sprite_load(selected_sprites[1], size=(60 * runtime_globals.UI_SCALE, 120 * runtime_globals.UI_SCALE))
         self.attack_positions = []
 
     def update_charge_phase(self):
@@ -55,50 +67,6 @@ class DummyTraining(Training):
             self.phase = "wait_attack"
             self.frame_counter = 0
             self.prepare_attacks()
-
-    def move_attacks(self):
-        """Handles the attack movement towards the bag."""
-        now = pygame.time.get_ticks()
-        if not hasattr(self, '_last_atk_tick'):
-            self._last_atk_tick = now
-        dt_ms = min(100, max(1, now - self._last_atk_tick))
-        self._last_atk_tick = now
-        speed = combat_constants.ATTACK_SPEED * 30 * dt_ms / 1000
-
-        finished = False
-        new_positions = []
-
-        if self.attack_phase == 1:
-            for sprite, (x, y) in self.attack_positions:
-                x -= speed
-                if x <= 0:
-                    finished = True
-                new_positions.append((sprite, (x, y)))
-
-            if finished:
-                new_positions = []
-                self.attack_phase = 2
-                for sprite, (x, y) in self.attack_positions:
-                    x += runtime_globals.SCREEN_WIDTH
-                    new_positions.append((sprite, (x, y)))
-
-            self.attack_positions = new_positions
-
-        elif self.attack_phase == 2:
-            bag_x = 50 * runtime_globals.UI_SCALE
-            for sprite, (x, y) in self.attack_positions:
-                x -= speed
-
-                if x <= bag_x + (48 * runtime_globals.UI_SCALE):
-                    finished = True
-                new_positions.append((sprite, (x, y)))
-
-            if finished:
-                runtime_globals.game_sound.play("attack_hit")
-                self.phase = "impact"
-                self.flash_frame = 0
-
-            self.attack_positions = new_positions
 
     def check_victory(self):
         """Apply training results and return to game."""
@@ -113,110 +81,43 @@ class DummyTraining(Training):
         if self.strength == 14:
             for pet in self.pets:
                 pet.award_trophies(1)
-            runtime_globals.game_console.log(f"[TROPHY] Dummy training perfect score achieved! Trophy awarded.")
+            runtime_globals.game_console.log("[TROPHY] Dummy training perfect score achieved! Trophy awarded.")
 
     def draw_charge(self, surface):
-        
         self.minigame.draw(surface)
         self.draw_pets(surface)
 
     def handle_event(self, event):
-        """Forward input events to the bar component."""
-        event_type, event_data = event
-
-        if self.phase == "alert":
-            return
-        
-        if self.phase == "charge" and self.minigame.handle_event(event):
-            return
-        
-        if event_type in ("START", "B") and self.phase == "charge":
-            runtime_globals.game_sound.play("cancel")
-            change_scene("game")
-        elif event_type in ("B") and self.phase != "result":
-            runtime_globals.game_sound.play("cancel")
-            self.animated_sprite.stop()
-            self.phase = "result"
-
-    def draw_attack_move(self, surface):
-        if self._wave_in_prep:
-            # Pre-shot animation runs through the base draw_pets prep path; the
-            # projectile hasn't fired yet so don't render it.
-            self.draw_pets(surface)
-            return
-
-        if self.attack_phase == 1:
-            if self.frame_counter < int(10 * (constants.FRAME_RATE / 30)):
-                self.draw_pets(surface, PetFrame.ATK2)
-            else:
-                self.draw_pets(surface, PetFrame.ATK1)
-        else:
-            blit_with_cache(surface, self.bag1, (int(50 * runtime_globals.UI_SCALE), runtime_globals.SCREEN_HEIGHT // 2 - self.bag1.get_height() // 2))
-
-        for sprite, (x, y) in self.attack_positions:
-            blit_with_cache(surface, sprite, (int(x), int(y)))
+        """The play's presses go to the bar (A and B: Training.handle_input)."""
+        if self.phase == "charge":
+            self.minigame.handle_event(event)
 
     def draw_result(self, surface):
         self.strength = self.minigame.strength
 
-        result_img = None
-        if 10 <= self.strength < 14:
-            result_img = self.bag2
-        elif self.strength < 10:
-            result_img = self.bag1
-
-        
-        if self.frame_counter < 30:
-            if result_img:
-                x = int(50 * runtime_globals.UI_SCALE)
-                y = runtime_globals.SCREEN_HEIGHT // 2 - result_img.get_height() // 2
-                blit_with_cache(surface, result_img, (x, y))
+        if self.wall_outcome_showing():
+            self.draw_wall_outcome(surface)
         else:
-            # Use AnimatedSprite component with predefined result animations
-            if not self.animated_sprite.is_animation_playing():
-                # The banner of the grade the training pays: 10 or less is a
-                # loss (BAD), 11-12 GOOD, 13 GREAT, 14 EXCELLENT. It used to
-                # read the bar on its own bands (10-13 GREAT).
+            # The banner of the grade the training pays: 10 or less is a
+            # loss (BAD), 11-12 GOOD, 13 GREAT, 14 EXCELLENT. Played once (it
+            # started again when it ended before the result did).
+            if not getattr(self, "_banner_started", False):
+                self._banner_started = True
                 self.play_grade_banner(self.get_attack_count())
-            
-            # Draw the animated sprite
-            self.animated_sprite.draw(surface)
+            if self.animated_sprite.is_animation_playing():
+                self.animated_sprite.draw(surface)
 
             # Trophy notification on max (draw on top of animated sprite)
             if self.strength >= 14:
                 self.draw_trophy_notification(surface)
 
     def prepare_attacks(self):
-        attack_count = self.get_attack_count()
-        targets = self.pets
-        total_pets = len(targets)
-        if total_pets == 0:
-            return
-
-        available_height = runtime_globals.SCREEN_HEIGHT
-        spacing = min(available_height // total_pets, int(48 * runtime_globals.UI_SCALE) + int(20 * runtime_globals.UI_SCALE))
-        start_y = (runtime_globals.SCREEN_HEIGHT - (spacing * total_pets)) // 2
-
-        s = runtime_globals.UI_SCALE
-        for i, pet in enumerate(targets):
-            # Use atk_alt for stronger attacks when available
-            if attack_count >= 2 and getattr(pet, "atk_alt", 0) > 0:
-                atk_sprite = self.get_attack_sprite(pet, pet.atk_alt)
-            else:
-                atk_sprite = self.get_attack_sprite(pet, pet.atk_main)
-            x = runtime_globals.SCREEN_WIDTH - int(48 * s) - int(70 * s)
-            y = start_y + i * spacing
-            center_y = y + atk_sprite.get_height() // 2
-
-            if attack_count == 1:
-                self.attack_positions.append((atk_sprite, (x, y)))
-            elif attack_count == 2:
-                offsets = [(0, 0), (int(20 * s), int(10 * s))]
-                combined = self._combine_sprites(atk_sprite, offsets)
-                self.attack_positions.append((combined, (x, y)))
-            elif attack_count == 3:
-                scaled_sprite = pygame.transform.scale2x(atk_sprite)
-                self.attack_positions.append((scaled_sprite, (x, center_y - scaled_sprite.get_height() // 2)))
+        """The Ver.20th's five attacks for the bar's presses, and the wall
+        they leave for its grade (WallAttack.prepare_wall_attack)."""
+        from battle.sim.battle_utils import get_dm20_single_battle_attack_pattern
+        self.strength = self.minigame.strength
+        self.prepare_wall_attack(get_dm20_single_battle_attack_pattern(self.strength),
+                                 self.get_attack_count())
 
     def get_attack_count(self):
         """Returns the number of attacks based on strength."""

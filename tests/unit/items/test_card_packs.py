@@ -93,11 +93,11 @@ class CapAndTrainingTests(Fixture):
         runtime_globals.game_modules["Other"] = other
         pets = [SimpleNamespace(module="Test"), SimpleNamespace(module="Test"),
                 SimpleNamespace(module="Other"), SimpleNamespace(module="NoCurrency")]
-        notes = currency_utils.pay_training([
-            (pets[0], True, 1), (pets[1], True, 3), (pets[2], False, 3), (pets[3], True, 3)])
+        paid = currency_utils.pay_earnings(currency_utils.training_earnings([
+            (pets[0], True, 1), (pets[1], True, 3), (pets[2], False, 3), (pets[3], True, 3)]))
         self.assertEqual(currency_utils.get_balance("Test", "Fight Money"), 50, "Excellent, once")
         self.assertEqual(currency_utils.get_balance("Other", "Coins"), 1, "a failed pet is Bad")
-        self.assertEqual(notes, ["+50P", "+1 Coins"])
+        self.assertEqual(paid, [("Test", "Fight Money", 50), ("Other", "Coins", 1)])
 
 
 class PackTests(Fixture):
@@ -145,8 +145,10 @@ class PrizeTests(Fixture):
         base.update(fields)
         return GameEnemy(**base)
 
-    def encounter(self, enemies):
+    def encounter(self, enemies, prizes=()):
+        """A won battle of a round paying *prizes* (battle.json journeys)."""
         from battle.battle_encounter import BattleEncounter
+        from models import journey as J
         encounter = BattleEncounter.__new__(BattleEncounter)
         pet = SimpleNamespace(level=1, stage=3, add_experience=mock.Mock(), finish_battle=mock.Mock())
         encounter.pvp_mode = False
@@ -161,46 +163,45 @@ class PrizeTests(Fixture):
         encounter.boss, encounter.round, encounter.area = False, 1, 1
         encounter.is_special_encounter = False
         encounter.frame_counter = 0
+        encounter.journey = J.Journey(id="adventure", name="Adventure", module=self.module.name,
+                                      sequential_rounds=True,
+                                      areas=[J.Area(area=1, rounds=[J.Round(round=1, prizes=list(prizes))])])
         return encounter
 
     def test_a_pack_prize_opens(self):
-        won = self.encounter([self.enemy(prize_card_pack="p1")])
+        from models.journey import Prize
+        won = self.encounter([self.enemy()], [Prize("card_pack", "p1")])
         won.process_battle_results()
         self.assertEqual(won.prize_pack["name"], "Starter Pack")
         self.assertIsNone(won.prize_item)
         self.assertTrue(won._has_result_rewards())
 
     def test_the_chance_is_rolled_for_items_and_packs(self):
-        enemies = [self.enemy(prize="Meat", prize_chance=30), self.enemy(prize_card_pack="p1",
-                                                                          prize_chance=30)]
+        from models.journey import Prize
+        prizes = [Prize("item", "Meat", chance=30), Prize("card_pack", "p1", chance=30)]
         with mock.patch("battle.battle_encounter.random.random", return_value=0.5), \
                 mock.patch("utils.inventory_utils.add_to_inventory") as added:
-            missed = self.encounter(enemies)
+            missed = self.encounter([self.enemy()], prizes)
             missed.process_battle_results()
         self.assertIsNone(missed.prize_item)
         self.assertIsNone(missed.prize_pack)
         added.assert_not_called()
         with mock.patch("battle.battle_encounter.random.random", return_value=0.29), \
-                mock.patch("battle.battle_encounter.random.choice", side_effect=lambda seq: seq[0]), \
                 mock.patch("battle.battle_encounter.inventory_utils.add_to_inventory") as added:
-            hit = self.encounter(enemies)
+            hit = self.encounter([self.enemy()], prizes)
             hit.process_battle_results()
         self.assertEqual(hit.prize_item.name, "Meat")
         added.assert_called_once_with("meat", 1)
 
-    def test_one_prize_is_drawn_from_all_the_enemies(self):
-        enemies = [self.enemy(prize="Meat"), self.enemy(prize_card_pack="p1"), self.enemy()]
-        seen = []
-
-        def choose(seq):
-            seen.append([kind for _e, kind, _v in seq])
-            return seq[-1]
-        with mock.patch("battle.battle_encounter.random.choice", side_effect=choose):
-            won = self.encounter(enemies)
+    def test_every_prize_is_rolled_on_its_own(self):
+        """Several can drop (owner, 2026-10-27): the item and the pack both."""
+        from models.journey import Prize
+        won = self.encounter([self.enemy(), self.enemy()], [Prize("item", "Meat"), Prize("card_pack", "p1")])
+        with mock.patch("battle.battle_encounter.inventory_utils.add_to_inventory") as added:
             won.process_battle_results()
-        self.assertEqual(seen[0], ["item", "card_pack"])
+        self.assertEqual(won.prize_item.name, "Meat")
         self.assertIsNotNone(won.prize_pack)
-        self.assertIsNone(won.prize_item, "only the drawn prize is given")
+        added.assert_called_once_with("meat", 1)
 
 
 if __name__ == "__main__":

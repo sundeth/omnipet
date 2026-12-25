@@ -32,6 +32,7 @@ import sys
 from core import pet_stats
 from battle.sim.global_battle_simulator import GlobalBattleSimulator
 from battle.sim.models import Digimon
+from utils.module_names import all_digimon_names, all_module_names, current_module_name
 
 #: Bumped when the request/response contract with Omninet changes.
 ENGINE_VERSION = 1
@@ -61,10 +62,6 @@ _ATTRIBUTE_ALIASES = {
     "vi": "Vi", "virus": "Vi",
     "": "", "fr": "", "free": "", "none": "",
 }
-
-#: Care-status fields an upload may carry, and nothing else.
-STATUS_FIELDS = ("level", "strength", "hunger", "weight", "effort",
-                 "traited", "shook", "vital_values", "sick")
 
 #: Effort is a training count; nothing reads past a few full meters.
 MAX_EFFORT = 99
@@ -214,13 +211,19 @@ def build_entry(catalog, upload):
     """
     if not isinstance(upload, dict):
         raise ArenaError("bad_upload", "Each pet must be an object")
-    module_name = str(upload.get("module_name") or upload.get("module") or "")
+    # An older client says a module's old name, and a runtime not yet updated
+    # may still hold it under that name.
+    names = all_module_names(str(upload.get("module_name") or upload.get("module") or ""))
+    module_name = next((n for n in names if catalog.module(n) is not None), names[0])
     module = catalog.module(module_name)
     if module is None:
         raise ArenaError("module_unavailable",
                          "%s is not available in this arena season" % (module_name or "?"))
-    name = str(upload.get("name") or "")
     version = _int(upload.get("pet_version", upload.get("version")), None)
+    # A Digimon its module renamed (module_names.RENAMED_DIGIMON): an older
+    # client says the old name, a runtime not yet updated holds it.
+    names = all_digimon_names(module_name, str(upload.get("name") or ""))
+    name = next((n for n in names if (n, version) in module["monsters"]), names[0])
     monster = module["monsters"].get((name, version))
     if monster is None:
         raise ArenaError("unknown_digimon",
@@ -322,7 +325,7 @@ def restriction_error(entry, restrictions):
         if entry["attribute"] not in allowed:
             return "%s is not allowed this season" % ATTRIBUTE_NAMES[entry["attribute"]]
     modules = restrictions.get("allowed_modules")
-    if modules and entry["module"] not in set(modules):
+    if modules and current_module_name(entry["module"]) not in {current_module_name(m) for m in modules}:
         return "%s is not allowed this season" % entry["module"]
     return None
 

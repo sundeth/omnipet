@@ -105,30 +105,33 @@ class ShuffleTests(unittest.TestCase):
         self.assertEqual(played, ["ic_shuffle"], "the device opens silently, then its tune")
 
     def test_the_screens_fill_the_screen_with_their_sounds(self):
-        """SHUFFLE to the iC's tune and SELECT! to the READY sound, each its
-        two frames taking turns full screen, as the game's other two-frame
-        animations are shown."""
+        """SHUFFLE to the iC's tune and SELECT! to the READY sound, full
+        screen: the iC banner set's own (ui/banners/ic.py, UI rework
+        2026-11-08; before, the two frames of each taking turns)."""
         surface = pygame.Surface((240, 240))
         surface.fill((1, 2, 3))
         self.places.append(0)
         self.until(step="title")
         self.assertTrue(self.game.animated_sprite.is_animation_playing())
-        self.assertEqual(len(self.game.animated_sprite.sprites), 2)
+        self.assertIsNotNone(getattr(self.game.animated_sprite, "_banner", None), "the set's own SHUFFLE")
         self.game.draw(surface)
         corner = tuple(surface.get_at((1, 1)))[:3]
         self.assertEqual(corner, (0xe7, 0xec, 0xff), "the paper fills the screen")
         self.until(step="hop")
         self.assertFalse(self.game.animated_sprite.is_animation_playing())
         self.until(step="select")
-        self.sound.play.assert_called_with("training_ready")
+        # SELECT! sounds the iC's own READY, and START's tone as it ends
+        # (2.mp4; owner, 2026-11-11: it played the game's READY)
+        self.sound.play.assert_called_with("ic20_ready")
         self.assertTrue(self.game.animated_sprite.is_animation_playing())
         self.until(step="choose")
+        self.sound.play.assert_called_with("ic20_start")
         self.assertFalse(self.game.animated_sprite.is_animation_playing())
 
     def test_the_screens_are_opaque(self):
         from PIL import Image
-        for name in ("ShuffleTitle1", "ShuffleTitle2", "ShuffleSelect1", "ShuffleSelect2"):
-            image = Image.open(os.path.join(REPO_ROOT, "assets", "ui", f"Combat_{name}_1.png")).convert("RGBA")
+        for name in ("shuffle_title1", "shuffle_title2", "shuffle_select1", "shuffle_select2"):
+            image = Image.open(os.path.join(REPO_ROOT, "assets", "ui", "combat", f"{name}.png")).convert("RGBA")
             self.assertEqual(image.size, (240, 240), name)
             self.assertEqual(image.getextrema()[3], (255, 255), name)
 
@@ -246,8 +249,8 @@ class ShuffleTests(unittest.TestCase):
     def test_b_leaves_mid_game(self):
         self.places.append(0)
         self.until(step="hop")
-        self.game.handle_event(("B", None))
-        self.assertEqual(runtime_globals.game_state, "game")
+        self.game.handle_input(("B", None))
+        self.assertEqual(self.game.phase, "exit", "back to the training menu")
 
     def test_every_screen_draws(self):
         surface = pygame.Surface((240, 240))

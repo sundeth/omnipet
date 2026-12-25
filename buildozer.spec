@@ -3,8 +3,8 @@
 title = Omnipet VPet Simulator
 package.name = omnipet
 package.domain = org.omnipet
-icon.filename = assets/icon.png
-presplash.filename = assets/presplash.png
+icon.filename = assets/brand/icon.png
+presplash.filename = assets/brand/presplash.png
 
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt,ttf,wav,mp3,ogg,zip
@@ -16,7 +16,7 @@ source.include_patterns = assets/**, src/**, *.py, *.json, *.txt, *.zip
 source.exclude_dirs = tests,tmp,bin,build,utilities,Documentation,logs,Module Editor,Release,__pycache__,python-for-android
 source.exclude_patterns = license,images/*/*.jpg,*.spec,*.bat,*.sh,*.ps1,*.md,*.log
 
-version = 1.0.0
+version = 1.1.0
 
 # ❗ Python 3.10 build target (3.11 has breaking changes with pygame)
 # paho-mqtt is the WiFiCom transport (src/wificom/transport.py). Pure Python,

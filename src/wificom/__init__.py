@@ -16,9 +16,6 @@ This package is upstream wificom-lib, vendored. Layout:
 
     import_secrets.py   vendored verbatim   credentials
     mqtt.py             vendored verbatim   topics, callbacks, RTB state
-    punchbag.py         vendored verbatim   the DigiROM tree
-    realtime.py         vendored, 2 lines   real-time battle state machines
-    settings.py         vendored verbatim   stored settings
     version.py          ported              version info sent to the server
     transport.py        Omnipet             paho-mqtt in place of wifi_picow
     dmcomm_shim.py      Omnipet             stands in for dmcomm-python
@@ -31,6 +28,10 @@ Upstream's own imports (`from wificom import mqtt`) resolve unchanged,
 because `main.py` puts `src/` on `sys.path` and this package sits there under
 its upstream name. Upstream's digiroms.txt (canned DigiROMs; the game does not
 read it) is kept as test data in `tests/support/data/digiroms.txt`.
+Upstream's punchbag.py (the DigiROM tree), realtime.py (real-time battle
+state machines) and settings.py (stored settings) were vendored too, but
+nothing here imported them; they were removed on 2026-12-01 and remain in
+the verbatim upstream tree.
 
 utilities/wificom/UPSTREAM.md records the revision, what each upstream file became and why, and
 how to re-sync. The verbatim upstream tree is kept at

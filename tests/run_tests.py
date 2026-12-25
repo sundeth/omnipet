@@ -31,6 +31,7 @@ LEGACY = os.path.join(ROOT, "utilities", "claude", "tests")
 SCRIPT_TESTS = ("test_battle_protocols.py",)
 SUMMARY = re.compile(r"(\d+) (passed|failed|error|errors|skipped|xfailed|xpassed)")
 ENV = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", PYTHONIOENCODING="utf-8")
+ENV.setdefault("OMNIPET_PRESS_WAIT", "0")          # tests press and look at once (tests/conftest.py)
 
 
 def discover():

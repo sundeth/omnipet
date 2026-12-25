@@ -132,8 +132,10 @@ class XrosView:
         if not isinstance(event, tuple) or len(event) != 2:
             return False
 
-        # Input is blocked while the transformation plays.
+        # While the transformation plays, A, B, START, a click or a tap skip
+        # it (to the reveal, then to the end); nothing else gets through.
         if self.animation:
+            self.animation.handle_event(event)
             return True
 
         if not self.selector:
@@ -143,7 +145,7 @@ class XrosView:
         if event_type == "B":
             # Nothing has been applied yet, so backing out needs no revert.
             runtime_globals.game_sound.play("cancel")
-            mode = "is_wificom_mode" if self.next_view == "wificom" else "is_dcom_mode"
+            mode = "is_wificom_mode" if "wificom" in self.next_view else "is_dcom_mode"
             self.change_view("pet_selection", **{mode: True})
             return True
 

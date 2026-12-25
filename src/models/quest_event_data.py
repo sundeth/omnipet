@@ -41,7 +41,8 @@ class EventData:
     ``item_sequence`` ("" a win without one). An item or run event (1, 4)
     may name ``item_pool`` instead of ``item``: one of its items at random
     each time the event happens (the iC 20X's Special Coliseum: one of the
-    Attack +2 weapons, whatever the line-up).
+    Attack +2 weapons, whatever the line-up). Each listing is equally
+    likely, so an item listed twice comes twice as often (the Burst's BP-5).
 
     ``trigger``: "random" (the hourly XAI roll, ``chance_percent`` a weight
     among the module's random events), "adventure" (after an adventure
@@ -63,6 +64,16 @@ class EventData:
     encounter event once its Digimon is the module's Friend (a recruit
     with nothing more to give). ``delay_minutes`` [min, max] holds a
     battle-triggered event back that long (a Friend battle's 1-5 minutes).
+    ``trigger`` "any_battle" rolls after a battle of any type (adventure,
+    connection, Event Battle). ``after_event`` is the id of the event whose
+    battle must have been won first and ``after_event_wins`` (default 1) the
+    battles of any type to win after it; ``once`` ends the event when its own
+    battle is won (the Digimon Mini Xros Wars' Event Battle chains).
+    ``min_stage``, ``min_effort`` and ``forms`` keep the event, like
+    ``versions``, to pets of at least that stage, with at least that effort
+    (DMXW: one a training, since the pet last evolved) or of one of those
+    names (DMXW's Armamon: a World 20 cleared as OmniShoutmon, ZeigGreymon
+    or Arresterdramon).
     See utils.event_utils.
     """
     id: str
@@ -72,6 +83,9 @@ class EventData:
     chance_percent: float = 1
     area: int = 1
     round: int = 1
+    #: The journey its area/round are in (battle.json; "" the module's first
+    #: special journey).
+    journey: str = ""
     item: str = ""
     item_quantity: int = 1
     trigger: str = "random"
@@ -90,3 +104,9 @@ class EventData:
     item_pool: Optional[List[str]] = None
     trigger_areas: Optional[List[int]] = None
     until_friend: bool = False
+    after_event: str = ""
+    after_event_wins: int = 1
+    once: bool = False
+    min_stage: int = 0
+    min_effort: int = 0
+    forms: Optional[List[str]] = None

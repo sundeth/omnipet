@@ -3,9 +3,21 @@ import os
 from dataclasses import dataclass
 
 from models.animation import PetFrame
-import core.constants as constants
 from utils.sprite_utils import convert_sprites_to_list, load_enemy_sprites, pair_right_frames, right_facing
 from core import runtime_globals
+
+
+def _unknown_picture(size):
+    """constants.UNKNOWN_SPRITE_PATH at *size*, or None when it cannot load."""
+    try:
+        import pygame
+        from core import constants
+        from utils.asset_utils import image_load
+        picture = image_load(constants.UNKNOWN_SPRITE_PATH)
+        return pygame.transform.scale(picture, (int(size[0]), int(size[1])))
+    except Exception as exc:
+        runtime_globals.game_console.log(f"[GameEnemy] no unknown picture: {exc}")
+        return None
 
 
 @dataclass
@@ -30,21 +42,19 @@ class GameEnemy:
     # Battling this enemy registers it in the player's per-module Friend list
     # (used by Xros temporary evolutions and the digidex Friends view).
     friend: bool = False
-    # A shop.json currency this enemy charges and pays in: on a round 1 enemy
-    # `currency_cost` is its area's entry fee, and `currency_reward` is paid
-    # for beating it (the round's biggest, once). utils.currency_utils.
-    currency: str = ""
-    currency_cost: int = 0
-    currency_reward: int = 0
-    # A card pack (cards.json pack id) won for beating this enemy, as `prize`
-    # is an item; and the percent chance either drops (absent: always).
-    prize_card_pack: str = ""
-    prize_chance: int = 100
+    # The chance in 100 a win makes Friends, and the Friends it makes instead
+    # of this enemy (battle.json round pet `friend_chance`, `friends`;
+    # utils.xros_utils.friends_won).
+    friend_chance: int = 100
+    friends: list = None
     # The attacks this enemy throws in the adventure, one per round, on the
     # module's battle scale (Colour lines: 1 a normal shot, 2 a super one).
     # The quest tables of the Pendulum Colors name one per round; absent,
     # the enemy's pattern comes from its stage as before.
     attack_pattern: list = None
+    # The experience beating it pays (battle.json round pet `experience`,
+    # the device's table); None: the game's formula.
+    experience: int = None
 
     def load_sprite(self, module_path: str, boss: bool = False):
         """
@@ -59,6 +69,7 @@ class GameEnemy:
         module_path = os.path.join("modules", module_name)
         
         # Try to get module object to access name_format and sprite formats
+        module_obj = None
         try:
             from utils.module_utils import get_module
             module_obj = get_module(module_name)
@@ -106,6 +117,15 @@ class GameEnemy:
         for i, sprite in enumerate(sprite_list):
             if i < len(self.frames):
                 self.frames[i] = sprite
+
+        # An opponent from a module this player does not have (an arena
+        # replay of a module made for a newer game, a friend's): when no
+        # shared sheet draws it either, the Library's unknown picture
+        # stands in rather than nothing.
+        if module_obj is None and not any(self.frames):
+            fallback = _unknown_picture(size)
+            if fallback is not None:
+                self.frames = [fallback] * len(self.frames)
 
     def get_sprite(self, index: int):
         if hasattr(self, "frames") and 0 <= index < len(self.frames):

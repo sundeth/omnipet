@@ -5,7 +5,6 @@ Items are consumable and track quantity.
 """
 from dataclasses import dataclass, field
 from typing import Dict, Set, Optional
-import json
 
 
 @dataclass

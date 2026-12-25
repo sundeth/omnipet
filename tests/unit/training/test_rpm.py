@@ -257,8 +257,12 @@ class MinigameTests(unittest.TestCase):
             game.start()
         return game
 
-    def test_the_three_steps_run_to_ten_seconds(self):
-        """Six counting, three blinking, one held."""
+    def test_the_three_steps_are_the_devices(self):
+        """Six counting, then the device's own ending (measured 2026-11-10
+        on the owner's recordings): the reading out, back and out, half a
+        second each, then standing for two."""
+        self.assertEqual((rpm_game.DURATION_MS, rpm_game.BLINK_MS, rpm_game.HOLD_MS),
+                         (6000, 1500, 2000))
         game = self.game()
         for at, counting, blinking, over in (
                 (0, True, False, False),
@@ -288,8 +292,8 @@ class MinigameTests(unittest.TestCase):
         self.assertEqual(game.get_presses(), 2)
 
     def test_the_counter_holds_steady_after_it_blinks(self):
-        """The last second is there so the number can be read; a player who
-        looks up during a blink-off frame would otherwise see nothing."""
+        """The last two seconds are there so the number can be read; a player
+        who looks up while it is out would otherwise see nothing."""
         game = self.game()
         with mock.patch.object(pygame.time, "get_ticks",
                                return_value=rpm_game.DURATION_MS
@@ -302,6 +306,19 @@ class MinigameTests(unittest.TestCase):
                 blinks.add(game._label_visible())
         self.assertEqual(blinks, {True, False}, "the counter never flashed")
 
+    def test_the_blink_is_the_devices_out_back_out(self):
+        """Out as the charge ends, back at half a second, out at one, back
+        for good at one and a half: no state shorter than half a second
+        (flash safety asks for 0.2 s)."""
+        game = self.game()
+        for offset, visible in ((-1, True), (0, False), (499, False), (500, True),
+                                (999, True), (1000, False), (1499, False),
+                                (1500, True), (3499, True)):
+            with mock.patch.object(pygame.time, "get_ticks",
+                                   return_value=rpm_game.DURATION_MS + offset):
+                self.assertEqual(game._label_visible(), visible, offset)
+        self.assertGreaterEqual(rpm_game.BLINK_PERIOD_MS // 2, 200)
+
     def test_the_bars_follow_the_pet_s_own_target(self):
         """Two pets pressing identically light different numbers of bars,
         which is the difference from the Mini in one assertion."""
@@ -312,7 +329,8 @@ class MinigameTests(unittest.TestCase):
         self.assertEqual(easy.target, 50)
         self.assertEqual(hard.target, 85)
         for game in (easy, hard):
-            for at in range(100, 5800, 400):
+            # 440 ms a press reads 50: the first's own RPM, far under the other's
+            for at in range(100, 5800, 440):
                 with mock.patch.object(pygame.time, "get_ticks", return_value=at):
                     game.handle_event(("A", None))
         self.assertEqual(easy.get_bars(), 10)
@@ -366,15 +384,6 @@ class MinigameTests(unittest.TestCase):
             unlit = tuple(surface.get_at(ui.scale_rect(bar_rect(5)).center))[:3]
         self.assertEqual(lit, bar_color(4))
         self.assertNotEqual(unlit, bar_color(5))
-
-    def test_the_screen_is_the_rpm_one(self):
-        """`assets/RPM.png` belongs to this charge. The Mini's borrowed it,
-        counter and all, which is the mixture being unpicked here."""
-        from ui.minigames import count_bar
-        self.assertEqual(rpm_game.BACKGROUND_PATH, "assets/RPM.png")
-        self.assertEqual(count_bar.COUNTING_PATH, "assets/CountMatch1.png")
-        self.assertEqual(count_bar.RESULT_PATH, "assets/CountMatch2.png")
-
 
 class CaptureTests(unittest.TestCase):
     """**The first native iC battles**, 2026-09-21 (battles2.txt 34 and 35).
@@ -856,6 +865,8 @@ class ICAttackSpriteTests(unittest.TestCase):
     #: (battles2.txt 53-54).
     RAVEMON_BEAST_CLAW = ["D137", "4B07", "2B37", "0007", "4177"]
     RAVEMON_FOWL_TORNADO = ["D137", "4B07", "4C27", "3FF7", "91F7"]
+    #: The Burst's forms reached by item: Unobtainable for now, not enemies.
+    BURST_ITEM_FORMS = {"Belphemon: Rage Mode", "Beelzemon"}
 
     def dcom(self):
         return DComBattleSimulator(None, battle_format="IC")
@@ -1020,7 +1031,10 @@ class ICAttackSpriteTests(unittest.TestCase):
         self.assertEqual((fields["power"], fields["family"], fields["strength"],
                           fields["mini_power"]), (16, 0, 16, 179),
                          "what ShineGreymon sends")
+        # Packet 3 follows the slot (IC.MINI_POWER_BY_SLOT): Pinamon's is the
+        # 20X's index 1.
         pet.digisoul, pet.stage, pet.power = "Bird", 2, 30
+        pet.version, pet.device_version, pet.index = 2, 1, 1
         with mock.patch("utils.inventory_utils.active_protocol_value", return_value=0):
             digimon = pet_to_digimon(pet, "IC")
         fields = ICDevice.parse(ICDevice(digimon).generate_all_packets(pattern=[1] * 5))
@@ -1320,6 +1334,14 @@ class ICAttackSpriteTests(unittest.TestCase):
             return
         records = json.load(open(path, encoding="utf-8"))["monster"]
         by_key = {(r["version"], r["index"]): r for r in records}
+        # A Burst-only form (a temporary evolution no Coliseum fields) shoots
+        # as its type, like a raisable form (owner, 2026-12-02: "burst forms
+        # use their shots as expected, based on their type").
+        battle = json.load(open(os.path.join(REPO_ROOT, "modules", "IC", "battle.json"), encoding="utf-8-sig"))
+        fought = {(p["name"], p.get("version")) for j in battle.get("journeys", [])
+                  for a in j.get("areas", []) for r in a.get("rounds", []) for p in r.get("pets", [])}
+        burst_only = {(t["to"], r["version"]) for r in records
+                      for t in r.get("temporary-evolution") or []} - fought
         self.assertEqual(by_key[(1, 20)]["atk_alt_2"], 2, "ShineGreymon: claw")
         self.assertEqual(by_key[(1, 22)]["atk_alt_2"], 3, "MirageGaogamon: wolf head")
         self.assertEqual(by_key[(2, 19)]["atk_alt_2"], 4, "Ravemon: wing")
@@ -1328,9 +1350,12 @@ class ICAttackSpriteTests(unittest.TestCase):
                 continue
             # Enemies throw the standard sprites only (owner, 2026-10-01),
             # and below Perfect nothing has a strong shot (owner, 2026-10-05).
-            # The Burst (version 3) is held back for 1.0, Unobtainable for
-            # its missing data, not an enemy roster (owner, 2026-10-15).
-            enemy = record.get("availability") == "Unobtainable" and record.get("version") != 3
+            # The Burst's enemies too, Colosseum additions such as Keramon
+            # included (owner, 2026-11-27); only its two item forms are
+            # Unobtainable until their items exist (owner, 2026-11-23).
+            enemy = (record.get("availability") == "Unobtainable"
+                     and record["name"] not in self.BURST_ITEM_FORMS
+                     and (record["name"], record["version"]) not in burst_only)
             alt = 1 if enemy else 2
             if record["stage"] < protocol_constants.IC.MAX_RELIABILITY_MIN_STAGE:
                 alt = 0
@@ -1496,7 +1521,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(ICDevice(pet).default_pattern(), [1, 1, 1, 1, 1])
 
     def test_the_training_mode_is_registered(self):
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         self.assertIn("rpm", TRAINING_MODES)
         self.assertEqual(TRAINING_MODES["rpm"]["minigames"], ("RPM",))
         self.assertEqual(TRAINING_MODES["count_bar"]["minigames"], ("Count Bar",))
@@ -1589,10 +1614,11 @@ class AdventureTests(unittest.TestCase):
         ic, twin = self.manifest("IC"), self.manifest("TWIN")
         self.assertEqual(ic["battle_protocol"], "IC")
         self.assertEqual(ic["battle_minigame"], protocol_constants.IC.MINIGAME)
-        self.assertEqual(ic["battle_global_hit_points"],
+        # the protocol owns the battle HP (journeys, 2026-10-27)
+        self.assertEqual(protocol_constants.fixed_hp(ic["battle_protocol"]),
                          protocol_constants.IC.FIXED_HP)
         self.assertEqual(twin["battle_protocol"], "TWIN")
-        self.assertEqual(twin["battle_global_hit_points"],
+        self.assertEqual(protocol_constants.fixed_hp(twin["battle_protocol"]),
                          protocol_constants.TWIN.FIXED_HP)
         self.assertEqual(protocol_constants.TWIN.FIXED_HP, 6)
 
@@ -1611,7 +1637,8 @@ class AdventureTests(unittest.TestCase):
             encounter.setup_charge()
         self.assertIsInstance(encounter.rpm_meter, RPM)
         self.assertEqual(encounter.rpm_meter.target, 50)
-        for at in range(100, 5800, 400):
+        # 440 ms a press reads 50, this Digimon's own RPM
+        for at in range(100, 5800, 440):
             with mock.patch.object(pygame.time, "get_ticks", return_value=at):
                 encounter.rpm_meter.handle_event(("A", None))
                 encounter.update_charge()

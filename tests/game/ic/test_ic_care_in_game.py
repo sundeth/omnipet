@@ -15,10 +15,12 @@ every pet as the game loop does.
                             sleep (care_flush_disturbance_sleep)
     lights off answers      putting the pet to bed from the sleep scene during
     the bedtime call        its bedtime call is Reliability +1 (ICX-01)
-    no Strength meter       the Status screen shows Reliability in Strength's
-                            slot for the iC pet, Strength for the DMC pet
-    stomach tooltip         the iC pet's hunger tooltip reads hunger/stomach
+    no Strength meter       the Status board shows Reliability in Strength's
+                            place for the iC pet, Strength for the DMC pet
+    stomach fill            the iC pet's Hunger row reads hunger/stomach
                             ("Stomach" in visible_stats); the DMC pet's does not
+                            (the reworked Status board, 2026-11-21: its rows
+                            replace the 1.0 scene's meters and tooltips)
 
 Checklist: ICX-10, ICX-01 (release-1.0.md).
 """
@@ -151,42 +153,47 @@ class ICCareInGame(unittest.TestCase):
         self.assertEqual(pet.back_to_sleep, 10)
 
     # ------------------------------------------------------------ status
+    def status_rows(self, game, pet):
+        """The Status board's rows for *pet*, shown."""
+        board = game.scene.board
+        index = board.pets.index(pet)
+        if index != board.index:
+            board.show(index)
+        else:
+            board.refresh()
+        self.env.frames(game, 2)
+        sheet = board.sheet
+        return {r["key"]: r for r in sheet["care"] + sheet["battle"] + sheet["record"]}
+
     def test_the_status_screen_shows_reliability_in_place_of_strength(self):
         env = self.env
         dmc = next(p for p in self.gg.pet_list if p.module == "DMC")
         self.ic.reliability = 23
         game = env.game("status")
         env.frames(game, 2)
-        scene = game.scene
-        scene.on_pet_selected(self.ic)
-        env.frames(game, 2)
-        self.assertTrue(scene.reliability_meter.visible)
-        self.assertFalse(scene.strength_meter.visible, "the iC has no Strength meter")
-        self.assertEqual(scene.reliability_meter.value, 23)
-        scene.on_pet_selected(dmc)
-        env.frames(game, 2)
-        self.assertFalse(scene.reliability_meter.visible)
-        self.assertTrue(scene.strength_meter.visible)
+        rows = self.status_rows(game, self.ic)
+        self.assertIn("rel", rows)
+        self.assertNotIn("strength", rows, "the iC has no Strength meter")
+        self.assertEqual(rows["rel"]["value"], 23)
+        rows = self.status_rows(game, dmc)
+        self.assertNotIn("rel", rows)
+        self.assertIn("strength", rows)
         self.assertEqual(env.error_logs(), [])
 
-    def test_the_hunger_tooltip_gives_the_stomach_fill(self):
+    def test_the_hunger_row_gives_the_stomach_fill(self):
         """"Stomach" in the iC's visible_stats (owner, 2026-10-17): four fixed
-        hearts hide a stomach of up to 15, so the hunger tooltip gives the
-        fill as current/max. A module without it keeps the plain text."""
-        from scenes.scene_status import HUNGER_TOOLTIP
+        hearts hide a stomach of up to 15, so the Hunger row gives the fill
+        as current/max and fills its hearts again past four (layered). A
+        module without it keeps the plain hearts."""
         env = self.env
         dmc = next(p for p in self.gg.pet_list if p.module == "DMC")
         self.ic.stomach, self.ic.hunger = 15, 9
         game = env.game("status")
         env.frames(game, 2)
-        scene = game.scene
-        scene.on_pet_selected(self.ic)
-        env.frames(game, 2)
-        self.assertTrue(scene.hunger_meter.tooltip_text.startswith("Hunger 9/15"),
-                        scene.hunger_meter.tooltip_text)
-        scene.on_pet_selected(dmc)
-        env.frames(game, 2)
-        self.assertEqual(scene.hunger_meter.tooltip_text, HUNGER_TOOLTIP)
+        hunger = self.status_rows(game, self.ic)["hunger"]
+        self.assertEqual((hunger["text"], hunger["layered"]), ("9/15", True))
+        hunger = self.status_rows(game, dmc)["hunger"]
+        self.assertEqual((hunger["text"], hunger["layered"]), (None, False))
         self.assertEqual(env.error_logs(), [])
 
     # ------------------------------------------------------------ lights off
@@ -202,11 +209,15 @@ class ICCareInGame(unittest.TestCase):
         before = pet.reliability
         game = env.game("sleepmenu")
         env.frames(game, 3)
-        env.tap(game, game.scene.sleep_button.rect.center)
-        env.frames(game, 90)                  # the lights-off animation, then back to the game
+        # The strip's switch acts on the hand selection (the iC Digimon)
+        rocker = game.scene.rockers[-1]
+        self.assertEqual(game.scene.targets(rocker.index), [pet])
+        env.tap(game, rocker.rect.center)
+        env.frames(game, 3)                   # the scene stays open on the switch
         self.assertEqual(pet.state, "nap")
+        self.assertTrue(pet.lights_off)
         self.assertEqual(pet.reliability, before + 1)
-        self.assertEqual(self.rg.game_state, "game")
+        self.assertEqual(self.rg.game_state, "sleepmenu")
 
 
 if __name__ == "__main__":

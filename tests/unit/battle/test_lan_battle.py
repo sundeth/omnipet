@@ -14,7 +14,9 @@ and the confirm screen could not start a battle at all. Here:
   verdicts mirrored, the joining game with the host shooting first;
 * a peer on another protocol, a team that cannot battle, a cancel and a
   hang-up end the handshake with a reason; a peer's numbers are bounded;
-* the battle leaves the game's own random sequence where it was.
+* the battle leaves the game's own random sequence where it was;
+* an Omnipet 1.0 peer, which cannot play against a module it does not have,
+  is told this game's Digimon under a module of its own team.
 """
 import os
 import random
@@ -210,6 +212,50 @@ class Battle(unittest.TestCase):
                      "team": [{"name": "Botamon", "module": "DMC", "atk_main": 0}]})
         self.assertTrue(run(host, until=lambda: host.state == "closed"))
         self.assertEqual(host.error, "Their team cannot battle")
+
+
+class AgainstAnOlderGame(unittest.TestCase):
+    """A 1.0 game goes back to its main screen when the opponent's module is
+    not installed; it keeps the newest hello, so it gets one it can play."""
+    def setUp(self):
+        self.links = pair()[:2]
+
+    def tearDown(self):
+        for link in self.links:
+            link.close()
+
+    def battle(self, host_game, guest_game, host_module, guest_module):
+        host = lan_battle.Session(self.links[0], True, [pet("Agumon", module=host_module)],
+                                  name="Host", game=host_game)
+        guest = lan_battle.Session(self.links[1], False, [pet("Betamon", module=guest_module)],
+                                   name="Guest", game=guest_game)
+        self.assertTrue(run(host, guest, until=lambda: host.state == guest.state == "confirm"))
+        run(host, guest, until=lambda: False, timeout=0.3)      # a second hello arrives
+        host.press_start()
+        guest.press_start()
+        self.assertTrue(run(host, guest, until=lambda: host.log and guest.log))
+        return host, guest
+
+    def test_a_1_0_guest_is_sent_a_log_it_can_play(self):
+        host, guest = self.battle("1.1.0 Beta 1", "1.0.1", "XWM", "DMC")
+        self.assertEqual(guest.opponent["team"][0]["module"], "DMC")
+        shown, real = guest.log["attacker"]["pets"][0], host.log["attacker"]["pets"][0]
+        self.assertEqual((shown["module"], real["module"]), ("DMC", "XWM"))
+        self.assertEqual(dict(shown, module="XWM"), real, "only the module changes")
+        self.assertEqual(guest.log["result"], host.log["result"])
+
+    def test_a_1_0_host_fights_a_team_it_can_show(self):
+        host, guest = self.battle("1.0.1", "1.1.0", "PENC", "XWM")
+        self.assertEqual(host.log["defender"]["pets"][0]["module"], "PENC")
+        self.assertEqual(guest.team[0]["module"], "XWM", "this game's own team is untouched")
+
+    def test_a_module_both_use_and_a_1_1_peer_keep_the_module(self):
+        for games, modules in ((("1.1.0", "1.0.1"), ("DMC", "DMC")), (("1.1.0", "1.2.0"), ("XWM", "DMC"))):
+            with self.subTest(games=games):
+                host, guest = self.battle(*games, *modules)
+                self.assertEqual(guest.log["attacker"]["pets"][0]["module"], modules[0])
+            self.tearDown()
+            self.links = pair()[:2]
 
 
 def lan_link_session(link, is_host, pets, name):

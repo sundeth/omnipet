@@ -1,6 +1,6 @@
 """AND-10 (BLD-06): a closed app progresses as an open one, module by module.
 
-For every release module (RELEASE_MODULES in tests/release/module_audit.py)
+For every module of the release in the making (NEXT_RELEASE_MODULES in tests/release/module_audit.py)
 the same party, built from that module's own monster.json and module.json, is
 lived twice from one checkpoint: by GamePet.update() minute by minute on a
 virtual clock (the app left open on the main screen), and by
@@ -52,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_parity import (Clock, Foreground, MODULES_DIR, OfflineWorld, compare,  # noqa: E402
                             load_module, local_ts, pair_offline, release_modules, sanity, species)
 from core import pet_stats  # noqa: E402
-from utils import ailments, evolution_rules, gcell_rules  # noqa: E402
+from utils import ailments, evolution_rules, gcell_rules, sleep_rules  # noqa: E402
 
 SEED = 'and-10'
 DAY = (2026, 9, 14)          # a Monday with no DST change in any zone used here
@@ -186,7 +186,14 @@ class ModuleParityBase(unittest.TestCase):
     def day_traits(self, module, world, fg):
         pets = {p.android_id: p for p in world.pet_list}
         start = {p.android_id: p for p in fg.snapshot_pets}
-        self.assertNotIn('dying', pets, 'the sick Perfect died and was removed')
+        dying = pets.get('dying')
+        if dying is not None and any(r.get('at_death') for r in start['dying'].evolve or []):
+            # A death route catches the death (XWM: neglect undoes the
+            # DigiXros, back to the starter): it lives on as the route's form
+            self.assertIn(dying.name, {r.get('to') for r in start['dying'].evolve if r.get('at_death')},
+                          'the sick Perfect took its death route')
+        else:
+            self.assertNotIn('dying', pets, 'the sick Perfect died and was removed')
         self.assertTrue(any(e['kind'] == 'evolution' for e in world.effects), 'nobody evolved or hatched')
         self.assertTrue(world.poop_list, 'nobody pooped')
         neglected, failing = pets.get('neglected'), pets.get('failing')
@@ -215,7 +222,12 @@ class ModuleParityBase(unittest.TestCase):
         self.assertNotIn(sleeper.state, ('nap', 'dead'), 'the sleeper woke')
         self.assertEqual(sleeper.dp, sleeper.energy, 'ten hours of sleep refilled DP')
         self.assertTrue(all(p.age == 1 for p in world.pet_list), 'midnight aged everyone')
-        if awake is not None:
+        if awake is not None and sleep_rules.rule(module) == sleep_rules.AUTO:
+            # The Vital Bracelets sleep by themselves, with no call (the
+            # lights, 2026-11-20): no mistake, and asleep through the night
+            self.assertEqual(awake.mistakes, 0, 'a Vital Bracelet makes no bedtime call')
+            self.assertNotEqual(awake.state, 'nap', 'the Vital Bracelet woke by itself')
+        elif awake is not None:
             spent = awake.mistakes or (module.use_condition_hearts
                                        and awake.condition_hearts < awake.condition_hearts_max)
             self.assertTrue(spent, 'the pet left awake in its sleep window was not called to bed')

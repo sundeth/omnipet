@@ -28,6 +28,7 @@ MODULES = os.path.join(REPO_ROOT, "modules")
 
 from core import game_globals, runtime_globals  # noqa: E402
 from models.game_module import GameModule  # noqa: E402
+from models import journey as journey_model  # noqa: E402
 from battle.battle_encounter import BattleEncounter  # noqa: E402
 
 
@@ -37,11 +38,14 @@ def load(module, name):
 
 
 def fake_module(name, unlocks, areas):
-    """The module's own lock logic over *unlocks*, with adventure *areas*."""
-    module = SimpleNamespace(name=name, unlocks=unlocks)
-    module.get_area_locks = lambda: GameModule.get_area_locks(module)
-    module.is_area_unlocked = lambda area, version=None: GameModule.is_area_unlocked(module, area, version)
-    module.area_exists = lambda area: area in areas
+    """A module with the game's own lock logic over *unlocks*, and one
+    adventure journey of *areas* (no files behind it)."""
+    module = object.__new__(GameModule)
+    module.name, module.unlocks, module.devices = name, unlocks, []
+    module.folder_path = os.path.join(MODULES, "__no_such_module__")
+    journey = journey_model.Journey(id="adventure", name="Adventure", module=name,
+                                    areas=[journey_model.Area(area=a) for a in sorted(areas)])
+    module._journeys = ((None, None), [journey])        # what `journeys` caches without files
     return module
 
 
@@ -56,7 +60,8 @@ class Case(unittest.TestCase):
         game_globals.unlocks.setdefault(module, []).append({"type": "encounter", "name": name})
 
     def next_area(self, module, area, version=1):
-        return BattleEncounter._next_open_area(SimpleNamespace(module=module, version=version), area)
+        encounter = SimpleNamespace(module=module, version=version, journey=module.default_journey())
+        return BattleEncounter._next_open_area(encounter, area)
 
 
 class SideAreas(Case):
@@ -88,9 +93,14 @@ class DW1Recruits(Case):
     def setUp(self):
         super().setUp()
         self.unlocks = load("DW1", "module.json")["unlocks"]
-        self.enemies = load("DW1", "battle.json")["enemies"]
-        self.areas = {e["area"] for e in self.enemies if not e.get("special_encounter")}
-        self.module = fake_module("DW1", self.unlocks, self.areas)
+        self.journeys = journey_model.parse(load("DW1", "battle.json"), "DW1")
+        self.events = load("DW1", "events.json")["events"]
+        adventure = next(j for j in self.journeys if j.type == "adventure")
+        self.module = fake_module("DW1", self.unlocks, adventure.area_numbers())
+
+    def rounds(self):
+        """(journey, area, round) of every round."""
+        return [(j, a, r) for j in self.journeys for a in j.areas for r in a.rounds]
 
     def test_factorial_town_and_beetle_land_wait_for_their_recruits(self):
         gates = {u["name"]: u["unlocks_area"] for u in self.unlocks if u.get("unlocks_area")}
@@ -103,11 +113,18 @@ class DW1Recruits(Case):
         self.assertEqual(self.next_area(self.module, 18), 18)
 
     def test_each_gate_recruit_is_met_before_its_area(self):
+        # A recruit is a special round; the events that start it fire after
+        # battles in adventure areas (trigger_areas).
         for u in self.unlocks:
             if not u.get("unlocks_area"):
                 continue
-            met = [e["area"] for e in self.enemies if e.get("unlock") == u["name"]]
-            self.assertTrue(met, f"{u['name']}: no enemy grants it")
+            spots = [(j.id, a.area, r.round) for j, a, r in self.rounds()
+                     if any(p.type == "unlock" and p.name == u["name"] for p in r.prizes)]
+            self.assertTrue(spots, f"{u['name']}: no round grants it")
+            met = [area for e in self.events
+                   if (e.get("journey"), e.get("area"), e.get("round")) in spots
+                   for area in e.get("trigger_areas") or []]
+            self.assertTrue(met, f"{u['name']}: no event starts its round")
             self.assertLess(min(met), u["unlocks_area"], f"{u['name']} is met only past its area")
 
     def test_every_recruit_gives_a_card_or_a_pack_and_something_to_drop(self):
@@ -115,14 +132,15 @@ class DW1Recruits(Case):
         ids = {c["id"] for c in cards["cards"]}
         packs = {p["id"] for p in cards["packs"]}
         by_name = {u["name"]: u for u in self.unlocks}
-        for e in self.enemies:
-            if not e.get("friend"):
-                continue
-            with self.subTest(recruit=e["name"]):
-                unlock = by_name[e["unlock"]]
-                self.assertTrue(unlock.get("card") in ids or unlock.get("card_pack") in packs,
-                                "no card and no card pack")
-                self.assertTrue(e.get("prize"), "drops nothing")
+        for _j, _a, r in self.rounds():
+            for pet in r.pets:
+                if not pet.friend:
+                    continue
+                with self.subTest(recruit=pet.name):
+                    unlock = next(by_name[p.name] for p in r.prizes if p.type == "unlock")
+                    self.assertTrue(unlock.get("card") in ids or unlock.get("card_pack") in packs,
+                                    "no card and no card pack")
+                    self.assertTrue(any(p.type == "item" for p in r.prizes), "drops nothing")
 
 
 if __name__ == "__main__":

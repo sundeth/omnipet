@@ -102,7 +102,6 @@ def game_fonts():
     return [
         ("get_font SMALL", constants.FONT_TTF_PATH, runtime_globals.FONT_SIZE_SMALL),
         ("get_font MEDIUM", constants.FONT_TTF_PATH, runtime_globals.FONT_SIZE_MEDIUM),
-        ("get_font MEDIUM_LARGE", constants.FONT_TTF_PATH, runtime_globals.FONT_SIZE_MEDIUM_LARGE),
         ("get_font LARGE", constants.FONT_TTF_PATH, runtime_globals.FONT_SIZE_LARGE),
         ("get_font 16 * UI_SCALE", constants.FONT_TTF_PATH, int(16 * scale)),
         ("Label text", TEXT_FONT, ui.get_text_font_size()),

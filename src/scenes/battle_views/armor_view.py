@@ -13,7 +13,7 @@ from ui.components.armor_item_list import ArmorItemList
 from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
 from utils.pet_utils import get_selected_pets
-from utils.scene_utils import change_scene
+from utils import evolution_shows
 
 
 class ArmorView:
@@ -142,8 +142,6 @@ class ArmorView:
     
     def _toggle_pet_selection(self, pet_index):
         """Toggle pet selection (max 1 pet)."""
-        from core import game_globals
-        
         if self.selected_armor_pet == pet_index:
             # Deselect
             self.selected_armor_pet = None
@@ -191,7 +189,7 @@ class ArmorView:
         # Get the actual game item data
         armor_game_item = item.game_item if hasattr(item, 'game_item') else None
         if not armor_game_item:
-            runtime_globals.game_console.log(f"[ArmorView] Warning: Item has no game_item data")
+            runtime_globals.game_console.log("[ArmorView] Warning: Item has no game_item data")
             return
             
         self.selected_armor_item = armor_game_item
@@ -204,7 +202,6 @@ class ArmorView:
         # Check if the selected pet can evolve with this item
         can_evolve = False
         if self.selected_armor_pet is not None:
-            from core import game_globals
             pet = self.pet_selector.pets[self.selected_armor_pet]
             can_evolve = self._check_armor_evolution_possible(pet, armor_game_item)
             
@@ -241,8 +238,10 @@ class ArmorView:
             runtime_globals.game_sound.play("cancel")
             return
         # An item route may want several uses (the Twin's five Bombs): a
-        # counted use without the evolution yet still spends the item.
-        runtime_globals.game_sound.play("evolution" if evolved else "menu")
+        # counted use without the evolution yet still spends the item. An
+        # evolution plays its cutscene on the way back.
+        if not evolved:
+            runtime_globals.game_sound.play("menu")
         remove_from_inventory(armor_item.id)
         if evolved:
             # Armor Evolution quests (they never moved: nothing reported
@@ -252,9 +251,9 @@ class ArmorView:
         runtime_globals.game_console.log(
             f"[ArmorView] {armor_item.name}: {pet.name} {'evolved' if evolved else 'counted a use'}")
         
-        # Return to game scene
+        # Back to the game, through the evolution's cutscene
         runtime_globals.game_console.log("[ArmorView] Returning to game")
-        change_scene("game")
+        evolution_shows.leave()
     
     def _pet_has_armor_evolution(self, pet):
         """Whether any evolution item the player holds does something for
@@ -345,6 +344,6 @@ class ArmorView:
         """Handle input events."""
         if not isinstance(event, tuple) or len(event) != 2:
             return
-        event_type, event_data = event
+        event_type, _data = event
         if event_type == "B":
             self._on_back()

@@ -31,10 +31,6 @@ def modules_with_passwords(module_name=None):
     return modules
 
 
-def any_party_module_has_passwords() -> bool:
-    return bool(modules_with_passwords())
-
-
 def max_code_length(default: int = 6, module_name=None) -> int:
     """Longest password code among the party's modules (for the entry UI)."""
     longest = 0
@@ -218,6 +214,6 @@ def _redeem_encounter(module, password, change_scene) -> bool:
     area = int(password.get("area", 1) or 1)
     _record_redemption(module, password)
     runtime_globals.game_sound.play("happy")
-    runtime_globals.special_encounter = [module.name, area, 1]
+    runtime_globals.special_encounter = [module.name, area, 1, None, password.get("journey") or None]
     change_scene("battle")
     return True

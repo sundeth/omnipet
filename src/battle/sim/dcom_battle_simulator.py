@@ -7,17 +7,16 @@ Each battle format selects its own rules independently of the byte layout.
 """
 import time
 import re
-from typing import List, Optional, Dict
+from typing import List, Optional
 from battle.dcom.dcom_controller import DComController
 from battle.dcom.dcom_protocol import ProtocolType
-from battle.sim.models import Digimon, BattleResult, DigimonStatus, BattleProtocol
+from battle.sim.models import Digimon, BattleResult, DigimonStatus
 from battle.sim.battle_simulator import (BattleSimulator, DMDevice, DM20Device,
-                                         PENOGDevice, DMMDevice, ICDevice,
+                                         PENOGDevice, DMMDevice, ICDevice, XWMDevice,
                                          PEN20Device, DMXDevice, DMCDevice)
 from battle.sim import protocol_constants
 from core import runtime_globals
 from utils import ailments
-from battle.sim.battle_utils import get_dm20_single_battle_attack_pattern
 
 
 #: Fallback for callers that still identify a battle by a DCom signal type.
@@ -244,6 +243,8 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
         return max(0, min(int(value or 0) - offset,
                           getattr(limits, attribute_name, default)))
 
+    raw_power = pet.get_power() if hasattr(pet, 'get_power') else getattr(pet, 'power', 50)
+    carried_power = raw_power
     oem = is_oem_pet(pet, battle_format)
     compatibility = not oem
     if oem:
@@ -280,6 +281,10 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
                 version, getattr(pet, 'stage', 0) or 0)
             if stand_in:
                 index = stand_in
+        elif limits.NAME == 'XWM':
+            # The Xros Mini's slot and Power say the same rung, and a device
+            # stopped at a pair that does not (XWM.outsider).
+            index, carried_power = limits.outsider(raw_power)
         runtime_globals.game_console.log(
             f"[DCom] Compatibility battle: sending index={index}, "
             f"version={version}"
@@ -311,8 +316,10 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
             # id goes out as it stands -- 0 is still "no sprite", and a real
             # one stays below the field's all-ones sentinel.
             return max(0, min(int(value or 0), field_max - 1))
+        # The DM20 numbers its own subset of the shared pictures (SHOT_BANK).
+        pictures = getattr(limits, 'SHOT_BANK', None) if limit_name == 'MAX_SHOT' else None
         return protocol_constants.shot_to_wire(value, field_max,
-                                               getattr(limits, bank, 0))
+                                               getattr(limits, bank, 0), pictures)
 
     if limits.NAME == 'DMX':
         # Three shots on this wire: atk_main is the weak one, atk_alt strong,
@@ -348,14 +355,13 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
     # bonus formula, including its module rule, for device battles for now.
     # Review separately from peer parsing; only the resulting wire power is
     # authoritative once sent. Do not reconstruct a peer's private bonuses.
-    raw_power = pet.get_power() if hasattr(pet, 'get_power') else getattr(pet, 'power', 50)
     if limits.NAME == 'IC':
         # Packet 2's byte is Family(3) | Strength(5), and the strength is
         # what the hit rate is taken from. So the pet's power here is its
         # strength; the family goes on when the packet is built.
-        raw_power = ic_attacks.wire_strength(pet)
+        raw_power = carried_power = ic_attacks.wire_strength(pet)
     raw_hp = pet.get_hp() if hasattr(pet, 'get_hp') else getattr(pet, 'hp', 5)
-    power = fit(raw_power, 'MAX_POWER', 0xFF)
+    power = fit(carried_power, 'MAX_POWER', 0xFF)
     hp = fit(raw_hp, 'MAX_HP', 0xFF)
 
     digimon = Digimon(
@@ -389,6 +395,11 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
     digimon.strength_full = bool(full and
                                  getattr(pet, 'strength', 0) >= full)
     digimon.dmx_shot_m = shot_m
+    #: The Mini Xros Wars deals by index, Strength and count: an XWM pet's
+    #: own Strength (its Power already holds it, less any bonus on top).
+    digimon.xwm_strength = None
+    if limits.NAME == 'XWM' and oem:
+        digimon.xwm_strength = getattr(pet, 'strength', None)
     #: The Pendulum's own hidden training stat, 0-40. It is the only strength
     #: figure that wire carries -- there is no Power field on it at all.
     digimon.effort = max(0, min(getattr(protocol_constants.PENOG, 'MAX_EFFORT', 40),
@@ -407,9 +418,11 @@ def pet_to_digimon(pet, battle_format: str, minigame_result: int = 0) -> Digimon
     digimon.ic_weapon = digimon.ic_weapon_power = 0
     digimon.ic_mini_power = None
     if limits.NAME == 'IC':
-        #: Packet 3's Power, which a device sends by stage.
-        digimon.ic_mini_power = limits.stage_value(
-            limits.MINI_POWER_BY_STAGE, getattr(pet, 'stage', 0))
+        #: Packet 3's Power: the slot's own reading for an iC pet (by the
+        #: version and index packet 1 announces), the stage's otherwise.
+        stage = getattr(pet, 'stage', 0)
+        digimon.ic_mini_power = (limits.mini_power(version, index, stage) if oem
+                                 else limits.stage_value(limits.MINI_POWER_BY_STAGE, stage))
     #: The pet's family, which says whether it can use its weapon.
     digimon.digisoul = getattr(pet, 'digisoul', None)
     if limits.NAME == 'IC':
@@ -476,6 +489,10 @@ class DComBattleSimulator:
         self.protocol = protocol or ProtocolType.V_PET
         self.opponent_digimon = None
         self.opponent_device_version = None
+        #: The line the other device belongs to when it is not this one's
+        #: (a Twin in its D-VICE link answers on the IC line: "TWIN"); the
+        #: connection's events and records take it as the battle's format.
+        self.connection_format = None
         #: The version we last put on the wire, and an override for it when
         #: the device turns out to number its line differently than we do.
         self.sent_version = None
@@ -517,6 +534,8 @@ class DComBattleSimulator:
         #: replay it rather than roll a new one.
         self._penc_decoded = None
         self._last_player_packets = None
+        #: Our packets when we opened as an iC (twin_dvice.IcOpener), else None
+        self.opener_packets = None
         self._last_opponent_packets = None
         #: Set from the payload: a compatibility pet has no version of its own
         #: to announce, so it mirrors the device's.
@@ -594,7 +613,7 @@ class DComBattleSimulator:
 
         initiator_hits = None
         if protocol_constants.fights_its_battle(self.battle_format):
-            from battle.sim.battle_utils import fight_penc, penc_hit_mask
+            from battle.sim.battle_utils import fight_penc
             won, rounds = fight_penc(
                 digimon.power, digimon.attribute,
                 getattr(digimon, 'mini_game', 0) or 0,
@@ -876,6 +895,10 @@ class DComBattleSimulator:
                 # device's (DCOM_FINAL_SEGMENT), and PacketExchange resolves
                 # them between two Omnipets.
                 packets = DMMDevice(digimon).generate_all_packets()
+            elif wire == 'XWM':
+                # The Mini's four on the Xros Mini's own framing; packet 4
+                # is a template as the Mini's (XWM.DCOM_FINAL_SEGMENT).
+                packets = XWMDevice(digimon).generate_all_packets()
             elif wire == 'IC':
                 # The Mini's packets with an empty one inserted and its own
                 # EOL. Packet 5's hits are a template for the same reason
@@ -974,7 +997,7 @@ class DComBattleSimulator:
                 opponent = self._parse_dm_opponent(packet_bytes)
             elif wire == 'PENOG':
                 opponent = self._parse_penog_opponent(packet_bytes)
-            elif wire in ('DMM', 'IC'):
+            elif wire in ('DMM', 'IC', 'XWM'):
                 opponent = self._parse_dmm_opponent(packet_bytes)
             elif wire == 'DMC':
                 opponent = self._parse_dmc_opponent(packet_bytes)
@@ -990,8 +1013,9 @@ class DComBattleSimulator:
                 shot_max = getattr(self.wire, 'MAX_SHOT', 0x3F)
                 if shot_max > 0 and not getattr(
                         self.wire, 'SHOT_IS_OMNIPET_NUMBERED', False):
-                    opponent.shot1 = protocol_constants.shot_from_wire(opponent.shot1, shot_max)
-                    opponent.shot2 = protocol_constants.shot_from_wire(opponent.shot2, shot_max)
+                    pictures = getattr(self.wire, 'SHOT_BANK', None)
+                    opponent.shot1 = protocol_constants.shot_from_wire(opponent.shot1, shot_max, pictures)
+                    opponent.shot2 = protocol_constants.shot_from_wire(opponent.shot2, shot_max, pictures)
                 # A wire whose device ids are not yet mapped onto its bank
                 # (PENOG) keeps them inside the bank rather than naming a
                 # sprite that does not exist. 0 stays "none".
@@ -1045,7 +1069,7 @@ class DComBattleSimulator:
             return self._validate_dmc_packets(packets)
         if wire == 'PENOG':
             return self._validate_penog_packets(packets)
-        if wire in ('DMM', 'IC'):
+        if wire in ('DMM', 'IC', 'XWM'):
             return self._validate_dmm_packets(packets)
         return False
 
@@ -1095,6 +1119,10 @@ class DComBattleSimulator:
         wire = self.wire.NAME
         if wire == 'IC':
             return protocol_constants.IC, ICDevice
+        # The Mini Xros Wars: the Mini's four packets, its own EOL, check and
+        # hit sense (XWMDevice gives the hits back in the Mini's sense).
+        if wire == 'XWM':
+            return protocol_constants.XWM, XWMDevice
         return protocol_constants.DMM, DMMDevice
 
     def _validate_dmm_packets(self, packets: List[bytes]) -> bool:
@@ -1448,7 +1476,11 @@ class DComBattleSimulator:
             pkt4 = packets[3]
             opponent_index = ((pkt4[0] & 0x3F) << 2) | ((pkt4[1] >> 6) & 0x03)  # 8 bits across bytes
             opponent_attribute = (pkt4[1] >> 4) & 0x03  # Bits 4-5 of byte 1
-            
+            if opponent_index == 0:
+                # Index 0 is an outsider, which announces 0 too: since
+                # Version A is 0, it must not count as a battle with one.
+                self.opponent_device_version = None
+
             # Parse packet 5: Shot_S(6) Shot_W(6) EOL(4)
             pkt5 = packets[4]
             shot1 = (pkt5[0] >> 2) & 0x3F                              # Upper 6 bits of byte 0
@@ -1550,7 +1582,6 @@ class DComBattleSimulator:
             # Packet 6: Check(4) COU(3) Hits(5) EOL(4)
             pkt6 = packets[5]
             check = (pkt6[0] >> 4) & 0xF  # 4 bits
-            cou_6 = (pkt6[0] >> 1) & 0x7  # 3 bits
             hits = ((pkt6[0] & 0x1) << 4) | ((pkt6[1] >> 4) & 0xF)  # 5 bits
             
             runtime_globals.game_console.log(f"[DComBattleSimulator] DMX parsed: order={order}, level={level}, sick={sick}, attack={attack}")
@@ -1582,8 +1613,6 @@ class DComBattleSimulator:
                 tag_meter=0
             )
             
-            # Store parsed hits for later use in battle simulation
-            opponent.dmx_hits = hits
             opponent.dmx_shot_m = shot_m
             
             return opponent
@@ -1740,9 +1769,6 @@ class DComBattleSimulator:
             )
             opponent.version = version
             opponent.effort = second.get('effort', 0)
-            opponent.penog_slot = slot
-            opponent.penog_hits = third.get('hits', 0)
-            opponent.penog_attack = second.get('attack', 0)
             return opponent
         except Exception as error:
             runtime_globals.game_console.log(
@@ -1763,7 +1789,7 @@ class DComBattleSimulator:
         """
         from battle.sim.battle_utils import (dmm_counts_for, dmm_pattern_number,
                                               ic_bars_for_pattern,
-                                              ic_pattern_number)
+                                              ic_pattern_number, xwm_counts_for)
 
         limits, device = self.mini_family()
         fields = device.parse(packets)
@@ -1780,6 +1806,24 @@ class DComBattleSimulator:
             number = ic_pattern_number(fields['rounds'])
             counts = ic_bars_for_pattern(fields['rounds'])
             key_name = "bar"
+        elif limits.NAME == 'XWM':
+            # The Xros Mini's table goes by index, Strength and count: the
+            # slot and the Power say the first two.
+            rung = limits.rung_for_power(fields['power'])
+            number = dmm_pattern_number(fields['rounds'])
+            counts = xwm_counts_for(fields['rounds'], index=fields['index'], power=fields['power'])
+            key_name = "rung %d count" % rung
+            slot_rung = limits.slot_rung(fields['index'])
+            runtime_globals.game_console.log(
+                "[DComBattleSimulator] XWM slot %d (%s), power %d (rung %d by "
+                "5 + 16 x rung + Strength 0-15), HitMe %s | packet 3's top bits %s%s"
+                % (fields['index'],
+                   "the starter" if slot_rung == 0 else
+                   ("rung %d's form" % slot_rung if slot_rung else "no raised Digimon's slot"),
+                   fields['power'], rung, format(fields['hit_me'], '05b'),
+                   format(fields['spare'], '02b'),
+                   "" if not fields['spare'] else
+                   "  **0 on every side read so far: note this battle**"))
         else:
             number = dmm_pattern_number(fields['rounds'])
             counts = dmm_counts_for(fields['rounds'])
@@ -1802,11 +1846,13 @@ class DComBattleSimulator:
         # `utilities/IC/protocol.txt`, items 5 and 6.
         if limits.NAME == 'IC':
             # Packet 3 tracks the roster slot, not the charge, and its body
-            # has matched that slot's compatibility-mode Power on both slots
-            # read so far -- see IC.OBSERVED_PACKET3_BY_INDEX. Say what it
-            # was every time, because the interesting log line is the one
-            # that does not fit.
-            known = getattr(limits, 'OBSERVED_PACKET3_BY_INDEX', None) or {}
+            # is that slot's compatibility-mode Power on every slot read on
+            # both wires -- see IC.MINI_POWER_BY_SLOT. Say what it was every
+            # time, because the interesting log line is the one that does
+            # not fit.
+            slots = getattr(limits, 'MINI_POWER_BY_SLOT', None) or {}
+            known = {index: (power << 4) | limits.EOL for index, power in
+                     slots.get(fields['version'] & 0b11, {}).items()}
             word = (int.from_bytes(bytes(packets[2])[:2], 'big')
                     if len(packets) > 2 else None)
             if word is not None:
@@ -1886,12 +1932,39 @@ class DComBattleSimulator:
                    fields.get('mini_power', 0)))
         opponent.version = version
         self.opponent_device_version = version
-        if limits.NAME == 'IC' and fields.get('index') == limits.DIGIWINDOW_INDEX:
+        self.connection_format = None
+        if limits.NAME == 'IC' and self._twin_dvice(version, fields.get('index'), packets):
+            # A Twin in its D-VICE link: a connection with a Twin, which
+            # opens no 20X DigiShop (protocol_constants.IC.TWIN_DVICE_INDEX_BIT).
+            # It sends no Digimon of its own (P2-P5 echo ours), so it
+            # resolves to no roster entry: the attribute stand-in it was
+            # given above is what is drawn.
+            self.opponent_device_version = None
+            self.connection_format = "TWIN"
+            runtime_globals.game_console.log(
+                "[DComBattleSimulator] IC index 0x%02X: a Digimon Twin in its D-VICE link (the opener's "
+                "index plus 0x40)" % opponent.index)
+            opponent.index = 0
+        elif limits.NAME == 'IC' and fields.get('index') == limits.DIGIWINDOW_INDEX:
             # A DigiWindow announces a 20X's version; its index says what it
             # is, and the module's events and unlock name it device 4.
             self.opponent_device_version = limits.DIGIWINDOW_DEVICE
         opponent.penx_fields = fields
         return opponent
+
+    def _twin_dvice(self, version, index, packets) -> bool:
+        """Whether an iC answer is a Twin's D-VICE link: version 1 and the
+        index's 0x40 bit (the opener's index plus 0x40, which no iC roster
+        reaches: protocol_constants.IC.TWIN_DVICE_INDEX_BIT). The
+        DigiWindow's own 0x57 is a Twin's only when it echoes the P2-P4 we
+        opened with (``opener_packets``, set by twin_dvice.IcOpener)."""
+        ic = protocol_constants.IC
+        if version != ic.TWIN_DVICE_VERSION or index is None or not index & ic.TWIN_DVICE_INDEX_BIT:
+            return False
+        if index != ic.DIGIWINDOW_INDEX:
+            return True
+        ours = getattr(self, 'opener_packets', None)
+        return bool(ours) and len(packets) >= 4 and [bytes(p)[:2] for p in packets[1:4]] ==             [bytes(p)[:2] for p in ours[1:4]]
 
     def _weapon_names(self, value) -> str:
         """The items whose `protocol_value` is *value* on this line, for a log.
@@ -1963,11 +2036,11 @@ class DComBattleSimulator:
         # by asking which module versions would have produced this one.
         #
         # A version outside the format's own range is not a version at all --
-        # it is what a device sends when it has nothing to say, and a real
-        # Ver.20th announces **0** in an ordinary battle. Inverting that gave
-        # every out-of-range number instead, a set the roster never uses, so
-        # the lookup found nothing and every opponent stayed a bare attribute
-        # name. Unstated means search the whole roster.
+        # it is what a device sends when it has nothing to say. Inverting that
+        # gave every out-of-range number instead, a set the roster never uses,
+        # so the lookup found nothing and every opponent stayed a bare
+        # attribute name. Unstated means search the whole roster, and so does
+        # the Ver.20th's whole wire (`DM20.INDEX_NAMES_THE_DIGIMON`).
         wire_version = getattr(self, 'opponent_device_version', None)
         versions = protocol_constants.module_versions_for_wire(
             self.battle_format, wire_version)
@@ -2282,12 +2355,6 @@ class DComBattleSimulator:
                 shot2=protocol_constants.DMOG.FORCED_ATTACK_SPRITE,
                 tag_meter=0,
             )
-            #: The slot as it arrived, not the power it was inverted into.
-            #: The inversion is lossy -- twelve slots over a 0-240 range --
-            #: and the slot is the only measure of strength this wire
-            #: exchanges, so anything deciding a battle reads this.
-            opponent.dm_slot = slot
-            opponent.dm_boost = boost
             return opponent
         except Exception as e:
             runtime_globals.game_console.log(f"[DComBattleSimulator] DM parse error: {e}")
@@ -2338,7 +2405,7 @@ class DComBattleSimulator:
                 battle_log = self._simulate_dmx_turns(player, opponent, player_packets, opponent_bytes)
             elif wire == 'PENOG' and have >= 4:
                 battle_log = self._simulate_penog_turns(player, opponent, player_packets, opponent_bytes)
-            elif wire in ('DMM', 'IC') and have >= self.wire.PACKET_COUNT:
+            elif wire in ('DMM', 'IC', 'XWM') and have >= self.wire.PACKET_COUNT:
                 battle_log = self._simulate_dmm_turns(player, opponent, player_packets, opponent_bytes)
             else:
                 # DM exchanges a verdict rather than a hit pattern, and an
@@ -2673,6 +2740,11 @@ class DComBattleSimulator:
         limits, device = self.mini_family()
         mine = device.parse(player_packets)
         theirs = device.parse(opponent_packets)
+        if getattr(self, 'connection_format', None) == "TWIN":
+            # A Twin's D-VICE answer repeats our hits rather than inverting
+            # them (protocol_constants.IC.TWIN_DVICE_INDEX): it lands where
+            # ours are 0, as the owner's real Burst and Twin did (2026-12-05).
+            theirs = dict(theirs, hits=(~mine['hits']) & 0x1F)
         runtime_globals.game_console.log(
             "[DComBattleSimulator] %s rounds - player %s hits %s, device %s hits %s"
             % (limits.NAME,
@@ -2683,20 +2755,28 @@ class DComBattleSimulator:
         opponent_hp = self.get_initial_hp(opponent)
         device_first = not self.opening
 
-        def cost(fields, value, side):
+        def cost(fields, value):
             # A Max Reliability side hits for the Just Attack's 2/3/4/8
             # where an ordinary one hits for 1/2/3/4 -- read off the iCs at
             # Reliability 31, and each side's own flag says which
             # (IC.KIND_MAX_RELIABILITY). A weapon the side can use adds its
             # Attack to that (IC.weapon_attack), by the side's own family.
+            #
+            # **The family its own packet 2 carries, for both sides**
+            # (2026-12-15): it is all a receiving iC has to go by, so both
+            # ends read one battle. Ours used to come from the pet's
+            # `digisoul` and theirs from the wire (or a roster record): a
+            # pet with no DigiSoul sends the Dragon's 0, so with a Dragon
+            # weapon each Omnipet peer gave the other side +2 and itself
+            # nothing, and the two read different winners.
             table = limits.HIT_DAMAGE
             if (getattr(limits, 'JUST_ATTACK_DAMAGE', None)
                     and limits.is_max_reliability(fields['projectile'])):
                 table = limits.JUST_ATTACK_DAMAGE
             damage = table.get(value, value)
             if getattr(limits, 'weapon_attack', None):
-                damage += limits.weapon_attack(
-                    fields.get('weapon', 0), getattr(side, 'digisoul', None))
+                family = limits.FAMILY_NAMES.get(fields.get('family'))
+                damage += limits.weapon_attack(fields.get('weapon', 0), family)
             return damage
 
         battle_log = []
@@ -2709,8 +2789,8 @@ class DComBattleSimulator:
             my_hit = (mine['hits'] >> round_) & 1
             their_hit = (theirs['hits'] >> round_) & 1
             my_value, their_value = mine['rounds'][round_], theirs['rounds'][round_]
-            my_damage = cost(mine, my_value, player)
-            their_damage = cost(theirs, their_value, opponent)
+            my_damage = cost(mine, my_value)
+            their_damage = cost(theirs, their_value)
 
             if device_first:
                 if their_hit:
@@ -3042,12 +3122,10 @@ class DComBattleSimulator:
                             player_packets: List[bytes], opponent_packets: List[bytes]):
         """Simulate turn-by-turn battle from DM20 packet A hits/dodges."""
         from battle.sim.models import TurnLog, AttackLog, DigimonStatus
-        from battle.sim.battle_utils import get_dm20_single_battle_attack_pattern
         
         runtime_globals.game_console.log("[DComBattleSimulator] Simulating DM20 battle turns...")
         
         # Extract packet A (packet 10) from both devices
-        player_pktA = player_packets[9]   # Our packet A
         opponent_pktA = opponent_packets[9]  # Device's packet A
         
         # Extract hits from Packet A

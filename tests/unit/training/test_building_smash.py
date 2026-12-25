@@ -137,7 +137,9 @@ class BuildingSmashTests(unittest.TestCase):
         self.assertEqual(self.game.phase, "alert")
         self.sound.play.assert_not_called()
         self.game.update()
-        self.sound.play.assert_called_with(training.TRAINING_READY_SOUND)
+        # The iC's own READY (owner, 2026-11-11: "we can use IC sounds for
+        # all IC minigames"), not the game's
+        self.sound.play.assert_called_with("ic20_ready")
         self.game.handle_event(("A", None))
         self.assertEqual(self.game.phase, "alert", "READY cannot be skipped")
         self.ready()
@@ -168,13 +170,17 @@ class BuildingSmashTests(unittest.TestCase):
         self.assertEqual(runtime_globals.game_state, "game")
         self.distribute.assert_called_once()
 
-    def test_a_button_leaves_the_currency_screen(self):
+    def test_b_leaves_the_currency_screen_and_a_does_not(self):
+        # A plays, B cancels (Training.handle_input, owner 2026-11-07):
+        # an A mashed past the end never skips.
         self.ready()
         self.clear_stage()
         self.run_until("aim")
         self.stop_at(APEX_MIN)
         self.run_until(phase="currency")
-        self.game.handle_event(("A", None))
+        self.game.handle_input(("A", None))
+        self.assertEqual(self.game.phase, "currency")
+        self.game.handle_input(("B", None))
         self.assertEqual(runtime_globals.game_state, "game")
 
     def test_nothing_earned_skips_the_currency_screen(self):
@@ -207,8 +213,8 @@ class BuildingSmashTests(unittest.TestCase):
     def test_b_in_the_charge_leaves_without_pay(self):
         self.ready()
         self.clear_stage()
-        self.game.handle_event(("B", None))
-        self.assertEqual(runtime_globals.game_state, "game")
+        self.game.handle_input(("B", None))
+        self.assertEqual(self.game.phase, "exit", "back to the training menu")
         self.assertEqual(game_globals.currency, {})
         self.assertEqual(self.pet.hunger, 2, "the heart stays spent")
 
@@ -264,17 +270,20 @@ class BuildingSmashTests(unittest.TestCase):
 
     def test_art_is_drawn_in_its_files_colours(self):
         """Nothing is tinted (owner, 2026-10-06): the buildings and bursts
-        are coloured in their files, the cursor screen black."""
+        are coloured in their files (assets/minigames/building_smash/, read by
+        ic_minigame.sprite on its colour key). The bar, the target and the
+        cursor are drawn in code since the minigame rework (their black
+        sprites went with the 2026-11-21 asset folders)."""
+        from training.ic_minigame import KEY
+
         def colours(surface):
-            return {tuple(surface.get_at((x, y))) for x in range(surface.get_width())
-                    for y in range(surface.get_height()) if surface.get_at((x, y)).a}
+            return {tuple(surface.get_at((x, y)))[:3] for x in range(surface.get_width())
+                    for y in range(surface.get_height())} - {KEY}
         for name in ("building_1", "building_2", "building_3",
                      "building_explosion_1", "building_explosion_2"):
-            used = colours(self.game.art(name))
+            used = colours(self.game.sprite(name))
             self.assertGreater(len(used), 3, name)
-            self.assertNotIn((0, 0, 0, 255), used, f"{name} is still the black original")
-        for name in ("building_bar", "building_target_1", "building_cursor"):
-            self.assertEqual(colours(self.game.art(name)), {(0, 0, 0, 255)}, name)
+            self.assertNotIn((0, 0, 0), used, f"{name} is still the black original")
 
     def test_every_phase_draws(self):
         runtime_globals.pet_sprites[self.pet] = [

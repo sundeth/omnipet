@@ -2,17 +2,12 @@
 # CountMatchZTraining (Arrow-based Attribute Match Training)
 #=====================================================================
 
-import random
-import pygame
-
 from core import runtime_globals
-from models.animation import PetFrame
 from training.training import Training
 from ui.ui_manager import UIManager
-from ui.minigames.count_match_z import CountMatchZ, score_arrows
+from ui.minigames.count_match_z import CountMatchZ, score_arrows, z_scenery
 from battle import combat_constants
 import core.constants as constants
-from utils.pygame_utils import blit_with_cache
 
 
 class CountMatchZTraining(Training):
@@ -21,6 +16,19 @@ class CountMatchZTraining(Training):
     Uses the CountMatchZ minigame (arrow-based counting).
     """
 
+    #: Played by shaking: A (or a tap) is the shake
+    ACTION_EVENT = "SHAKE"
+    #: The Pendulum Z's results (ui/banners/penz.py); its READY! and COUNT
+    #: are the minigame's own (ui.minigames.count_match_z)
+    BANNERS = "penz"
+    #: The hit counter (Training.draw_hud; owner, 2026-11-10: every minigame
+    #: with several waves of shots has one). The Pendulum Z scores the arrows
+    #: filled against the count asked for, not hits, so what its five shots
+    #: add up is their damage: the PENZ table's shots cost what the DMX's do
+    #: (battle_utils.get_attack_damage: 2, 3, 4, 6, a critical 10; measured
+    #: on a Pendulum Z), the first pet's, wave by wave
+    HUD_LABEL = "Damage"
+
     def __init__(self, ui_manager: UIManager):
         super().__init__(ui_manager)
         self.press_counter = 0
@@ -28,14 +36,14 @@ class CountMatchZTraining(Training):
         #: The 0-3 each pet trains at. Not super hits -- this game has
         #: none; the arrow counter is the whole score.
         self.charge_result = {}
-        self.result_text = None
         self.flash_frame = 0
-        self.anim_counter = -1
         
         # Initialize the count match Z minigame with our AnimatedSprite component
         self.count_match_z = None
         pet = self.pets[0]
         self.count_match_z = CountMatchZ(self.ui_manager, pet, self.animated_sprite)
+        # Its READY and COUNT with their scenery (a battle's charge has none)
+        self.count_match_z.scenery = True
 
     def update(self):
         """Override base update to include minigame updates."""
@@ -64,26 +72,12 @@ class CountMatchZTraining(Training):
         self.count_match_z.set_phase("count")
 
     def handle_event(self, event):
-        event_type, event_data = event
+        """The play's shakes go to the minigame (A is the shake:
+        Training.handle_input)."""
+        if self.phase == "charge" and event[0] == "SHAKE" and self.count_match_z \
+                and self.count_match_z.handle_event(event):
+            self.press_counter = self.count_match_z.get_press_counter()
 
-        if self.phase == "alert":
-            return
-        
-        if self.phase == "charge" and event_type in ("Y", "SHAKE"):
-            # Let the minigame handle the input
-            if self.count_match_z and self.count_match_z.handle_event(event):
-                self.press_counter = self.count_match_z.get_press_counter()
-        elif self.phase == "charge" and event_type == "B":
-            # B (and the EXIT button, which sends it) leaves, as in Dummy.
-            self.quit_charge()
-        elif self.phase in ["wait_attack", "attack_move", "impact"] and event_type in ["B", "START"]:
-            # Skip to result phase
-            runtime_globals.game_sound.play("cancel")
-            self.animated_sprite.stop()
-            self.phase = "result"
-            self.frame_counter = 0
-        elif self.phase == "result" and event_type in ["B", "START"]:
-            self.finish_training()
     def calculate_results(self):
         """Calculate training results based on minigame result."""
         pets = self.pets
@@ -97,9 +91,6 @@ class CountMatchZTraining(Training):
         # one Digimon and shows one row of arrows.
         result = score_arrows(self.count_match_z.get_press_counter(),
                               self.count_match_z.pet)
-
-        # Store strength result for result screen
-        self.strength_result = result
 
         for p in pets:
             self.charge_result[p] = result
@@ -116,10 +107,7 @@ class CountMatchZTraining(Training):
         self.attack_phase = 0
         self.attack_waves = [[] for _ in range(5)]
         pets = self.pets
-        total_pets = len(pets)
-        available_height = runtime_globals.SCREEN_HEIGHT
-        spacing = min(available_height // total_pets, runtime_globals.OPTION_ICON_SIZE + (20 * runtime_globals.UI_SCALE))
-        start_y = (runtime_globals.SCREEN_HEIGHT - (spacing * total_pets)) // 2
+        lead = None
 
         # Per-wave maximum kind across all pets -- drives crit-slide detection.
         wave_kinds_max = [0] * 5
@@ -131,12 +119,14 @@ class CountMatchZTraining(Training):
                 continue
             # The minigame's own 0-3 is the charge every row is keyed on.
             pattern = self.line_pattern(pet, self.charge_result.get(pet, 0), "PENZ")
+            if lead is None:
+                lead = list(pattern[:5])
             for j, kind in enumerate(pattern[:5]):
                 wave_kinds_max[j] = max(wave_kinds_max[j], kind)
             if 5 in pattern and self._is_critical_attack(pet, 5):
                 self.special_attack_active = True
 
-            pet_y = start_y + i * spacing + runtime_globals.OPTION_ICON_SIZE // 2 - main_sprite.get_height() // 2
+            pet_y = self.pet_slot(i)[1] + runtime_globals.OPTION_ICON_SIZE // 2 - main_sprite.get_height() // 2
             slot_center_y = pet_y + main_sprite.get_height() // 2
             for j, kind in enumerate(pattern[:5]):
                 sprite, is_crit = self.ladder_sprite(pet, kind)
@@ -150,76 +140,65 @@ class CountMatchZTraining(Training):
                     y = slot_center_y - sprite.get_height() // 2
                 else:
                     x = runtime_globals.SCREEN_WIDTH - runtime_globals.OPTION_ICON_SIZE - (20 * s)
-                    y = pet_y
+                    y = slot_center_y - sprite.get_height() // 2       # a double or triple is taller: centred
                 self.attack_waves[j].append((sprite, x, y))
 
         # Set attack_wave_kinds to the per-wave maximum kind across all pets
         self.attack_wave_kinds = wave_kinds_max
         self.frame_counter = 0
+        # The hit counter: the first pet's shots' damage, wave by wave
+        from battle.sim.battle_utils import get_attack_damage
+        self.hud_values = [get_attack_damage(kind, "PENZ") if kind else 0 for kind in (lead or [])]
+        self.hud_top = None
+        # The attack's scenery, painted now (the charge has just ended)
+        # rather than on its first frame
+        self._backdrop = self.make_backdrop()
+        self._backdrop.prepare()
+
+    def make_backdrop(self):
+        """Count Match Z's own scenery under its attacks (training only)."""
+        return z_scenery()
 
     def move_attacks(self):
-        """Handles the attack movement towards the bag, all in one phase."""
-        if self.current_wave_index >= len(self.attack_waves):
-            self.phase = "result"
-            self.frame_counter = 0
-            return
-
-        wave = self.attack_waves[self.current_wave_index]
-        new_wave = []
-        all_off_screen = True
-
-        # Shot sound is played by the base class on prep-end; don't duplicate here.
-
-        now = pygame.time.get_ticks()
-        if not hasattr(self, '_last_atk_tick'):
-            self._last_atk_tick = now
-        dt_ms = min(100, max(1, now - self._last_atk_tick))
-        self._last_atk_tick = now
-        speed = combat_constants.ATTACK_SPEED * 30 * dt_ms / 1000
-
-        for sprite, x, y in wave:
-            x -= speed
-            if x + (24 * runtime_globals.UI_SCALE) > 0:
-                all_off_screen = False
-                new_wave.append((sprite, x, y))
-
-        self.attack_waves[self.current_wave_index] = new_wave
-
-        # Wait at least 10 frames (at 30fps) before next wave
-        if all_off_screen and self.frame_counter >= int(4 * (constants.FRAME_RATE / 30)):
-            self.current_wave_index += 1
-            self.frame_counter = 0
+        """The five waves fly off the left edge (Training.move_waves)."""
+        self.move_waves()
 
     def draw_alert(self, surface):
         # Use the count match Z minigame to handle ready sprite drawing
         self.count_match_z.draw(surface)
+
+    def hold_ready(self):
+        """READY held at its first moment until its sound starts: the
+        minigame draws READY on its own clock, which starts with the sound
+        (the first beep's step is shown while held, and only once)."""
+        super().hold_ready()
+        if self.count_match_z:
+            self.count_match_z.view.restart()
 
     def draw_charge(self, surface):
         # Use the count match Z minigame to handle count sprite drawing
         self.count_match_z.draw(surface)
 
     def draw_attack_move(self, surface):
-        self.draw_pets(surface)
-        for wave in self.attack_waves:
-            for sprite, x, y in wave:
-                if x < runtime_globals.SCREEN_WIDTH - (90 * runtime_globals.UI_SCALE):
-                    blit_with_cache(surface, sprite, (x, y))
+        self.draw_waves(surface)
 
     def draw_result(self, screen):
         pets = self.pets
         pet = pets[0]
         hits = self.charge_result.get(pet, 0)
         
-        # Completely disable count_match_z during result phase to prevent interference
-        if self.count_match_z:
+        # The count is over: the minigame draws nothing more
+        if self.count_match_z and self.count_match_z.phase is not None:
             self.count_match_z.set_phase(None)
-        
-        # Force stop any manual countdown mode and reset AnimatedSprite state
-        self.animated_sprite.stop()
-        
-        # Set up result animation based on strength result
-        if not self.animated_sprite.is_animation_playing():
-            duration = combat_constants.RESULT_SCREEN_FRAMES / constants.FRAME_RATE
+
+        # The result banner, played once for longer than the phase lasts
+        # (the phase ends it; stopping and replaying it every frame held an
+        # animated banner on its first frame, and a replay when it ran out
+        # before a slow frame rate's phase did started it over)
+        if not getattr(self, "_result_banner_played", False):
+            self._result_banner_played = True
+            self.animated_sprite.stop()
+            duration = 3 * combat_constants.RESULT_SCREEN_FRAMES / constants.FRAME_RATE
             
             if hits == 3:
                 self.animated_sprite.play_megahit(duration)
@@ -246,7 +225,7 @@ class CountMatchZTraining(Training):
         if self.charge_result.get(self.pets[0], 0) == 3:
             for pet in self.pets:
                 pet.award_trophies(1)
-            runtime_globals.game_console.log(f"[TROPHY] Count Match Z training perfect score achieved! Trophy awarded.")
+            runtime_globals.game_console.log("[TROPHY] Count Match Z training perfect score achieved! Trophy awarded.")
 
     def get_attack_count(self):
         """

@@ -205,7 +205,7 @@ def _all_pets():
             pages = []
     pets = list(game_globals.pet_list or [])
     for page in pages:
-        pets.extend(getattr(page, "pets", None) or [])
+        pets.extend(p for p in (getattr(page, "pets", None) or []) if p is not None)
     return pets, pages
 
 
@@ -251,11 +251,6 @@ def apply_season_results(teams) -> list:
     if party_changed:
         game_globals.save()
     return applied
-
-
-def upload_size(pet) -> int:
-    """Bytes of *pet*'s JSON copy (the server refuses very large ones)."""
-    return len(json.dumps(pet_snapshot(pet)))
 
 
 def _seen_path():

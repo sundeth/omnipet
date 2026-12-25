@@ -38,13 +38,12 @@ class TouchFocusTests(unittest.TestCase):
     def components(self):
         from ui.ui_manager import UIManager
         from ui.components.button import Button
-        from ui.components.heart_meter_condition import HeartMeterCondition
+        from ui.components.frame_button import FrameButton
         manager = UIManager()
-        made = [Button(20, 20, 80, 24, "OK", lambda: None)]
-        try:
-            made.append(HeartMeterCondition(20, 60, 100, 20))
-        except TypeError:
-            pass
+        # The old Button (the cores' and minigames' touch arrows) and the
+        # reworked FrameButton every framed scene uses (HeartMeterCondition,
+        # tested here before, went with the 1.0 Status scene)
+        made = [Button(20, 20, 80, 24, "OK", lambda: None), FrameButton(20, 60, 100, "OK", callback=lambda: None)]
         for c in made:
             manager.add_component(c)
         return made
@@ -58,9 +57,9 @@ class TouchFocusTests(unittest.TestCase):
     def test_keyboard_and_mouse_still_draw_it(self):
         for mode in (runtime_globals.KEYBOARD_MODE, runtime_globals.MOUSE_MODE):
             runtime_globals.INPUT_MODE = mode
-            button = self.components()[0]
-            with self.subTest(mode=mode):
-                self.assertNotEqual(self.render(button, False), self.render(button, True))
+            for button in self.components():
+                with self.subTest(mode=mode, component=type(button).__name__):
+                    self.assertNotEqual(self.render(button, False), self.render(button, True))
 
 
 if __name__ == "__main__":

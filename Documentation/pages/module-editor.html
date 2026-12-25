@@ -155,13 +155,16 @@
         <img class="shot free" src="../assets/editor/editor_module_main.png" alt="Module tab, Main sub-tab">
 
         <h3>Images and header</h3>
-        <p>Clicking an image box picks a PNG, which is copied over the module's file of that name (no resize, no backup).</p>
+        <p>Clicking an image box picks a PNG, which is copied over the module's file of that name (no resize, no backup).
+          The game draws each image at one size and never resizes it: a picture of another size asks before it is copied,
+          and a file of the wrong size is framed in red with its label in red. Each box's tooltip gives the file, its
+          size and where the game shows it.</p>
         <table class="data-table">
           <thead><tr><th>Field</th><th>What it does</th><th>Values</th></tr></thead>
           <tbody>
-            <tr><td>Flag<br><code>Flag.png</code></td><td>The module's icon, used in the settings menu and the pet selector.</td><td>48x48 PNG</td></tr>
-            <tr><td>Logo<br><code>logo.png</code></td><td>Shown on the egg selection screen and in the Omninet module list.</td><td>480x240 PNG (the box shows it at half size)</td></tr>
-            <tr><td>BattleIcon<br><code>BattleIcon.png</code></td><td>The module's entry in the adventure list. Needed with Adventure Mode.</td><td>48x48 PNG</td></tr>
+            <tr><td>Logo<br><code>logo.png</code></td><td>The module's name as a title on a transparent canvas: the egg selection, the shop and the Omninet module list.</td><td>384x192 PNG (the box shows it at half size)</td></tr>
+            <tr><td>BattleIcon<br><code>BattleIcon.png</code></td><td>Square and opaque: the module's door in the egg selection, Adventure, the Digidex and the shop, and the button of a journey without an icon of its own. Needed with Adventure Mode.</td><td>48x48 PNG (shown at 2x)</td></tr>
+            <tr><td>Device<br><code>device_icon.png</code></td><td>The device alone, transparent and centred, no text: the link, D-Com and Arena screens. Without it they draw a plain device.</td><td>18x18 PNG (shown at 3x)</td></tr>
             <tr><td>Name<br><code>name</code></td><td>The module's name. Its Digimon are registered under it; Omninet refuses a name another user owns.</td><td>Text; a new module takes its folder name</td></tr>
             <tr><td>Version<br><code>version</code></td><td>The module's release version, shown on the egg screen and compared by the Module Library. It is not the Digimon's gameplay version.</td><td>Text, e.g. 1.0.0</td></tr>
             <tr><td>Author<br><code>author</code></td><td>Author text.</td><td>Text</td></tr>
@@ -175,21 +178,24 @@
           <thead><tr><th>Field</th><th>What it does</th><th>Values</th></tr></thead>
           <tbody>
             <tr><td>Traited Egg Rule<br><code>traited_egg_rule</code></td><td>When a dying pet leaves a Traited Egg (table below).</td><td>None, Stage V, Stage V Chance, Stage V and Battles, Win Ratio (Stage 4), Win Ratio (Stage 5), Win Ratio (Failed or Aged), Win Ratio (Failed or Aged, Lifetime), Generation, Evolution Timer, Evolution Timer (Area 45), Outlive Lifespan</td></tr>
-            <tr><td>Power Bonus Rule<br><code>power_bonus_rule</code></td><td>Where battle power above the species' Power comes from (table below).</td><td>None, Stage Table, Stage Table + Shaken, Stage Table Xros, Stage Table + G-Cells, Strength and Level, Strength Hearts +16, Strength Hearts +15, Effort, Effort Tiers, Star</td></tr>
+            <tr><td>Power Bonus Rule<br><code>power_bonus_rule</code></td><td>Where battle power above the species' Power comes from (table below).</td><td>None, Stage Table, Stage Table + Shaken, Stage Table Xros, Stage Table + G-Cells, Strength and Level, Strength Hearts +16, Strength Hearts +15, Strength Hearts +12, Effort, Effort Tiers, Star</td></tr>
             <tr><td>Effort Power Tiers<br><code>effort_power_tiers</code></td><td>For the Effort Tiers rule: rows of stage, effort and power. Of the rows for the pet's stage (0: every stage), the one with the most effort at or below the pet's adds its power. Effort is one per training and resets on evolving.</td><td>Button opening a grid: Stage (0 any), Effort from, Power +</td></tr>
             <tr><td>Jogress Cost<br><code>jogress_cost</code></td><td>The stat both pets must have full to jogress; it is set to 0 on the evolved pets. Across modules each pet pays its own module's cost.</td><td>Nothing, DP, Effort, Strength, Hunger</td></tr>
             <tr><td>Traited Egg Starting Level<br><code>traited_egg_starting_level</code></td><td>Level of a pet hatched from a Traited Egg.</td><td>0-100</td></tr>
-            <tr><td>Visible Stats<br><code>visible_stats</code></td><td>The stats the Status screen shows. It also switches mechanics: without Strength the pet has no Strength meter; Vital Values and Trophies are tracked only when listed; Stomach shows the hunger fill as hunger/stomach. A module without the key shows none, and opens with none ticked.</td><td>Edit Visible Stats... (list below)</td></tr>
-            <tr><td>Sprite Name Format<br><code>name_format</code></td><td>How a Digimon's name becomes its sprite folder or ZIP name: <code>$</code> is the name, <code>:</code> becomes <code>_</code>.</td><td>Always <code>$_dmc</code> (not editable)</td></tr>
+            <tr><td>Visible Stats<br><code>visible_stats</code></td><td>The stats the Status screen shows. It also switches mechanics: without Strength the pet has no Strength meter; Vital Values and Trophies are tracked only when listed; Stomach shows the hunger fill as hunger/stomach; Thirst and Happiness give the pets those meters, Education a grade, Discipline makes them misbehave until they are scolded, Temperature makes them feel the room's temperature. A module without the key shows none, and opens with none ticked.</td><td>Edit Visible Stats... (list below)</td></tr>
+            <tr><td>Weight Unit<br><code>weight_unit</code></td><td>The unit Status and the Library write after a weight. Without the key: g.</td><td>g, G, kg, oz</td></tr>
+            <tr><td>Education Grades<br><code>education_grades</code></td><td>With Education shown: the grade's steps, lowest first. A new pet starts on the first; a study or a petting raises it a step. Empty: E+, D+, C+, B+, A+.</td><td>Comma-separated text</td></tr>
+            <tr><td>Sprite Name Format<br><code>name_format</code></td><td>How a Digimon's name becomes its sprite folder or ZIP name: <code>$</code> is the name, <code>:</code> becomes <code>_</code>. It also names the frame set: <code>$_dmc</code> the Digimon frames 0-15, <code>$_kun</code> the DinoKun's 32, <code>$_chi</code> the Tamagotchi's 22.</td><td><code>$_dmc</code>, <code>$_kun</code>, <code>$_chi</code></td></tr>
             <tr><td>Primary Sprite Format<br><code>primary_sprite_format</code></td><td>The sprite library searched first: Color in <code>monsters</code>, Dot in <code>monsters_dot</code>, HD in <code>monsters_hidef</code>; the module's folder first, then the shared assets.</td><td>Color (Default), Dot, HD</td></tr>
             <tr><td>Secondary Sprite Format<br><code>secondary_sprite_format</code></td><td>The library searched when the primary has no sprite. A Dot module needs a complete secondary.</td><td>Color, Dot, HD (never the same as the primary)</td></tr>
             <tr><td>Enable Special Attack Sprite<br><code>enable_special_attack_sprite</code></td><td>Critical attacks use the Digimon's Special frame and Crit Attack sprite.</td><td>Checkbox</td></tr>
             <tr><td>Reverse Atk Frames<br><code>reverse_atk_frames</code></td><td>Swaps ATK1 with ATK2 and TRAIN1 with TRAIN2 when the sprites load.</td><td>Checkbox</td></tr>
             <tr><td>Count Evolution While Sleeping<br><code>count_evolution_while_sleeping</code></td><td>The evolution timer runs while the pet sleeps.</td><td>Checkbox</td></tr>
+            <tr><td>Count Evolution While Ill<br><code>count_evolution_while_ill</code></td><td>The evolution timer runs while the pet is sick or injured. Without the key: on.</td><td>Checkbox</td></tr>
             <tr><td>Evolution Win Ratio Chance<br><code>evolution_win_ratio_chance</code></td><td>The chance a route with Win Ratio or Total Win Ratio is taken, from the row with the highest ratio at or below the pet's; below every row, 0%.</td><td>Rows of win ratio from (%) and chance (%); default 0%: 100% ("Always (default)")</td></tr>
             <tr><td>Double Needs After Failed Evolution<br><code>failed_evolution_double_needs</code></td><td>A pet whose evolution failed (its timer ran out with a Win Ratio route unmet) loses hunger and strength and poops twice as fast, and so does a Stage VI+ form after 48 hours.</td><td>Checkbox</td></tr>
-            <tr><td>Event Communication<br><code>event_communication</code></td><td>The Digimon Twin's Event Communication. Not used by the game yet.</td><td>Checkbox</td></tr>
-            <tr><td>Event Outcomes<br><code>event_communication_outcomes</code></td><td>Its outcome table (fill hunger, fill strength, item, egg, nothing, each with a chance). Not used by the game yet.</td><td>Edit Event Outcomes...</td></tr>
+            <tr><td>Event Communication<br><code>event_communication</code></td><td>The Digimon Twin's Event Communication: with two of the module's Digimon in the party, the Battle menu's Specials offers an Event. Each Event costs both Digimon what a battle costs, counts for both and rolls once on the outcome table; a sick Digimon makes the other sick and a Burpmon makes the other one. From Baby II, awake and not injured.</td><td>Checkbox</td></tr>
+            <tr><td>Event Outcomes<br><code>event_communication_outcomes</code></td><td>Its outcome table (fill hunger, fill strength, item, egg, nothing, each with a chance). Rows marked Different devices are for two Digimon from different devices (the Twin's L with R), the others for two from the same device. The item rows are one outcome, the Random Feed: each Digimon then draws its own item. An egg row opens the unlock its Item names, or the special Digitama's.</td><td>Edit Event Outcomes...</td></tr>
           </tbody>
         </table>
 
@@ -222,6 +228,7 @@
             <tr><td>Strength and Level</td><td>+16 (gameplay versions 1-2) or +15; +10 at levels 3, 6 and 9.</td></tr>
             <tr><td>Strength Hearts +16</td><td>+4 per Strength heart, +16 full; nothing at 99 weight or empty Hunger.</td></tr>
             <tr><td>Strength Hearts +15</td><td>The Digimon Mini's bands: +0/+4/+8/+15 at Strength 0-3/4-7/8-11/12+.</td></tr>
+            <tr><td>Strength Hearts +12</td><td>The Digimon Twin's arrows: +0/+4/+8/+12 at Strength 0-3/4-7/8-11/12+.</td></tr>
             <tr><td>Effort</td><td>The original Pendulum's hidden effort (0-40).</td></tr>
             <tr><td>Effort Tiers</td><td>The Effort Power Tiers table.</td></tr>
             <tr><td>Star</td><td>+16 per star (Vital Bracelet).</td></tr>
@@ -230,7 +237,7 @@
 
         <h4>Visible Stats</h4>
         <p>Edit Visible Stats... opens a checklist with Select All and Select None: Age, Weight, Hunger, Stomach,
-          Strength, Trophies, Vital Values, Level, Experience, Mistakes/Condition Hearts, Sleep Disturbances, Overfeed,
+          Strength, Thirst, Happiness, Discipline, Education, Temperature, Trophies, Vital Values, Level, Experience, Mistakes/Condition Hearts, Sleep Disturbances, Overfeed,
           Injuries, Sicknesses, Effort, Power, DP, Battles, Win Rate, Total Win Rate, Evolution Timer, Sleeps, Wakes, Poop
           Time, Feed Time, Flags, G-Cells, Reliability, Digisoul, Injury Probability, Next Evolution, Virus.</p>
 
@@ -240,7 +247,8 @@
           <thead><tr><th>Field</th><th>What it does</th><th>Values</th></tr></thead>
           <tbody>
             <tr><td>Battle Minigame<br><code>battle_minigame</code></td><td>The charge minigame of the module's adventure battles; training uses it too. None skips the charge.</td><td>None, Dummy Bar, Count Bar, RPM, Count Match Color, Count Match Z, Count Match Classic, Xai Roll+Bar, Xai Bar, Punch, Mogera</td></tr>
-            <tr><td>Battle Protocol<br><code>battle_protocol</code></td><td>The device's battle protocol, for battles with real devices. Modules with the same protocol can jogress with each other.</td><td>None, DMOG, PENOG, DMM, IC, TWIN, DM20, PEN20, DMX, PENZ, DMC, PENC, DMXW</td></tr>
+            <tr><td>Battle Protocol<br><code>battle_protocol</code></td><td>The device's battle protocol, for battles with real devices. Modules with the same protocol can jogress with each other.</td><td>None, DMOG, PENOG, DMM, IC, TWIN, XWM, DM20, PEN20, DMX, PENZ, DMC, PENC, DMXW</td></tr>
+            <tr><td>Non-combat<br><code>non_combat</code></td><td>The module's pets do not battle, unless the player turns on Settings &gt; Gameplay &gt; All Pets Fight. A Baby I never battles either way. They still train.</td><td>Checkbox</td></tr>
             <tr><td>Training Strength Gain<br><code>training_strength_gain</code></td><td>Strength one training gives at each result.</td><td>Bad, Good, Great, Excellent; -1 fills the meter</td></tr>
             <tr><td>Training Weight Loss<br><code>training_weight_loss</code></td><td>Weight lost at each training result.</td><td>Bad, Good, Great, Excellent</td></tr>
             <tr><td>Training Effort Gain<br><code>training_effort_gain</code></td><td>Effort given at each training result.</td><td>Bad, Good, Great, Excellent</td></tr>
@@ -275,6 +283,15 @@
             <tr><td>Care Meat Weight Gain<br><code>care_meat_weight_gain</code></td><td>Weight added by one meat.</td><td>0-100</td></tr>
             <tr><td>Care Meat Hunger Gain<br><code>care_meat_hunger_gain</code></td><td>Hunger restored by one meat.</td><td>0-100, steps of 0.5</td></tr>
             <tr><td>Care Meat Care Mistake Time<br><code>care_meat_care_mistake_time</code></td><td>Minutes with empty Hunger before a care mistake.</td><td>1-1000</td></tr>
+            <tr><td>Standard Food Diet Group<br><code>diet_food_group</code></td><td>The diet group the standard Food counts as for this module's pets (see the items' Diet Group). 0: none.</td><td>0-8, as a colour chip</td></tr>
+            <tr><td>Care Thirst Max / Care Happiness Max<br><code>care_thirst_max</code>, <code>care_happiness_max</code></td><td>With Thirst or Happiness shown: the meter's top; Status shows up to four hearts sharing it. Without the key: 4.</td><td>1-20</td></tr>
+            <tr><td>Care Thirst / Happiness Mistake Time<br><code>care_thirst_mistake_time</code>, <code>care_happiness_mistake_time</code></td><td>Awake minutes an empty meter calls before a care mistake. 0: it never calls.</td><td>0-99999</td></tr>
+            <tr><td>Care Happiness Needs A Win<br><code>care_happiness_needs_win</code></td><td>A training lifts Happiness only when it is won. Off: won or lost.</td><td>Checkbox</td></tr>
+            <tr><td>Care Calls Repeat<br><code>care_call_repeats</code></td><td>A meter that stays empty calls again every time it would have lost one more point, and each call ignored is one more care mistake. Off: one mistake until it is filled.</td><td>Checkbox</td></tr>
+            <tr><td>Care Discipline Call Time<br><code>care_discipline_call_time</code></td><td>With Discipline shown: awake minutes a misbehaving pet calls, refusing its meal and to train, before it counts as ignored. It is answered with SCOLD in the Care scene. 0: it never misbehaves. Without the key: 14.</td><td>0-99999</td></tr>
+            <tr><td>Care Discipline Step<br><code>care_discipline_step</code></td><td>With Discipline shown: the percent a scolding adds. Only a pet that misbehaves can be scolded. Without the key: 25.</td><td>1-100</td></tr>
+            <tr><td>Care Temperature Hot / Cold<br><code>care_temperature_hot</code>, <code>care_temperature_cold</code></td><td>With Temperature shown: the room's temperature at or above Hot, or at or below Cold, makes the pets uncomfortable. The party shares one room; with the AC off it warms by itself, with it on it cools a degree every 10 minutes (the AC is a switch in the Sleep scene; switched off while a pet is too cold, the room goes straight back to 25). Without the keys: 32 and 12.</td><td>degrees C</td></tr>
+            <tr><td>Care Temperature Mistake Time / Sick Time<br><code>care_temperature_mistake_time</code>, <code>care_temperature_sick_time</code></td><td>Awake minutes an uncomfortable pet calls before a care mistake, and awake minutes uncomfortable before it falls sick; each once until the room is comfortable again. 0: never. Without the keys: 10 and 60.</td><td>0-99999</td></tr>
             <tr><td>Care Overfeed Timer<br><code>care_overfeed_timer</code></td><td>Minutes the pet refuses food after an overfeed.</td><td>0-10000</td></tr>
             <tr><td>Care Condition Heart<br><code>care_condition_heart</code></td><td>Uses condition hearts instead of a mistake count: each care mistake costs a heart.</td><td>Checkbox</td></tr>
             <tr><td>Care Can Eat Sleeping<br><code>care_can_eat_sleeping</code></td><td>The pet can eat while asleep.</td><td>Checkbox</td></tr>
@@ -301,6 +318,7 @@
             <tr><td>Care Can Train While Sick<br><code>care_can_train_while_sick</code></td><td>A sick pet can train.</td><td>Checkbox</td></tr>
             <tr><td>Care Can Battle While Injured<br><code>care_can_battle_while_injured</code></td><td>An injured pet (Skull) can battle.</td><td>Checkbox</td></tr>
             <tr><td>Care Can Train While Injured<br><code>care_can_train_while_injured</code></td><td>An injured pet can train.</td><td>Checkbox</td></tr>
+            <tr><td>Care Medicine Empties Needs<br><code>care_medicine_empties_needs</code></td><td>The medicine dose that cures a pet also empties its Hunger, Thirst and Happiness and sets its Education back to the first step (the DinoKun's injection). Cure items do not.</td><td>Checkbox</td></tr>
             <tr><td>Care Allow Below Min Weight<br><code>care_allow_below_min_weight</code></td><td>Weight can drop below the species' Min Weight, down to 1 (Digimon World). Evolving still sets the new form's weight.</td><td>Checkbox</td></tr>
             <tr><td>Care Poop Mistake Time<br><code>care_poop_mistake_time</code></td><td>Minutes a poop may stay before it costs a care mistake and a point of virus (the Poop Unclean Time criterion). 0: never.</td><td>0-1440</td></tr>
             <tr><td>Care Disturbance Sickness Count<br><code>care_disturbance_sickness_count</code></td><td>Every Nth sleep disturbance of the pet's life triggers the disturbance effect. 0: never.</td><td>0-100</td></tr>
@@ -312,6 +330,9 @@
             <tr><td>Death Sick Timer<br><code>death_sick_timer</code></td><td>Awake minutes a sickness may go untreated before death.</td><td>0-10000</td></tr>
             <tr><td>Death Injury Timer<br><code>death_injury_timer</code></td><td>Awake minutes an injury may go untreated before death.</td><td>0-10000</td></tr>
             <tr><td>Death Hunger Timer<br><code>death_hunger_timer</code></td><td>Awake minutes with empty Hunger before death. 0: off.</td><td>0-10000</td></tr>
+            <tr><td>Death Thirst / Happiness Timer<br><code>death_thirst_timer</code>, <code>death_happiness_timer</code></td><td>Awake minutes with the meter empty before death. 0: off.</td><td>0-99999</td></tr>
+            <tr><td>Care Needs Grow With Age<br><code>care_needs_aging</code></td><td>A last form past its evolution time grows more needy: every midnight from then on a point of each meter lasts a quarter less.</td><td>Checkbox</td></tr>
+            <tr><td>Death Aged Mistakes<br><code>death_aged_mistakes</code></td><td>Care mistakes made by a last form past its evolution time that kill it. 0: off.</td><td>0-100</td></tr>
             <tr><td>Death Starvation Count<br><code>death_starvation_count</code></td><td>Hunger drains that find the meter empty before death; a full meter resets it. 0: off.</td><td>0-100</td></tr>
             <tr><td>Death Debilitation Count<br><code>death_debilitation_count</code></td><td>The same for Strength (Xros Wars Color: 18).</td><td>0-100</td></tr>
             <tr><td>Death Strength Timer<br><code>death_strength_timer</code></td><td>Awake minutes with empty Strength before death. 0: off.</td><td>0-10000</td></tr>
@@ -321,7 +342,7 @@
             <tr><td>Death Save Amount<br><code>death_save_amount</code></td><td>Presses or shakes the save needs. 0: no save.</td><td>0-999</td></tr>
             <tr><td>Death Save Time<br><code>death_save_seconds</code></td><td>Seconds to make them in; out of time, the pet dies.</td><td>1-600</td></tr>
             <tr><td>Death Save Chance<br><code>death_save_chance</code></td><td>Chance (%) the pet lives once they are made (Digivice iC 5, Pendulum Progress 50, most devices 100).</td><td>0-100</td></tr>
-            <tr><td>Lifespan Rule<br><code>lifespan_rule</code></td><td>How a life ends. None: it lives on. Activity Time (Digivice iC): a form that cannot evolve 2 hours after its evolution time, or at 144 hours without one, goes near death through the death save. Old Age (Digimon World): it dies Death Old Age days into its life. Age 5 (Xros Wars Color): from 5 days old, Hunger and poop come twice as fast and 16 care mistakes in one form kill. Evolution Window (Stage IV+ Pendulum Z, Stage V+ Digital Monster X): from that stage a form evolves only when its evolution time comes; with no route met then it fails for good.</td><td>None, Activity Time, Old Age, Age 5, Evolution Window (Stage IV+), Evolution Window (Stage V+)</td></tr>
+            <tr><td>Lifespan Rule<br><code>lifespan_rule</code></td><td>How a life ends. None: it lives on. Activity Time (Digivice iC): a form that cannot evolve 2 hours after its evolution time, or at 144 hours without one, goes near death through the death save. Old Age (Digimon World): it dies Death Old Age days into its life. Age 5 (Xros Wars Color): from 5 days old, Hunger and poop come twice as fast and 16 care mistakes in one form kill. Evolution Window (Stage IV+ Pendulum Z, Stage V+ Digital Monster X): from that stage a form evolves only when its evolution time comes; with no route met then it fails for good. Final Form Time (RakuRaku DinoKun): a form that cannot evolve while alive dies of old age, with no save, its Time minutes after it took the form.</td><td>None, Activity Time, Old Age, Age 5, Evolution Window (Stage IV+), Evolution Window (Stage V+), Final Form Time</td></tr>
             <tr><td>Death Old Age<br><code>death_old_age</code></td><td>Days of life for the Old Age rule (asleep and awake, out of the Freezer). The pet cannot be saved.</td><td>0-999999</td></tr>
           </tbody>
         </table>
@@ -383,6 +404,7 @@
             <tr><td>Stage<br><code>stage</code></td><td>evolution: earned by reaching any Digimon at or above this stage.</td><td>0-8</td></tr>
             <tr><td>Amount<br><code>amount</code></td><td>The count to reach (digidex, battle, pvp; versus: battles; encounter: Friends).</td><td>Number</td></tr>
             <tr><td>Distinct<br><code>distinct</code></td><td>versus: counts different opponent devices instead of battles.</td><td>Checkbox</td></tr>
+            <tr><td>Every Friend<br><code>every_friend</code></td><td>encounter: granted once every Friend the module's battles can make has joined.</td><td>Checkbox</td></tr>
             <tr><td>Outcome<br><code>outcome</code></td><td>versus: win counts won battles only; empty counts any.</td><td>empty, win</td></tr>
             <tr><td>To<br><code>to</code></td><td>evolution: reaching any of these Digimon earns it. Click the cell to pick them.</td><td>Pet list</td></tr>
             <tr><td>List<br><code>list</code></td><td>group: every unlock listed must be held. Click the cell to pick them.</td><td>Unlock list</td></tr>
@@ -520,11 +542,15 @@
             <tr><td>Hunger Loss<br><code>hunger_loss</code></td><td>Minutes per Hunger heart lost. Higher is slower.</td><td>0-99999</td></tr>
             <tr><td>Stomach<br><code>stomach</code></td><td>Hunger hearts the pet holds; feeding past full is overfeeding.</td><td>0-100</td></tr>
             <tr><td>Strength Loss<br><code>strength_loss</code></td><td>Minutes per Strength heart lost. Higher is slower.</td><td>0-99999</td></tr>
+            <tr><td>Thirst Loss / Happiness Loss<br><code>thirst_loss</code>, <code>happiness_loss</code></td><td>With Thirst or Happiness shown: minutes per point lost, awake. 0: it never drains.</td><td>0-99999</td></tr>
+            <tr><td>Discipline Drops<br><code>discipline_drops</code></td><td>With Discipline shown: points of Hunger, Strength, Thirst and Happiness lost between two thoughts of misbehaving. The lower the Discipline, the likelier it does. 0: it never misbehaves.</td><td>0-999</td></tr>
+            <tr><td>Discipline Start<br><code>discipline_start</code></td><td>The Discipline, in percent, the form begins with. -1 (no key): it keeps what it had.</td><td>-1-100</td></tr>
             <tr><td>Min Weight<br><code>min_weight</code></td><td>Minimum Weight: the lowest weight the form can reach.</td><td>0-100</td></tr>
             <tr><td>Poop Timer<br><code>poop_timer</code></td><td>Minutes between poops.</td><td>0-99999</td></tr>
             <tr><td>Evol Weight<br><code>evol_weight</code></td><td>Weight set on evolving into this form (0: kept).</td><td>0-99</td></tr>
             <tr><td>Condition Hearts<br><code>condition_hearts</code></td><td>The form's condition hearts (with Care Condition Heart).</td><td>0-100</td></tr>
             <tr><td>Heal Doses<br><code>heal_doses</code></td><td>Medicines needed to cure a sickness or an injury. 0: the form can neither fall sick nor be injured (usual for Baby I only).</td><td>0-100</td></tr>
+            <tr><td>Sickness Time<br><code>sickness_time</code></td><td>Awake minutes the form stays well: then it falls sick by itself, and again as long after each cure. 0: never.</td><td>0-99999</td></tr>
             <tr><td>Jogress Available<br><code>jogress_available</code></td><td>Stored but not read by the game: the jogress routes decide whether a pet can jogress.</td><td>Checkbox</td></tr>
             <tr><td>Availability<br><code>availability</code></td><td>Normal: an ordinary Digimon. Unobtainable: an enemy-only record. Friend: a special encounter whose defeat registers it as a Friend (DigiXros reads the Friends).</td><td>Normal, Unobtainable, Friend</td></tr>
             <tr><td>Star<br><code>star</code></td><td>Vital Bracelet stars (the Star power rule adds 16 each).</td><td>0-99</td></tr>
@@ -601,10 +627,13 @@
             <tr><td>Total Battles<br><code>total_battles</code></td><td>Battles over the pet's whole life.</td><td>Range</td></tr>
             <tr><td>Total Win Ratio<br><code>total_win_ratio</code></td><td>Lifetime win percentage.</td><td>Range, 0-100</td></tr>
             <tr><td>Mistakes<br><code>mistakes</code></td><td>Care mistakes.</td><td>Range</td></tr>
+            <tr><td>Mistakes in Life<br><code>life_mistakes</code></td><td>Care mistakes over the pet's whole life: evolving does not clear them.</td><td>Range</td></tr>
+            <tr><td>Scoldings Missed<br><code>discipline_mistakes</code></td><td>Times it misbehaved and its call ran out with no scolding, over its whole life. Needs Discipline in the visible stats.</td><td>Range</td></tr>
             <tr><td>Level<br><code>level</code></td><td>The pet's level.</td><td>Range, 0-10</td></tr>
             <tr><td>Overfeed<br><code>overfeed</code></td><td>Feedings while full.</td><td>Range</td></tr>
             <tr><td>Sleep Disturbances<br><code>sleep_disturbances</code></td><td>Times woken or kept from sleep.</td><td>Range</td></tr>
             <tr><td>Poops on Screen<br><code>poops</code></td><td>Poops on screen when the route is checked.</td><td>Range</td></tr>
+            <tr><td>Diet (this form) / Diet (life)<br><code>diet</code>, <code>total_diet</code></td><td>Pairs of a diet group and a least share: of the grouped meals the pet ate in this form (or in its life), that group must be at least that %. All pairs must hold; a pet that ate nothing grouped meets none. Every item a pet takes counts in its group (Diet Group), the standard Food in the module's Standard Food Diet Group.</td><td>Group chip + %, a list</td></tr>
             <tr><td>Poop Unclean Time<br><code>virus</code></td><td>Virus: poops left past Care Poop Mistake Time over the pet's life. Tried at once and spent when taken.</td><td>Range</td></tr>
             <tr><td>Minutes in Form<br><code>form_minutes</code></td><td>Minutes in the current form, asleep or awake.</td><td>Range</td></tr>
             <tr><td>Area<br><code>area</code></td><td>This Digimon has won a battle in this adventure area or a later one. Progress cleared once for good belongs in Unlock Held instead.</td><td>0 (unused) or an area</td></tr>
@@ -648,7 +677,7 @@
             <tr><td>Strength<br><code>strength</code></td><td>The pet's Strength range for the form to be offered.</td><td>Range</td></tr>
             <tr><td>Megahit<br><code>megahit</code></td><td>A condition met during the battle, not a gate before it.</td><td>Checkbox (Mode Change)</td></tr>
             <tr><td>Unlock<br><code>unlock</code></td><td>A module unlock the player must hold.</td><td>Unlock name</td></tr>
-            <tr><td>Friend<br><code>friend</code></td><td>Friends that must be registered (Edit... picks them).</td><td>Pet list</td></tr>
+            <tr><td>Friend<br><code>friend</code></td><td>Friends that must be registered (Edit... picks them). A raisable Digimon of the module counts once it is in the player's Digidex.</td><td>Pet list</td></tr>
             <tr><td>Friend count<br><code>friend_count</code></td><td>How many Friends the module's list must hold (DMXW Shoutmon X7: Superior Mode, 13+).</td><td>Range</td></tr>
             <tr><td>Battle area<br><code>battle_area</code></td><td>The area of the battle: an adventure area of this module, or 0 for any other battle (events, special encounters, Versus, DCom).</td><td>Range</td></tr>
             <tr><td>DP cost<br><code>xros_cost</code></td><td>DP the form costs: offered only to a pet holding that much, spent as the battle starts (DMXW DigiXros: 1 for Shoutmon X2 up to 7 for Shoutmon X7). 0: free.</td><td>0-999</td></tr>
@@ -680,6 +709,7 @@
             <tr><td>Power<br><code>power</code></td><td>Battle power, weighed against the pet's for the hit rate.</td><td>1-999999</td></tr>
             <tr><td>Sp. Encounter<br><code>special_encounter</code></td><td>A special encounter, outside the round sequence, started by events, items, cards or passwords.</td><td>Checkbox</td></tr>
             <tr><td>Handicap<br><code>handicap</code></td><td>Points taken off the hit rate of whoever attacks this enemy: a higher handicap makes it harder to hit.</td><td>0-999999</td></tr>
+            <tr><td>Experience<br><code>experience</code></td><td>The experience beating it pays, as the device's own table gives it. Only pets whose module shows Experience earn any. Empty: a formula from its stage, power, round and area.</td><td>Empty or 0-999999</td></tr>
             <tr><td>Prize<br><code>prize</code></td><td>Item won. A win draws one prize among the round's enemies (items and packs), then rolls its chance.</td><td>Item or empty</td></tr>
             <tr><td>Main Attack<br><code>atk_main</code></td><td>Regular attack sprite (attack id + 1).</td><td>None, 1...</td></tr>
             <tr><td>Unlock<br><code>unlock</code></td><td>An unlock given when it is beaten: an adventure unlock when its battle clears the area, an encounter unlock for a special encounter or recruit.</td><td>Unlock name</td></tr>
@@ -687,6 +717,8 @@
             <tr><td>HP<br><code>hp</code></td><td>Hit points.</td><td>0-999999</td></tr>
             <tr><td>Crit Attack<br><code>atk_alt_2</code></td><td>Critical attack sprite.</td><td>None, 1...</td></tr>
             <tr><td>Friend<br><code>friend</code></td><td>Beating it registers a Friend (a round enemy or a raisable recruit). A special encounter of an Availability "Friend" Digimon registers without it.</td><td>Checkbox</td></tr>
+            <tr><td>Friend Chance<br><code>friend_chance</code></td><td>The chance in 100 a win makes Friends. Empty: always. 0: never.</td><td>0-100 or empty</td></tr>
+            <tr><td>Friends Made<br><code>friends</code></td><td>The Friends a win makes instead of this pet.</td><td>"Greymon (2010 Anime Version), MailBirdramon"</td></tr>
             <tr><td>Currency<br><code>currency</code></td><td>The currency (Shop/Currencies tab) it charges and pays.</td><td>Currency or empty</td></tr>
             <tr><td>Entry Cost<br><code>currency_cost</code></td><td>Cost of entering its area, set on round 1 (Digivice iC Coliseums 0, 100, 500, 1000 P).</td><td>0-999999 (round 1 only)</td></tr>
             <tr><td>Reward<br><code>currency_reward</code></td><td>Currency gained for beating it; a battle pays its largest reward once.</td><td>0-999999</td></tr>
@@ -695,6 +727,11 @@
             <tr><td>Attack Pattern<br><code>attack_pattern</code></td><td>The attacks it throws, one per round, on the module's battle scale (Color: 1 normal, 2 super). Empty: the pattern from its stage and effort.</td><td>"1,2,2,2,2,1"</td></tr>
           </tbody>
         </table>
+
+        <p>Edit Journey: an area of a Random journey has a Random Weight (<code>weight</code>). Each battle round of the
+          area is drawn with that weight against the other areas' rounds: 1 everywhere gives equal odds, 0 never draws
+          the area. The journey's own page in Edit Journey, and the module's Journeys documentation, list each area's
+          chance. Other styles ignore it.</p>
 
         <h3>Fast Enemy Editor and Special Encounters</h3>
         <img class="shot free" src="../assets/editor/editor_fast_enemy.png" alt="Fast Enemy Editor">
@@ -730,15 +767,18 @@
             <tr><td>Sprite Name<br><code>sprite_name</code></td><td>The icon, a PNG in the module's <code>items</code> folder. A name with no file there is listed and kept.</td><td>File name</td></tr>
             <tr><td>Effect<br><code>effect</code></td><td>What using the item does (table below).</td><td>empty, status_change, status_boost, component, digimental, dna, currency, devolve, bedding, cure, accessory, closeup, evolve, random_evolve, encounter, bundle, multiplier, training_limit</td></tr>
             <tr><td>Component Item<br><code>component_item</code></td><td>component: the item crafted from Amount copies.</td><td>Item (component only)</td></tr>
-            <tr><td>Status<br><code>status</code></td><td>The stat, ailment, slot or gain the effect works on.</td><td>hunger, strength, hp, attack, xai_roll, skip_to_boss, exp_multiplier, armor, power, vital_values, timer, dp, reliability, injury_rate, sick, injury, head, face, aura, pp, bp, ap, vp, "pp,bp,ap,hp"</td></tr>
+            <tr><td>Status<br><code>status</code></td><td>The stat, ailment, slot or gain the effect works on.</td><td>hunger, strength, thirst, happiness, hp, attack, xai_roll, skip_to_boss, exp_multiplier, armor, power, vital_values, timer, dp, reliability, injury_rate, sick, injury, head, face, aura, pp, bp, ap, vp, "pp,bp,ap,hp"</td></tr>
             <tr><td>Amount<br><code>amount</code></td><td>Size of the change or boost; component: copies per craft.</td><td>0-9999</td></tr>
             <tr><td>Boost Time<br><code>boost_time</code></td><td>status_boost with Battle Item Use area: the areas it lasts (battles, without sequential rounds). multiplier: minutes. 0 is not permanent: a status_boost ends at its first countdown, a multiplier at once (the report flags a status_boost below 1).</td><td>0-9999</td></tr>
             <tr><td>Weight Gain<br><code>weight_gain</code></td><td>Weight added or removed on use, whatever the effect.</td><td>-99-99</td></tr>
+            <tr><td>Diet Group<br><code>diet_group</code></td><td>The meal's group for the Diet evolution criteria; the editor shows it as a colour chip: 1 red, 2 green, 3 yellow, 4 blue, 5 purple, 6 orange, 7 cyan, 8 pink. 0: none.</td><td>0-8</td></tr>
             <tr><td>Protocol Value<br><code>protocol_value</code></td><td>The value a battle item sends in the DigiROM while active (Digivice iC). 0: none.</td><td>0-255</td></tr>
             <tr><td>Attack Sprite<br><code>attack_sprite</code></td><td>Attack sprite thrown while the boost is active. 0: the pet's own.</td><td>0-999</td></tr>
             <tr><td>DigiSoul<br><code>digisoul</code></td><td>dna: the DigiSoul fed (Amount of it). status_boost: only Digimon of that family can use it.</td><td>empty, Beast, Bird, Machine, Water, Dragon, Insect, Holy, Dark</td></tr>
             <tr><td>Currency<br><code>currency</code></td><td>currency: the currency paid, Amount of it.</td><td>Currency</td></tr>
             <tr><td>Reusable<br><code>reusable</code></td><td>Not used up on use.</td><td>Checkbox</td></tr>
+            <tr><td>Permanent<br><code>permanent</code></td><td>Always in the inventory while the module is installed, without a count, and never used up, as the game's Food and Vitamin: a device's own foods.</td><td>Checkbox</td></tr>
+            <tr><td>Never Refused<br><code>never_refused</code></td><td>Eaten even when the meter it fills is full, its weight added all the same.</td><td>Checkbox</td></tr>
             <tr><td>Target<br><code>target</code></td><td>evolve: the Digimon it becomes (pet's version). encounter: the special encounter fought.</td><td>Name</td></tr>
             <tr><td>Min Stage / Max Stage<br><code>min_stage</code>, <code>max_stage</code></td><td>Stages that can take the item. 0: no limit.</td><td>0-9</td></tr>
             <tr><td>Extra Effects<br><code>extra_effects</code></td><td>More effects applied after the main one: Effect, Status, Amount, Boost, Currency, DigiSoul, Item.</td><td>Effects status_change, status_boost, dna, currency, devolve, item</td></tr>
@@ -748,7 +788,7 @@
           <thead><tr><th>Effect</th><th>Uses</th><th>In the game</th></tr></thead>
           <tbody>
             <tr><td>empty</td><td>Status hunger or strength, Amount</td><td>A food.</td></tr>
-            <tr><td>status_change</td><td>Status, Amount</td><td>Changes a stat: hunger and strength as food; hp, attack and power permanently up to the module's caps; dp, timer, vital_values, reliability, injury_rate.</td></tr>
+            <tr><td>status_change</td><td>Status, Amount</td><td>Changes a stat: hunger, strength, thirst and happiness as food (a pet whose module shows no such meter refuses it); hp, attack and power permanently up to the module's caps; dp, timer, vital_values, reliability, injury_rate.</td></tr>
             <tr><td>status_boost</td><td>Status, Amount, Boost Time, DigiSoul, Protocol Value, Attack Sprite</td><td>A battle item, chosen before a battle, not from the inventory.</td></tr>
             <tr><td>component</td><td>Amount, Component Item</td><td>Crafts one Component Item.</td></tr>
             <tr><td>digimental</td><td></td><td>Used from the Armor / Item menu by Digimon whose route names it.</td></tr>
@@ -898,12 +938,18 @@
             <tr><td>Chance %<br><code>chance_percent</code></td><td>Random trigger: a weight among the module's random events (keep the total at 100 or less). Battle triggers: a chance in 100. With Draw: its share of 100.</td><td>Number</td></tr>
             <tr><td>Area / Round<br><code>area</code>, <code>round</code></td><td>EnemyBattle: the special encounter fought. BattleRun: the area run.</td><td>Numbers</td></tr>
             <tr><td>Item / Quantity<br><code>item</code>, <code>item_quantity</code></td><td>ItemPackage: the item given. BattleRun: the reward.</td><td>Item; number</td></tr>
-            <tr><td>Trigger<br><code>trigger</code></td><td>random (empty): the idle roll. adventure, area_clear, connection: after that battle. schedule: at the Schedule times of the pet's Encounter Time group.</td><td>empty, random, adventure, area_clear, connection, schedule</td></tr>
+            <tr><td>Trigger<br><code>trigger</code></td><td>random (empty): the idle roll. adventure, area_clear, connection: after that battle. any_battle: after a battle of any type (adventure, connection or Event Battle). schedule: at the Schedule times of the pet's Encounter Time group.</td><td>empty, random, adventure, area_clear, connection, any_battle, schedule</td></tr>
             <tr><td>Outcome<br><code>outcome</code></td><td>Battle triggers: after a win (default), a loss or any battle.</td><td>empty, win, loss, any</td></tr>
             <tr><td>Opp. Device<br><code>opponent_device_version</code></td><td>connection: the other side's device version. -1: any but the pet's own.</td><td>Number or empty</td></tr>
             <tr><td>Protocol<br><code>protocol</code></td><td>connection: the battle format it must be fought on (device numbers repeat across formats).</td><td>Text, e.g. IC, DMM</td></tr>
             <tr><td>Versions<br><code>versions</code></td><td>The pet versions the event is for. Empty: all.</td><td>"1, 2"</td></tr>
             <tr><td>Areas<br><code>trigger_areas</code></td><td>adventure, area_clear: the areas whose battles roll it. Empty: any.</td><td>"8, 9"</td></tr>
+            <tr><td>After Event<br><code>after_event</code></td><td>A chain: the event whose battle must be won first (module-wide, like Friends).</td><td>An event with a battle, or none</td></tr>
+            <tr><td>After Wins<br><code>after_event_wins</code></td><td>With After Event: the battles of any type to win after it. Empty: 1.</td><td>Number or empty</td></tr>
+            <tr><td>Once<br><code>once</code></td><td>The event ends when its own battle is won.</td><td>Checkbox</td></tr>
+            <tr><td>Min Stage<br><code>min_stage</code></td><td>Only for pets of at least this stage. 0: any.</td><td>Number</td></tr>
+            <tr><td>Min Effort<br><code>min_effort</code></td><td>Only for pets with at least this much effort (on a module where a training gives 1, the trainings since the pet last evolved). 0: any.</td><td>Number</td></tr>
+            <tr><td>Forms<br><code>forms</code></td><td>Only for pets of these names. Empty: any.</td><td>"OmniShoutmon, ZeigGreymon"</td></tr>
             <tr><td>Shop<br><code>shop</code></td><td>ShopAccess: the shop opened (mark it Event only).</td><td>Shop name</td></tr>
             <tr><td>Access Min<br><code>access_minutes</code></td><td>ShopAccess: 0 for good, N minutes, -1 one visit.</td><td>Number</td></tr>
             <tr><td>Draw<br><code>draw</code></td><td>Events sharing a draw name are one roll: at most one of them happens.</td><td>Text</td></tr>
@@ -984,7 +1030,7 @@
         <table class="data-table">
           <thead><tr><th>Section</th><th>What it checks</th></tr></thead>
           <tbody>
-            <tr><td>Module</td><td>Name, flag, battle icon and enemies with Adventure Mode, version, author, description, visible stats against G-Cells, Vital Values and Reliability, training effort, battle cost.</td></tr>
+            <tr><td>Module</td><td>Name, logo and device icon, the three images' sizes, a leftover Flag.png (no longer used), battle icon and enemies with Adventure Mode, version, author, description, visible stats against G-Cells, Vital Values and Reliability, training effort, battle cost.</td></tr>
             <tr><td>Unlocks</td><td>adventure unlocks without an area or with an area missing from the Battle tab, egg unlocks without a version or egg, missing labels, unknown card rewards.</td></tr>
             <tr><td>Backgrounds</td><td>Missing images, high-resolution images, names without an unlock, labels.</td></tr>
             <tr><td>Devices</td><td>No devices (an [Info]: a module without devices keeps the egg screen without them); devices sharing a device version.</td></tr>
@@ -1048,7 +1094,7 @@
         <table class="data-table">
           <thead><tr><th>Publishing needs</th><th>Uploaded</th></tr></thead>
           <tbody>
-            <tr><td><code>logo.png</code> and <code>Flag.png</code>; <code>BattleIcon.png</code> and at least one adventure enemy with Adventure Mode; at least one pet.</td><td>The whole module folder as a ZIP, with the name, version, description and category read from its <code>module.json</code>.</td></tr>
+            <tr><td><code>logo.png</code>; <code>BattleIcon.png</code> and at least one adventure enemy with Adventure Mode; at least one pet.</td><td>The whole module folder as a ZIP, with the name, version, description and category read from its <code>module.json</code>.</td></tr>
           </tbody>
         </table>
         <h3>Module Library</h3>

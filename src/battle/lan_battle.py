@@ -26,12 +26,21 @@ Messages on the link (``battle.lan_link``)::
     battle  {"type": "battle", "log": {...}}         host -> joining game
     bye     {"type": "bye"}                          cancelled
 
+An Omnipet 1.0 game cannot play a battle against a module it does not have
+(it goes back to the main screen when it looks for the module's attack art).
+A hello says the sender's game: when it is older than 1.1, this game says
+hello again, and sends its log, with its Digimon under the peer's own module
+(``shown_to``). Only ``module`` changes, so the battle is the same and only
+the art falls back there; a 1.0 game takes the newest hello.
+
 Nothing here touches pygame.
 """
 import random
 
 from battle.arena import engine
 from battle.arena import replay
+from utils import game_version
+from utils.module_names import current_module_name
 
 #: Bumped when a message or the log changes; a peer on another one is
 #: refused ("Different game version").
@@ -39,6 +48,9 @@ PROTOCOL = 1
 
 #: A team is the party's pets that can battle (the party holds up to four).
 MAX_TEAM = 4
+
+#: The first game that plays a battle against a module it does not have.
+PLAYS_ANY_MODULE = (1, 1, 0)
 
 _MAX_TEXT = 40
 
@@ -98,7 +110,7 @@ def clean_entry(raw):
     describe a Digimon that can fight."""
     if not isinstance(raw, dict):
         raise ValueError("not a Digimon")
-    name, module = _text(raw.get("name")), _text(raw.get("module"))
+    name, module = _text(raw.get("name")), current_module_name(_text(raw.get("module")))
     if not name or not module:
         raise ValueError("a Digimon needs a name and a module")
     atk_main = _bounded(raw.get("atk_main"), 0, 9999)
@@ -127,6 +139,22 @@ def clean_team(raw):
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_TEAM:
         raise ValueError("a team has 1 to %d Digimon" % MAX_TEAM)
     return [clean_entry(entry) for entry in raw]
+
+
+def needs_known_modules(game):
+    """True when the peer's *game* (its hello's) only plays modules it has."""
+    version = game_version.parse(game)
+    return version is not None and version < PLAYS_ANY_MODULE
+
+
+def shown_to(team, peer_team):
+    """*team* as such a peer can play it: an entry of a module the peer's own
+    team does not use goes under the first module that team does, the only
+    ones it is known to have (as the peer names them). *team* is not changed."""
+    theirs = [m for m in (_text(e.get("module")) for e in peer_team) if m]
+    if not theirs:
+        return list(team)
+    return [entry if entry["module"] in theirs else dict(entry, module=theirs[0]) for entry in team]
 
 
 # ---------------------------------------------------------------------------
@@ -215,8 +243,14 @@ class Session:
         self.opponent_ready = False
         self.log = None
         self.error = None
-        link.send({"type": "hello", "protocol": PROTOCOL, "game": game,
-                   "name": name, "team": self.team})
+        self.game = game
+        #: The team as the peer is told it: another only for an older game
+        self.shown_team = self.team
+        self._say_hello()
+
+    def _say_hello(self):
+        self.link.send({"type": "hello", "protocol": PROTOCOL, "game": self.game,
+                        "name": self.name, "team": self.shown_team})
 
     @property
     def state(self):
@@ -269,6 +303,11 @@ class Session:
                 return
             self.opponent = {"name": _text(message.get("name")),
                              "game": _text(message.get("game")), "team": team}
+            if needs_known_modules(self.opponent["game"]):
+                shown = shown_to(self.team, message["team"])
+                if shown != self.shown_team:
+                    self.shown_team = shown
+                    self._say_hello()
         elif kind == "ready":
             self.opponent_ready = True
         elif kind == "battle" and not self.is_host and self.ready:
@@ -294,7 +333,10 @@ class Session:
         seed = random.SystemRandom().randrange(1 << 31)
         log = fight(self.team, self.opponent["team"], seed,
                     host_name=self.name, joined_name=self.opponent["name"])
-        if not self.link.send({"type": "battle", "log": log}):
+        sent = log
+        if self.shown_team is not self.team:
+            sent = dict(log, attacker=dict(log["attacker"], pets=list(self.shown_team)))
+        if not self.link.send({"type": "battle", "log": sent}):
             self.error = "The opponent left"
             return
         self.log = log

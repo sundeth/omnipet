@@ -43,10 +43,20 @@ class GameItem:
     # medicines, its C'mon Switch, and the accessories, which are put on and
     # taken off again.
     reusable: bool = False
+    # Always in the inventory while its module is installed, without a
+    # count, and never used up: a device's own foods, as the game's Food and
+    # Vitamin (the DinoKun's, owner 2026-12-17: "they are permanent"; no
+    # shop hands them out, 2026-12-18).
+    permanent: bool = False
+    # Eaten even when the meter it fills is full, and weighs as much (the
+    # original Tamagotchi's snack: "never refused").
+    never_refused: bool = False
     # What an `evolve` item turns a pet into (a monster name on the pet's
-    # version), or the battle.json special encounter an `encounter` item
-    # starts (the enemy's name). "" for neither.
+    # version), or the pet an `encounter` item meets (its name, in a
+    # special or event journey). "" for neither.
     target: str = ""
+    # The journey an `encounter` item's target is in; "" for any.
+    journey: str = ""
     # The lowest stage that can take the item, 0 for any: the iC's
     # hidden-Ultimate items work from Child (3), its Aura on Ultimates (6).
     min_stage: int = 0
@@ -54,3 +64,15 @@ class GameItem:
     # World's evolution items work only one stage below their Digimon
     # (min_stage and max_stage the same).
     max_stage: int = 0
+    # The item leaves the inventory at midnight
+    # (`inventory_utils.expire_midnight_items`): the Twin's special foods.
+    expires_at_midnight: bool = False
+    # An Event's gift counts as used the moment it is received, and the
+    # count outlives an evolution (the Twin's Bomb, nhoko). It is not offered
+    # in the Armor / Item menu. See `evolution_rules.received_item_route`.
+    counts_on_receive: bool = False
+    # The item's diet group, 1-8, or 0 for none: each pet that eats it adds
+    # one to that group's counts, for its form and for its life, which the
+    # `diet` and `total_diet` routes read (the DinoKun's meat, plants and
+    # noodles). See `utils.evolution_rules.count_meal`.
+    diet_group: int = 0

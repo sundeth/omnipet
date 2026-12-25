@@ -1,8 +1,12 @@
+import json
 import os
+import re
 from core.constants import MODULES_FOLDER
 from models.game_module import GameModule
 from core import runtime_globals, game_globals
 from utils.asset_utils import resolve_path
+from utils import game_version
+from utils.module_names import RENAMED_MODULE_FOLDERS, all_digimon_names, current_module_name
 
 
 def get_modules_dir() -> str:
@@ -40,31 +44,95 @@ def load_modules():
     # or mid-rebuild dict — important because module syncing can call this
     # from a background thread.
     new_modules = {}
+    blocked = {}
     if not os.path.isdir(module_dir):
         runtime_globals.game_console.log(
             f"[load_modules] modules dir missing: {module_dir}")
         runtime_globals.game_modules = new_modules
+        runtime_globals.blocked_modules = blocked
         return runtime_globals.game_modules
+    superseded = _adopt_renamed_folders(module_dir)
     for folder in os.listdir(module_dir):
-        if folder.endswith(INSTALL_WORK_SUFFIXES):
-            continue            # an install's work folder, not a module
+        if folder.endswith(INSTALL_WORK_SUFFIXES) or folder in superseded:
+            continue            # an install's work folder, or an old copy
         folder_path = os.path.join(module_dir, folder)
         module_json_path = os.path.join(folder_path, "module.json")
         if os.path.isdir(folder_path) and os.path.exists(module_json_path):
+            # A module made for a newer game stays unloaded (its pets stay in
+            # the save untouched) until the game is updated.
+            minimum = game_version.declared_minimum(folder_path)
+            if not game_version.satisfies(minimum):
+                blocked[folder] = minimum
+                _report_module_too_new(_declared_name(folder_path) or folder, minimum)
+                continue
             # A corrupt or malformed module must never take the whole game
             # down — skip it, log the cause, and surface a player-facing
             # notice so they know which module failed.
             try:
                 module = GameModule(folder_path)
-                if module.adventure_mode and game_globals.battle_area.get(module.name) is None:
-                    game_globals.battle_area[module.name] = 1
-                    game_globals.battle_round[module.name] = 1
                 new_modules[module.name] = module
             except Exception as e:
                 _report_module_load_error(folder, e)
     runtime_globals.game_modules = new_modules
+    runtime_globals.blocked_modules = blocked
     runtime_globals.game_console.log(f"[SceneEggSelection] Loaded Modules: {len(new_modules)}")
     return runtime_globals.game_modules
+
+
+def _declared_name(folder: str):
+    """The name in *folder*'s module.json, or None when it cannot be read.
+    A folder that is not there is not opened: every start looks for the old
+    folder of a renamed module (modules/DMRV), and the failed open read as a
+    missing asset in the crawls."""
+    path = os.path.join(folder, "module.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f).get("name")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _rewrite_declared_name(folder: str, old: str, new: str) -> None:
+    """Change module.json's name from *old* to *new*, leaving the rest as is."""
+    if _declared_name(folder) != old:
+        return
+    path = os.path.join(folder, "module.json")
+    with open(path, "rb") as f:
+        raw = f.read()
+    pattern = rb'("name"\s*:\s*")' + re.escape(old.encode()) + rb'"'
+    temporary = path + ".renaming"
+    with open(temporary, "wb") as f:
+        f.write(re.sub(pattern, lambda m: m.group(1) + new.encode() + b'"', raw, count=1))
+    os.replace(temporary, path)
+
+
+def _adopt_renamed_folders(module_dir: str) -> set:
+    """Move an installed copy of a renamed module onto its new name.
+
+    Returns the old folders to leave unloaded because the new one is already
+    there. A different module that merely uses the old folder name is left
+    alone. If Windows holds the folder, the copy still loads under its new
+    name from where it is, and the move is tried again next time.
+    """
+    superseded = set()
+    for old, new in RENAMED_MODULE_FOLDERS.items():
+        old_dir, new_dir = os.path.join(module_dir, old), os.path.join(module_dir, new)
+        try:
+            # A listing not yet republished can install its old zip here.
+            _rewrite_declared_name(new_dir, old, new)
+            if _declared_name(old_dir) not in (old, new):
+                continue
+            if os.path.isfile(os.path.join(new_dir, "module.json")):
+                superseded.add(old)
+                continue
+            _rewrite_declared_name(old_dir, old, new)
+            _rename(old_dir, new_dir)
+        except OSError as exc:
+            runtime_globals.game_console.log(
+                f"[load_modules] Could not move module {old} to {new}: {exc}")
+    return superseded
 
 
 def _report_module_load_error(module_label: str, error: Exception):
@@ -83,11 +151,77 @@ def _report_module_load_error(module_label: str, error: Exception):
         # Never let the error-reporting path itself break module loading.
         pass
 
+
+def needs_newer_game_text(minimum) -> str:
+    """"Needs Omnipet 1.1.0", or "Needs a newer Omnipet" for a minimum
+    this game cannot read."""
+    parsed = game_version.parse(minimum)
+    return f"Needs Omnipet {game_version.text(parsed)}" if parsed else "Needs a newer Omnipet"
+
+
+def missing_module_text(name) -> str:
+    """Why module *name* is not loaded, for a Digimon kept in the freezer:
+    "Needs Omnipet 1.2.0" when it is installed and made for a newer game,
+    else "Module not installed". "" when it is loaded."""
+    if name in runtime_globals.game_modules:
+        return ""
+    for folder, minimum in (runtime_globals.blocked_modules or {}).items():
+        if name in (folder, _declared_name(os.path.join(get_modules_dir(), folder))):
+            return needs_newer_game_text(minimum)
+    return "Module not installed"
+
+
+#: The modules whose "update the game" slide this run has shown: a reload
+#: (after a sync or a download) does not show it again.
+_too_new_announced = set()
+
+
+def _report_module_too_new(name: str, minimum) -> None:
+    """Log a module this game is too old to run and, once a run, queue a
+    yellow slide: it is not broken, the game needs an update."""
+    runtime_globals.game_console.log(
+        f"[load_modules] Not loaded: {name} needs Omnipet {minimum or '?'} "
+        f"(this is {game_version.VERSION})")
+    if name in _too_new_announced:
+        return
+    _too_new_announced.add(name)
+    parsed = game_version.parse(minimum)
+    needed = f"Omnipet {game_version.text(parsed)}" if parsed else "a newer Omnipet"
+    try:
+        runtime_globals.game_message.add_slide(
+            f"{name} needs {needed}: update the game", (255, 255, 0), 90)
+    except Exception:
+        pass
+
 def get_module(name):
     """
     Returns the loaded GameModule instance by name.
     """
     return runtime_globals.game_modules[name]
+
+
+def installed_digimon_name(module_name, name):
+    """The name the installed *module_name* gives the Digimon a save, a
+    Friend list or another player calls *name*.
+
+    A module can rename a Digimon (module_names.RENAMED_DIGIMON) while a
+    player still has the copy from before installed, and a module updates
+    apart from the game: the name the installed copy holds wins, the current
+    one before an old one. With the module not installed, the current name;
+    with neither held, *name* as it was.
+    """
+    if not isinstance(name, str):
+        return name
+    names = all_digimon_names(module_name, name)
+    if len(names) < 2:
+        return name
+    module = (runtime_globals.game_modules or {}).get(current_module_name(module_name))
+    if module is None:
+        return names[0]
+    for candidate in names:
+        if module.has_monster(candidate):
+            return candidate
+    return name
 
 
 def safe_module_folder(module_name: str, module_id: str = "") -> str:
@@ -141,6 +275,15 @@ def _move_into_place(src: str, dst: str) -> None:
             raise
 
 
+#: Why the last install_zip_into refused its zip, for the player ("" when it
+#: did not refuse one): "Needs Omnipet 1.2.0".
+last_install_refusal = ""
+
+
+class ModuleTooNew(ValueError):
+    """A module zip made for a newer game than this one."""
+
+
 def install_zip_into(target_dir: str, zip_bytes: bytes, log_name: str = "") -> bool:
     """Unpack a module zip into *target_dir*, replacing what is there only once
     the new one is known good.
@@ -148,11 +291,15 @@ def install_zip_into(target_dir: str, zip_bytes: bytes, log_name: str = "") -> b
     The zip goes into a sibling folder first (a single wrapping folder
     inside it is the module's root); only once module.json is there is the
     installed module swapped out. A broken or cut-off download used to
-    delete the module the player had before it was found to be bad.
+    delete the module the player had before it was found to be bad. A
+    module made for a newer game is refused the same way, the installed
+    copy kept (last_install_refusal says why).
     """
     import io
     import zipfile
     import shutil
+    global last_install_refusal
+    last_install_refusal = ""
     staging = target_dir + ".installing"
     retired = target_dir + ".replaced"
     try:
@@ -168,6 +315,10 @@ def install_zip_into(target_dir: str, zip_bytes: bytes, log_name: str = "") -> b
             root = os.path.join(staging, entries[0])
         if not os.path.exists(os.path.join(root, 'module.json')):
             raise ValueError("the download has no module.json")
+        minimum = game_version.declared_minimum(root)
+        if not game_version.satisfies(minimum):
+            last_install_refusal = needs_newer_game_text(minimum)
+            raise ModuleTooNew(f"needs Omnipet {minimum} (this is {game_version.VERSION})")
         shutil.rmtree(retired, ignore_errors=True)
         if os.path.isdir(target_dir):
             _rename(target_dir, retired)
@@ -202,7 +353,9 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
     Always records the local name of every owned + installed module into
     ``purchases.module_names`` (keyed by the module's actual module.json name,
     matched via the install folder) so ownership checks — which egg selection
-    and the connect-exit routing rely on — work reliably.
+    and the connect-exit routing rely on — work reliably; and drops the names
+    of listed modules the account does not own (``purchases.modules``, which
+    sync_account_data matches to the server's purchase rows first).
 
     When ``download_missing`` is True it also downloads + installs any owned
     module that is absent or out of date (slow — best run off the main thread).
@@ -216,9 +369,11 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
     if not game_globals.is_progress_mode() or not omninet_service.is_logged_in():
         return False
     purchases = getattr(game_globals, 'purchases', None)
-    owned_ids = list(getattr(purchases, 'modules', None) or [])
-    if purchases is None or not owned_ids:
+    if purchases is None:
         return False
+    # Fetched even when nothing is owned: a name booked for a module the
+    # account does not own still has to go (below).
+    owned_ids = list(getattr(purchases, 'modules', None) or [])
 
     # Map the server module id -> display name from the shop listing.
     try:
@@ -229,12 +384,18 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
     if not ok or not isinstance(listing, list):
         return False
     id_to_info = {}
+    # Modules with no version this game can run (Omninet's ``compatible``,
+    # or a minimum the game itself does not meet): never downloaded here.
+    too_new = {}
     for entry in listing:
         if isinstance(entry, dict):
             mid = str(entry.get('id') or '')
             nm = entry.get('name')
             if mid and nm:
                 id_to_info[mid] = (nm, entry.get('version', '1.0'))
+                minimum = entry.get('min_game_version') or entry.get('latest_min_game_version')
+                if entry.get('compatible') is False or not game_version.satisfies(entry.get('min_game_version')):
+                    too_new[mid] = minimum
 
     # Index installed modules by their on-disk folder name so we can match a
     # server module to its installed copy regardless of whether the shop
@@ -260,6 +421,11 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
         # Only (re)download when missing or the server has a different version
         # — the same rule the shop uses.
         if existing is not None and str(getattr(existing, 'version', '')) == str(server_version):
+            continue
+        if str(mid) in too_new:
+            if download_missing:
+                runtime_globals.game_console.log(
+                    f"[ModuleSync] Skipped {name}: {needs_newer_game_text(too_new[str(mid)])}")
             continue
         if not download_missing:
             # Reconcile-names-only pass: don't fetch anything here.
@@ -300,7 +466,24 @@ def sync_owned_modules(download_missing: bool = True) -> bool:
             purchases.add_module(mid, mod.name)
             names_added = True
 
-    if changed or names_added:
+    # The names booked for modules the shop lists and the account does not
+    # own go (a Free Mode download carried into the account: online finding
+    # 29), both the shop name and the installed module's. Names of modules
+    # the shop does not list (a Beta module since withdrawn, bought then)
+    # stay: the listing cannot speak for them.
+    owned = {str(mid) for mid in owned_ids}
+    keep = set()
+    unowned = set()
+    for mid, (name, _version) in id_to_info.items():
+        mod = installed_by_folder.get(safe_module_folder(name, mid))
+        (keep if mid in owned else unowned).update(n for n in (name, getattr(mod, 'name', None)) if n)
+    stale = (unowned - keep) & purchases.module_names
+    if stale:
+        purchases.module_names -= stale
+        runtime_globals.game_console.log(
+            f"[ModuleSync] Not owned by the account, no longer usable: {', '.join(sorted(stale))}")
+
+    if changed or names_added or stale:
         try:
             game_globals.save()
         except Exception:
@@ -348,6 +531,27 @@ def _apply_purchase_entries(purchases, entries) -> dict:
             added['special'] += 1
     purchases.item_purchases_tracked = True
     return added
+
+
+def _module_row_ids(entries) -> set:
+    """The module ids among the server's purchase rows."""
+    return {str(entry.get('item_id') or entry.get('id'))
+            for entry in entries or []
+            if isinstance(entry, dict) and (entry.get('purchase_type') or '').lower() == 'module'
+            and (entry.get('item_id') or entry.get('id'))}
+
+
+def _drop_unowned_module_ids(purchases, entries) -> int:
+    """Drop the module ids the local record holds and the server's purchase
+    rows do not: every module an account owns has a row there (bought, or
+    the free first one at price 0), so an id without one never belonged to
+    the account. A Free Mode download is booked as owned in the Free save,
+    and a Progress account loaded with it took it along (online finding 29);
+    the sync used to only add, so such an account kept the modules. The
+    names are reconciled in sync_owned_modules. Returns how many went."""
+    stale = {mid for mid in purchases.modules if str(mid) not in _module_row_ids(entries)}
+    purchases.modules -= stale
+    return len(stale)
 
 
 #: The effect fields of a shop item, as `GET /shop/download/item/{id}` gives
@@ -453,9 +657,12 @@ def sync_account_data(download_missing: bool = False) -> None:
         try:
             ok, data = omninet_service.get_user_purchases()
             if ok and isinstance(data, dict):
-                added = _apply_purchase_entries(purchases, data.get('purchases') or [])
+                rows = data.get('purchases') or []
+                added = _apply_purchase_entries(purchases, rows)
+                dropped = _drop_unowned_module_ids(purchases, rows)
                 runtime_globals.game_console.log(
-                    f"[AccountSync] Synced purchases from server: {added}")
+                    f"[AccountSync] Synced purchases from server: {added}"
+                    + (f", {dropped} module(s) the account does not own dropped" if dropped else ""))
         except Exception as exc:
             runtime_globals.game_console.log(
                 f"[AccountSync] purchases pull failed: {exc}")

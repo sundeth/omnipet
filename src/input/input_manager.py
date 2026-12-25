@@ -76,7 +76,7 @@ def load_input_config():
         default_keyboard = {
             "LEFT": "K_LEFT", "RIGHT": "K_RIGHT", "UP": "K_UP", "DOWN": "K_DOWN",
             "A": "K_RETURN", "START": "K_BACKSPACE", "X": "K_LCTRL", "Y": "K_SPACE",
-            "R": "K_LSHIFT", "B": "K_ESCAPE", "SELECT": "K_TAB"
+            "L": "K_PAGEUP", "R": "K_LSHIFT", "B": "K_ESCAPE", "SELECT": "K_TAB"
         }
         
         key_map = {}
@@ -104,6 +104,88 @@ def load_input_config():
         return key_map, reverse_key_map, pin_map, joystick_button_map
 
 
+#: SDL's standard controller parts -> the game's buttons. The face buttons go
+#: by place, as the default map has always had them (the GamePi's and the
+#: SNES's layout: bottom A, right B, left Y, top X), so a pad of any make
+#: plays the same; the shoulders are L / R and so are the triggers.
+SDL_PART_ACTIONS = {
+    "a": "A", "b": "B", "x": "Y", "y": "X",
+    "back": "SELECT", "start": "START",
+    "leftshoulder": "L", "rightshoulder": "R",
+    "lefttrigger": "L", "righttrigger": "R",
+    "dpup": "UP", "dpdown": "DOWN", "dpleft": "LEFT", "dpright": "RIGHT",
+}
+#: How far a trigger (or another axis mapped as a button) goes before it is
+#: pressed, and back under which it is released.
+AXIS_PRESS = 0.5
+AXIS_RELEASE = 0.25
+
+
+def axis_key(axis, sign):
+    """The joystick map's key for an axis pushed one way ("+" or "-"):
+    triggers, and D-pads some pads report as axes past the left stick's."""
+    return f"axis:{int(axis)}{sign}"
+
+
+def joystick_map_from_sdl(mapping):
+    """The game's joystick map for a pad SDL knows (its GameController
+    mapping, a dict or the "guid,name,a:b0,..." string): raw button index ->
+    action, and ``axis_key`` -> action for triggers. A D-pad SDL reports as a
+    hat ("h0.1") is left out: the hat always gives the directions. None when
+    the mapping names none of the face buttons."""
+    if isinstance(mapping, str):
+        parts = [p for p in mapping.split(",") if ":" in p]
+        mapping = dict(p.split(":", 1) for p in parts)
+    if not isinstance(mapping, dict):
+        return None
+    out, taken = {}, set()
+    for part, action in SDL_PART_ACTIONS.items():
+        source = str(mapping.get(part, "")).strip()
+        if not source:
+            continue
+        if source.startswith("b") and source[1:].isdigit():
+            out.setdefault(int(source[1:]), action)
+            taken.add(part)
+            continue
+        sign = "+"
+        if source[:1] in "+-":
+            sign, source = source[0], source[1:]
+        inverted = source.endswith("~")
+        source = source.rstrip("~")
+        if source.startswith("a") and source[1:].isdigit():
+            if inverted:
+                sign = "-" if sign == "+" else "+"
+            axis = int(source[1:])
+            if axis in (0, 1):
+                continue        # the left stick: directions already
+            out.setdefault(axis_key(axis, sign), action)
+            taken.add(part)
+    if not taken & {"a", "b"}:
+        return None
+    return out
+
+
+def sdl_controller_mapping(index):
+    """SDL's GameController mapping of joystick *index* (a dict), or None:
+    no pygame._sdl2, or a pad SDL has no mapping for. The controller is only
+    opened to read it and closed again; its events are switched off (the
+    game reads the raw joystick's)."""
+    try:
+        from pygame._sdl2 import controller  # type: ignore
+        if not controller.get_init():
+            controller.init()
+            controller.set_eventstate(False)
+        if not controller.is_controller(index):
+            return None
+        pad = controller.Controller(index)
+        try:
+            return pad.get_mapping()
+        finally:
+            pad.quit()
+    except Exception:
+        return None
+
+
 def reload_input_mappings(input_manager):
     """Reload input mappings from configuration into an InputManager instance."""
     key_map, reverse_key_map, pin_map, joystick_button_map = load_input_config()
@@ -111,10 +193,10 @@ def reload_input_mappings(input_manager):
     input_manager.reverse_key_map = reverse_key_map
     input_manager.pin_map = pin_map
     input_manager.default_joystick_button_map = joystick_button_map
-    
+
     # Update joystick maps for connected joysticks
     for jid in input_manager.joystick_button_maps:
-        input_manager.joystick_button_maps[jid] = dict(joystick_button_map)
+        input_manager.joystick_button_maps[jid] = input_manager.map_for_joystick(jid)
 
     # GPIO events are mapped by pin when they arrive; a pin the new map adds
     # still needs its Button
@@ -153,14 +235,6 @@ class InputManager:
         self.display_width = None
         self.display_height = None
 
-        # Global click region registry (screen-space rectangles for hit-testing).
-        # These rects are in the same coordinate system as mouse_position
-        # (runtime_globals.SCREEN_WIDTH / SCREEN_HEIGHT), after any scaling
-        # done by the platform-specific entry point (e.g. Android main).
-        #
-        # Each entry: {"name": str, "rect": pygame.Rect, "priority": int}
-        self.click_regions = []
-
         # Android accelerometer support (using plyer) for shake detection
         self.android_accel_enabled = False
         self.android_accel_previous_x = None
@@ -181,13 +255,16 @@ class InputManager:
 
         # We’ll populate per‑joystick button maps after init (allows overrides).
         self.joystick_button_maps = {}  # joy_id -> {button_index: action}
+        self.joystick_indexes = {}      # joy_id -> device index (SDL's mapping)
 
         # --- State tracking sets (GPIO + joystick + mouse unified) ---
         self.just_pressed_gpio = set()
         self.active_gpio_inputs = set()
-        self._gpio_last_fire = {}   # action -> timestamp for release-cooldown debounce
 
-        self.joystick_just_pressed = set()
+        #: Directions from a hat or an axis, in the order pressed: no event
+        #: of their own is returned for them (one hat event can press two),
+        #: VirtualPetGame.handle_event hands each to the scene after the event
+        self.joystick_just_pressed = []
         self.joystick_active_inputs = set()
 
         # Track directional states separately so we emit clean changes
@@ -294,6 +371,7 @@ class InputManager:
     def init_joysticks(self):
         self.joysticks = {}
         self.joystick_button_maps.clear()
+        self.joystick_indexes.clear()
         # Guarded: SDL_Init(JOYSTICK) hard-fails in processes without the
         # SDL bootstrap -- treat that as "no joysticks".
         try:
@@ -315,20 +393,49 @@ class InputManager:
                 self.joysticks[jid] = joy
                 self.axis_state[jid] = {"x": 0, "y": 0}
                 self.hat_state[jid] = (0, 0)
-                # Use config mapping for all joysticks by default
-                self.joystick_button_maps[jid] = dict(self.default_joystick_button_map)
+                self.joystick_indexes[jid] = i
+                # The player's mapping, or this pad's own layout (SDL's)
+                # while the mapping is the default one
+                self.joystick_button_maps[jid] = self.map_for_joystick(jid)
 
                 print(f"[Input] Joystick {i} (id={jid}): {name}")
                 print(f"[Input]   Axes={axes} Buttons={buttons} Hats={hats}")
             except Exception as e:
                 print(f"[Input] Failed to init joystick {i}: {e}")
 
+    def pad_default_map(self, jid=None):
+        """The default map for pad *jid*: its layout as SDL knows it (an
+        Xbox-style pad numbers its buttons unlike a PlayStation one), else
+        the default map (PlayStation / SDL GameController numbering)."""
+        from models.game_configuration import GameConfiguration
+        index = self.joystick_indexes.get(jid)
+        if index is not None:
+            derived = joystick_map_from_sdl(sdl_controller_mapping(index))
+            if derived:
+                return derived
+        return dict(GameConfiguration.DEFAULT_JOYSTICK_MAP)
+
+    def map_for_joystick(self, jid):
+        """Pad *jid*'s map: the player's own (Remap Input) when they made
+        one, otherwise the pad's default (pad_default_map)."""
+        from models.game_configuration import GameConfiguration
+        configured = dict(self.default_joystick_button_map)
+        if configured != GameConfiguration.DEFAULT_JOYSTICK_MAP:
+            return configured
+        return self.pad_default_map(jid)
+
+    def _button_map(self, jid):
+        """The map of pad *jid*; a pad not met at start (an event built by a
+        test, a hot-plug not yet seen) takes the configured one."""
+        found = self.joystick_button_maps.get(jid)
+        return found if found is not None else self.default_joystick_button_map
+
     # ------------------------------------------------------------------
     # Unified "report action pressed/released" (joystick path)
     # ------------------------------------------------------------------
     def _joy_press(self, action):
         if action not in self.joystick_active_inputs:
-            self.joystick_just_pressed.add(action)
+            self.joystick_just_pressed.append(action)
             self.joystick_active_inputs.add(action)
 
     def _joy_release(self, action):
@@ -345,8 +452,10 @@ class InputManager:
         return pressed
     
     def get_just_pressed_joystick(self):
-        """Returns only joystick inputs (used internally by process_event)"""
-        pressed = list(self.joystick_just_pressed)
+        """The actions a hat or an axis pressed since the last call, in
+        order, as the scenes know them (ANALOG_UP comes as UP). Buttons are
+        not here: process_event returns their action itself."""
+        pressed = [a.replace("ANALOG_", "") for a in self.joystick_just_pressed]
         self.joystick_just_pressed.clear()
         return pressed
 
@@ -381,95 +490,10 @@ class InputManager:
             self.mouse_enabled = self._detect_mouse_support()
             self.mouse_detection_done = True
     
-    def is_mouse_enabled(self):
-        """Check if mouse/touch input is enabled."""
-        self._ensure_mouse_detection()
-        return self.mouse_enabled
-
-    def force_disable_mouse(self, disabled=True):
-        """Deprecated - use runtime_globals.INPUT_MODE_FORCED instead."""
-        from core import runtime_globals
-        if disabled:
-            runtime_globals.INPUT_MODE = runtime_globals.KEYBOARD_MODE
-            runtime_globals.INPUT_MODE_FORCED = True
-        else:
-            runtime_globals.INPUT_MODE_FORCED = False
-        return not disabled
-
     def is_dragging(self):
         """Check if currently dragging."""
         return self.mouse_dragging
 
-    def get_drag_start(self):
-        """Get the starting position of current drag."""
-        return self.mouse_drag_start
-
-    def get_drag_distance(self):
-        """Get the distance dragged from start position."""
-        if not self.mouse_dragging or not self.mouse_drag_start:
-            return 0
-        dx = self.mouse_position[0] - self.mouse_drag_start[0]
-        dy = self.mouse_position[1] - self.mouse_drag_start[1]
-        return (dx ** 2 + dy ** 2) ** 0.5
-
-    def is_mouse_in_rect(self, rect):
-        """Check if mouse position is inside a rectangle (x, y, width, height)."""
-        if not self.mouse_enabled:
-            return False
-        mouse_x, mouse_y = self.mouse_position
-        x, y, width, height = rect
-        return x <= mouse_x <= x + width and y <= mouse_y <= y + height
-
-    def is_mouse_hovering_option(self, options_rects):
-        """
-        Check which option the mouse is hovering over.
-        options_rects: List of tuples (x, y, width, height) for each option
-        Returns: Index of hovered option or -1 if none
-        """
-        if not self.mouse_enabled:
-            return -1
-        for i, rect in enumerate(options_rects):
-            if self.is_mouse_in_rect(rect):
-                return i
-        return -1
-
-    # ------------------------------------------------------------------
-    # Global click-region registry (screen-space hitboxes)
-    # ------------------------------------------------------------------
-    def clear_click_regions(self, name: str | None = None) -> None:
-        """Clear registered click regions.
-
-        If name is None, clears all regions. Otherwise removes only regions
-        with the given name (useful for scenes/windows cleaning up their
-        own hitboxes without affecting others).
-        """
-        if name is None:
-            self.click_regions.clear()
-        else:
-            self.click_regions = [r for r in self.click_regions if r.get("name") != name]
-
-    def register_click_region(self, name: str, rect, priority: int = 0) -> None:
-        """Register a screen-space click region.
-
-        Args:
-            name: Logical identifier for the region (e.g. "main_menu_0").
-            rect: pygame.Rect or (x, y, w, h) in screen/game coordinates.
-            priority: Higher values are returned first from hit tests.
-        """
-        if not isinstance(rect, pygame.Rect):
-            rect = pygame.Rect(*rect)
-        self.click_regions.append({"name": name, "rect": rect, "priority": priority})
-
-    def hit_test_click_regions(self, pos):
-        """Return a list of regions whose rect contains pos, sorted by priority.
-
-        pos is expected to be in the same coordinate system as mouse_position
-        (SCREEN_WIDTH/SCREEN_HEIGHT). Returns a list of region dicts.
-        """
-        hits = [r for r in self.click_regions if r["rect"].collidepoint(pos)]
-        hits.sort(key=lambda r: r.get("priority", 0), reverse=True)
-        return hits
-    
     def poll_accelerometer(self):
         """
         Poll Android accelerometer for shake detection.
@@ -508,9 +532,101 @@ class InputManager:
             self.android_accel_previous_x = x
             return None
             
-        except Exception as e:
+        except Exception:
             # Silently ignore errors to avoid spamming console
             return None
+
+    # ------------------------------------------------------------------
+    # Android light sensor: the Digivice Burst's Air Signal
+    # ------------------------------------------------------------------
+    #: A wave: the light falls under LIGHT_DROP of the brightest of the last
+    #: LIGHT_WINDOW seconds; the next one once it is back over LIGHT_RISE. In
+    #: a room darker than LIGHT_MIN lux nothing is read (no light to shade).
+    LIGHT_DROP = 0.55
+    LIGHT_RISE = 0.75
+    LIGHT_WINDOW = 1.5
+    LIGHT_MIN = 4.0
+    #: Seconds the sensor stays on after the last want_light()
+    LIGHT_LEASE = 1.0
+
+    def want_light(self):
+        """Keep the light sensor on a moment longer (the Air Signal asks
+        every frame it plays; with no asking it turns itself off). Android
+        only: the ambient light sensor beside the front camera, which needs
+        no permission; the proximity sensor where a phone has no light
+        sensor. A hand over the phone's top is the hand over the Burst's
+        sensor."""
+        from core import runtime_globals
+        if not runtime_globals.IS_ANDROID:
+            return
+        import time
+        self.light_wanted_until = time.time() + self.LIGHT_LEASE
+        if getattr(self, "light_sensor", None) is None and not getattr(self, "light_failed", False):
+            self._light_on()
+
+    def _light_on(self):
+        self.light_samples = []
+        self.light_armed = True
+        try:
+            from plyer import light  # type: ignore
+            light.enable()
+            self.light_sensor = ("light", light)
+            return
+        except Exception as e:
+            print(f"[Input] No light sensor ({e}); trying proximity")
+        try:
+            from plyer import proximity  # type: ignore
+            proximity.enable()
+            self.light_sensor = ("proximity", proximity)
+        except Exception as e:
+            print(f"[Input] No proximity sensor either ({e}): the Air Signal takes taps and shakes")
+            self.light_sensor = None
+            self.light_failed = True
+
+    def _light_off(self):
+        kind_sensor = getattr(self, "light_sensor", None)
+        self.light_sensor = None
+        if kind_sensor is not None:
+            try:
+                kind_sensor[1].disable()
+            except Exception:
+                pass
+
+    def poll_light(self):
+        """'WAVE' when a hand shades the sensor (once a shading), else None.
+        Turns the sensor off once nothing has wanted it for LIGHT_LEASE."""
+        kind_sensor = getattr(self, "light_sensor", None)
+        if kind_sensor is None:
+            return None
+        import time
+        now = time.time()
+        if now > getattr(self, "light_wanted_until", 0):
+            self._light_off()
+            return None
+        kind, sensor = kind_sensor
+        try:
+            if kind == "proximity":
+                near = bool(sensor.proximity)
+                wave = near and self.light_armed
+                self.light_armed = not near
+                return "WAVE" if wave else None
+            lux = sensor.illumination
+        except Exception:
+            return None
+        if lux is None:
+            return None
+        lux = float(lux)
+        self.light_samples = [(t, v) for t, v in self.light_samples if now - t <= self.LIGHT_WINDOW]
+        self.light_samples.append((now, lux))
+        bright = max(v for _t, v in self.light_samples)
+        if bright < self.LIGHT_MIN:
+            return None
+        if self.light_armed and lux < bright * self.LIGHT_DROP:
+            self.light_armed = False
+            return "WAVE"
+        if lux > bright * self.LIGHT_RISE:
+            self.light_armed = True
+        return None
 
     # ------------------------------------------------------------------
     # Event processing
@@ -521,6 +637,16 @@ class InputManager:
         
         # Check if we need to end an active drag due to other input
         should_end_drag = False
+
+        # A real keyboard: its keys type, no on-screen keyboard is wanted
+        # (runtime_globals.use_virtual_keyboard); a gamepad sets it back
+        if event.type in (pygame.KEYDOWN, pygame.TEXTINPUT):
+            from core import runtime_globals
+            runtime_globals.GAMEPAD_INPUT = False
+        elif event.type == pygame.JOYBUTTONDOWN or (
+                event.type == pygame.JOYHATMOTION and tuple(event.value) != (0, 0)):
+            from core import runtime_globals
+            runtime_globals.GAMEPAD_INPUT = True
         
         # --- Keyboard ---
         if event.type == pygame.KEYDOWN and event.key in self.key_map:
@@ -572,19 +698,20 @@ class InputManager:
                 
             jid = self._event_instance_id(event)
             btn = event.button
-            action = self.joystick_button_maps.get(jid, {}).get(btn)
+            action = self._button_map(jid).get(btn)
             if action:
                 # Only trigger if not already active to prevent duplicates
                 if action not in self.joystick_active_inputs:
                     if should_end_drag:
                         self._end_drag()
-                    self._joy_press(action)
+                    # returned here, so not queued in joystick_just_pressed
+                    self.joystick_active_inputs.add(action)
                     return create_simple_event(action)
 
         elif event.type == pygame.JOYBUTTONUP:
             jid = self._event_instance_id(event)
             btn = event.button
-            action = self.joystick_button_maps.get(jid, {}).get(btn)
+            action = self._button_map(jid).get(btn)
             if action:
                 self._joy_release(action)
             return None
@@ -615,15 +742,14 @@ class InputManager:
             if runtime_globals.IS_ANDROID:
                 return None  # ignore motion-mapped axes completely
 
-            # Auto-detect keyboard input mode (axis counts as keyboard)
-            if not runtime_globals.INPUT_MODE_FORCED and abs(event.value) > self.analog_deadzone:
-                runtime_globals.INPUT_MODE = runtime_globals.KEYBOARD_MODE
-
-            if self.mouse_dragging and abs(event.value) > self.analog_deadzone:
-                self._end_drag()
-
             jid = self._event_instance_id(event)
-            self._update_axis_state(jid, event.axis, event.value)
+            if self._update_axis_state(jid, event.axis, event.value):
+                # Something was pressed (a trigger at rest is no input)
+                if not runtime_globals.INPUT_MODE_FORCED:
+                    runtime_globals.INPUT_MODE = runtime_globals.KEYBOARD_MODE
+                runtime_globals.GAMEPAD_INPUT = True
+                if self.mouse_dragging:
+                    self._end_drag()
             return None
 
         # --- Mouse ---
@@ -678,19 +804,11 @@ class InputManager:
                     self.is_touching = False
                     self.touch_start_pos = None
 
-                    # Attach any matching global click regions (if registered)
-                    hits = self.hit_test_click_regions(pos)
-                    extra = {}
-                    if hits:
-                        extra["hit_regions"] = [h["name"] for h in hits]
-                        extra["hit"] = hits[0]["name"]
-                    return create_click_event(InputEventType.LCLICK, pos, extra)
+                    return create_click_event(InputEventType.LCLICK, pos)
 
                 elif event.button == 3:  # Right click release
                     from core import runtime_globals
                     runtime_globals.game_console.log(f"[Input] RCLICK at {pos}")
-                    # Right-click currently does not use global regions, but we
-                    # keep the same extension point for future use.
                     return create_click_event(InputEventType.RCLICK, pos)
             return None
 
@@ -831,12 +949,7 @@ class InputManager:
             
             # Return as left click event
             runtime_globals.game_console.log(f"[Input] Touch LCLICK: display=({display_x},{display_y}) game=({game_x},{game_y})")
-            hits = self.hit_test_click_regions((game_x, game_y))
-            extra = {}
-            if hits:
-                extra["hit_regions"] = [h["name"] for h in hits]
-                extra["hit"] = hits[0]["name"]
-            return create_click_event(InputEventType.LCLICK, (game_x, game_y), extra)
+            return create_click_event(InputEventType.LCLICK, (game_x, game_y))
         
         elif event.type == pygame.FINGERMOTION:
             # Handle touch motion as mouse motion
@@ -944,41 +1057,47 @@ class InputManager:
                 self._joy_press("DOWN")
 
     # ------------------------------------------------------------------
-    # Axis → digital directions (left stick only, axes 0/1)
+    # Axis → directions (the left stick, axes 0/1) and mapped axes (triggers)
     # ------------------------------------------------------------------
     def _update_axis_state(self, jid, axis, value):
+        """An axis moved: the left stick (axes 0 / 1) gives directions,
+        another axis the action its map names for that way (a trigger: L or
+        R). Returns whether something was pressed."""
         # ensure entry
         st = self.axis_state.setdefault(jid, {"x": 0, "y": 0})
         from core import runtime_globals
         if runtime_globals.IS_ANDROID:
-            return;
+            return False
+        pressed = False
 
-        if axis == 0:  # X
+        if axis in (0, 1):
+            key = "x" if axis == 0 else "y"
+            names = ("ANALOG_LEFT", "ANALOG_RIGHT") if axis == 0 else ("ANALOG_UP", "ANALOG_DOWN")
             new_dir = -1 if value < -self.analog_deadzone else +1 if value > self.analog_deadzone else 0
-            old_dir = st["x"]
+            old_dir = st[key]
             if new_dir != old_dir:
-                if old_dir == -1:
-                    self._joy_release("ANALOG_LEFT")
-                elif old_dir == +1:
-                    self._joy_release("ANALOG_RIGHT")
-                if new_dir == -1:
-                    self._joy_press("ANALOG_LEFT")
-                elif new_dir == +1:
-                    self._joy_press("ANALOG_RIGHT")
-                st["x"] = new_dir
+                if old_dir:
+                    self._joy_release(names[old_dir > 0])
+                if new_dir:
+                    self._joy_press(names[new_dir > 0])
+                    pressed = True
+                st[key] = new_dir
+            return pressed
 
-        elif axis == 1:  # Y
-            new_dir = -1 if value < -self.analog_deadzone else +1 if value > self.analog_deadzone else 0
-            old_dir = st["y"]
-            if new_dir != old_dir:
-                if old_dir == -1:
-                    self._joy_release("ANALOG_UP")
-                elif old_dir == +1:
-                    self._joy_release("ANALOG_DOWN")
-                if new_dir == -1:
-                    self._joy_press("ANALOG_UP")
-                elif new_dir == +1:
-                    self._joy_press("ANALOG_DOWN")
-                st["y"] = new_dir
-
-        # ignore other axes for now (add right stick if needed)
+        # Triggers (and the like): pressed past AXIS_PRESS, released under
+        # AXIS_RELEASE, each way the map names
+        mapping = self._button_map(jid)
+        for sign, beyond in (("+", value), ("-", -value)):
+            action = mapping.get(axis_key(axis, sign))
+            if not action:
+                continue
+            held_key = f"a{axis}{sign}"
+            held = st.get(held_key, False)
+            if not held and beyond > AXIS_PRESS:
+                st[held_key] = True
+                self._joy_press(action)
+                pressed = True
+            elif held and beyond < AXIS_RELEASE:
+                st[held_key] = False
+                self._joy_release(action)
+        return pressed

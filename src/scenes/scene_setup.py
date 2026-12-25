@@ -1,6 +1,12 @@
 """
 Scene Setup
 First-time setup scene for configuring input and graphics settings.
+
+UI rework 3.0 (2026-11-21, system_mockups.py, SETUP): the BLUE frame without
+EXIT over the boot screen's background, a rail of the steps and each step's
+page (ui.components.setup_board); its buttons are FrameButtons. What each step
+does is as it was, but the welcome no longer moves on by itself: it waits for
+START or SKIP SETUP.
 """
 
 import pygame
@@ -17,15 +23,11 @@ def _is_desktop_platform() -> bool:
         return False
     return platform.system() in ("Windows", "Darwin")
 
-from ui.components.label import Label
-from ui.components.image import Image
-from ui.components.button import Button
-from ui.components.game_mode_selector import GameModeSelector
-from ui.components.menu import Menu
-from ui.ui_constants import BASE_RESOLUTION
+from ui.components.frame_button import FrameButton
+from ui.components.setup_board import ModeChooser, SetupBoard
 from ui.windows.window_background import WindowBackground
-from ui.ui_manager import UIManager
 from core import game_globals, runtime_globals
+from scenes.base_scene import BaseScene
 from input.input_manager import GPIO_RELEASE_EVENT
 from models.game_configuration import GameConfiguration
 from services.omninet_service import omninet_service
@@ -34,12 +36,18 @@ from utils.asset_utils import image_load
 from utils import navigation_utils
 
 
-class SceneSetup:
+class SceneSetup(BaseScene):
     """
     Setup scene for first-time configuration.
     Guides users through input and graphics setup for optimal performance.
     """
     
+    THEME = "BLUE"
+    TITLE = "SETUP"
+    MOTIF = None
+    #: The row of a step's buttons (1x)
+    BUTTONS_Y = 200
+
     # Input buttons to configure (in order)
     INPUT_BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "L", "R", "START", "SELECT"]
 
@@ -47,52 +55,17 @@ class SceneSetup:
         """
         Initializes the setup scene with UI elements.
         """
-        self.background = WindowBackground(True)
-        # NAVY theme — quiet deep-blue palette so the player's focus
-        # stays on the setup buttons.  External border disabled so the
-        # UI manager doesn't draw a coloured frame around the screen.
-        self.ui_manager = UIManager("NAVY")
-        self.ui_manager.show_external_border = False
-        
         # Phase management
         # Order: welcome -> input_intro -> input_detect -> input_mapping -> graphics_test -> complete
         self.phase = "welcome"
         self.phase_timer = int(5 * game_globals.configuration.frame_rate)  # 5 seconds per phase
-        
-        # Title label - centered (240x240 coordinates)
-        title_y = 40
-        self.title_label = Label(
-            x=10,
-            y=title_y,
-            text="Welcome to Omnipet!",
-            is_title=True,
-            color_override=(255, 255, 255),
-            center=False,
-            word_wrap=False,
-            max_width=220
-        )
-        
-        # Subtitle label - below title.  The actual text is set by
-        # _enter_welcome_phase() so it matches the player's input mode
-        # (touch / mouse get "Press the Skip button"; keyboard / gamepad
-        # get "Press START or B to skip setup").
-        subtitle_y = title_y + 40
-        self.subtitle_label = Label(
-            x=10,
-            y=subtitle_y,
-            text="",
-            color_override=(200, 200, 200),
-            center=False,
-            word_wrap=True,
-            max_width=220
-        )
-        
-        # Controller image (hidden initially)
-        self.controller_image = None
-        
-        self.ui_manager.add_component(self.title_label)
-        self.ui_manager.add_component(self.subtitle_label)
-        
+        #: What the step's page says (update_labels)
+        self.heading = "Welcome to Omnipet!"
+        self.subheading = ""
+        #: The rail of steps; not when Settings > Change Mode opens the mode alone
+        self.show_rail = True
+        self.board = None
+
         # Input setup variables
         self.detected_input_type = None  # "keyboard", "gpio", "joystick"
         self.current_button_index = 0
@@ -100,7 +73,6 @@ class SceneSetup:
         self.temp_gpio_map = {}
         self.temp_joystick_map = {}
         self.input_wait_timer = 0
-        self.last_raw_input = None  # Store last detected raw input for mapping
         
         # Graphics test variables
         self.test_surface = None
@@ -116,45 +88,58 @@ class SceneSetup:
         self.test_message_timer = 0
         self.real_screen_width = 0
         self.real_screen_height = 0
-        self.graphics_accepted = None  # None = waiting, True = accepted, False = rejected
         
         # Game mode selector (created on demand)
         self.game_mode_selector = None
-        # Account chooser menu, opened when the user picks Progress Mode
-        # and the device already has a valid linked account.
-        self.account_menu = None
-        # Per-phase action buttons.  Mouse / touch sessions can't press
-        # gamepad buttons, so each phase that needs an out-of-band exit
-        # (Skip) or commit (Confirm / Cancel) builds these on demand
-        # and tears them down before transitioning to the next phase.
-        self._skip_button = None
-        self._confirm_button = None
-        self._cancel_button = None
+        #: The step's buttons (mouse and touch can't press gamepad buttons)
+        self._phase_buttons = []
         # Async-result handoff: set by the validate_device worker thread,
         # consumed on the main thread inside update() so any UI mutation
         # happens on the same thread the UIManager is iterated on.
         # Values: None = no result yet, ("ok", username) = good, ("fail", None) = login.
         self._account_check_result = None
+        self.checking_account = False
+
+        self._build_scene()
 
         if game_globals.setup_game_mode:
             game_globals.setup_game_mode = False
             runtime_globals.game_console.log("[SceneSetup] Jumping directly to mode selection")
+            self.show_rail = False
+            self.set_title("GAME MODE")
             self.start_game_mode_selection()
         else:
             self._enter_welcome_phase()
             runtime_globals.game_console.log("[SceneSetup] Initialized in welcome phase")
+
+    def _build_scene(self) -> None:
+        """The frame at the screen's current scale (again after the graphics
+        test changes the resolution)."""
+        BaseScene.__init__(self)
+        self.window_background = WindowBackground(True)
+        self.ui_manager.show_external_border = False
+        self.background.visible = False
+        self.exit_button.visible = self.exit_button.focusable = False
+        self._phase_buttons = []
+        self.game_mode_selector = None
+
+    def setup_content(self) -> None:
+        self.board = SetupBoard(self)
+        self.ui_manager.add_component(self.board)
 
     # ------------------------------------------------------------------
     # Phase entry helpers
     # ------------------------------------------------------------------
 
     def _enter_welcome_phase(self) -> None:
-        """Set the welcome-phase subtitle and (if needed) a Skip button."""
-        if self._is_touch_mode():
-            self.subtitle_label.set_text("Press the Skip button to skip setup")
-            self._show_skip_button(self._on_skip_entire_setup)
-        else:
-            self.subtitle_label.set_text("Press START or B to skip setup")
+        """The welcome's two buttons."""
+        self._set_actions([("START", self._on_welcome_start, "A few questions, then your egg"),
+                           ("SKIP SETUP", self._on_skip_entire_setup, "Keep default controls and screen")],
+                          wide_first=True)
+
+    def _on_welcome_start(self) -> None:
+        self._clear_phase_buttons()
+        self.transition_from_welcome()
 
     def _on_skip_entire_setup(self) -> None:
         """Equivalent of the START-press skip from the welcome phase."""
@@ -177,9 +162,9 @@ class SceneSetup:
         self.complete_setup()
 
     def update_labels(self, title: str, subtitle: str) -> None:
-        """Update the text labels."""
-        self.title_label.set_text(title)
-        self.subtitle_label.set_text(subtitle)
+        """What the step's page says."""
+        self.heading = title
+        self.subheading = subtitle
 
     # ------------------------------------------------------------------
     # Input-mode helpers
@@ -215,70 +200,53 @@ class SceneSetup:
     # ------------------------------------------------------------------
 
     def _clear_phase_buttons(self) -> None:
-        """Remove any Skip / Confirm / Cancel buttons left over from a phase."""
-        for attr in ("_skip_button", "_confirm_button", "_cancel_button"):
-            btn = getattr(self, attr, None)
-            if btn is not None:
-                try:
-                    self.ui_manager.remove_component(btn)
-                except Exception:
-                    pass
-                setattr(self, attr, None)
+        """Remove the buttons left over from a phase."""
+        for button in self._phase_buttons:
+            try:
+                self.ui_manager.remove_component(button)
+            except Exception:
+                pass
+        self._phase_buttons = []
+        self.ui_manager.master_ui_dirty = True
+
+    def _set_actions(self, actions, focus=0, wide_first=False) -> None:
+        """The step's buttons along the bottom: (label, callback, what the
+        bar says), a callback of None for one that cannot be pressed yet."""
+        self._clear_phase_buttons()
+        if len(actions) == 1:
+            places = [(60, 120)]
+        elif wide_first:
+            places = [(6, 136), (150, 84)]
+        else:
+            places = [(6, 110), (124, 110)]
+        for (label, callback, words), (x, width) in zip(actions, places):
+            self._add_button(x, self.BUTTONS_Y, width, label, callback, words)
+        self.ui_manager.set_focused_component(self._phase_buttons[min(focus, len(self._phase_buttons) - 1)])
+
+    def _add_button(self, x, y, width, label, callback, words) -> None:
+        button = FrameButton(x, y, width, label, callback=callback)
+        button.centered = True
+        button.label_role = "icon"
+        button.description = words
+        if callback is None:
+            button.set_enabled(False)
+        self.ui_manager.add_component(button)
+        self._phase_buttons.append(button)
 
     def _show_skip_button(self, callback) -> None:
-        """Mount a bottom-right Skip button wired to *callback*.
-
-        Called from any phase whose Skip path can't be reached via
-        keyboard / gamepad (so touch / mouse players still have an
-        out).  Safe to call multiple times in a single phase — the
-        previous button is cleared first.
-        """
-        if self._skip_button is not None:
-            try:
-                self.ui_manager.remove_component(self._skip_button)
-            except Exception:
-                pass
-            self._skip_button = None
-        btn_w, btn_h = 56, 22
-        x = BASE_RESOLUTION - btn_w - 8
-        y = BASE_RESOLUTION - btn_h - 8
-        self._skip_button = Button(
-            x, y, btn_w, btn_h, "SKIP", callback,
-            cut_corners={'tl': True, 'tr': False, 'bl': False, 'br': True},
-        )
-        self.ui_manager.add_component(self._skip_button)
+        """A Skip button, for a phase whose skip a touch or mouse player
+        could not reach with a key."""
+        self._set_actions([("SKIP", callback, "Keep the defaults")])
 
     def _show_confirm_cancel_buttons(self, on_confirm, on_cancel) -> None:
-        """Mount centred Confirm + Cancel buttons (used by graphics_confirm)."""
-        if self._confirm_button is not None:
-            try:
-                self.ui_manager.remove_component(self._confirm_button)
-            except Exception:
-                pass
-            self._confirm_button = None
-        if self._cancel_button is not None:
-            try:
-                self.ui_manager.remove_component(self._cancel_button)
-            except Exception:
-                pass
-            self._cancel_button = None
-
-        btn_w, btn_h = 80, 24
-        gap = 10
-        total_w = 2 * btn_w + gap
-        x0 = (BASE_RESOLUTION - total_w) // 2
-        y = BASE_RESOLUTION - btn_h - 16
-        cut = {'tl': True, 'tr': False, 'bl': False, 'br': True}
-        self._confirm_button = Button(
-            x0, y, btn_w, btn_h, "CONFIRM", on_confirm, cut_corners=cut)
-        self._cancel_button = Button(
-            x0 + btn_w + gap, y, btn_w, btn_h, "CANCEL", on_cancel, cut_corners=cut)
-        self.ui_manager.add_component(self._confirm_button)
-        self.ui_manager.add_component(self._cancel_button)
+        """KEEP and DEFAULT (graphics_confirm)."""
+        self._set_actions([("KEEP", on_confirm, "Keep this graphics setting"),
+                           ("DEFAULT", on_cancel, "Use the default graphics")])
 
     def update(self) -> None:
         """Updates the setup scene based on current phase."""
-        self.ui_manager.update()
+        self.set_description(self.board.describe())
+        BaseScene.update(self)
 
         # Drain any pending result from the saved-account validate worker.
         # Done on the main thread so the Menu component / change_scene
@@ -307,11 +275,7 @@ class SceneSetup:
             pass  # Menu component handles its own input
 
     def update_welcome(self) -> None:
-        """Update welcome phase - waits for timer then transitions."""
-        self.phase_timer -= 1
-        
-        if self.phase_timer <= 0:
-            self.transition_from_welcome()
+        """The welcome waits for START or SKIP SETUP."""
 
     def transition_from_welcome(self) -> None:
         """Transition from welcome to next phase.
@@ -355,37 +319,12 @@ class SceneSetup:
         self.update_labels("Setting up input", "Press any button to configure")
         self.phase_timer = int(5 * game_globals.configuration.frame_rate)  # 5 seconds
 
-        # Show controller image
-        self.show_controller_image()
-
         # Touch / mouse can't press gamepad buttons — give them a Skip
-        # affordance so they aren't trapped staring at a controller diagram.
+        # affordance so they aren't trapped on this step.
         if self._is_touch_mode():
             self._show_skip_button(self._on_skip_input_setup)
 
         runtime_globals.game_console.log("[SceneSetup] Input intro started")
-
-    def show_controller_image(self) -> None:
-        """Display the controller image."""
-        if self.controller_image is None:
-            sprite_path = "assets/Controllers.png"
-            if os.path.exists(sprite_path):
-                # Shrunk + left-aligned so the bottom-right SKIP button
-                # (touch / mouse) is not occluded.
-                img_size = 160
-                y = (BASE_RESOLUTION - img_size) // 2
-                self.controller_image = Image(
-                    x=0, y=y,
-                    width=img_size, height=img_size,
-                    image_path=sprite_path
-                )
-                self.ui_manager.add_component(self.controller_image)
-
-    def hide_controller_image(self) -> None:
-        """Hide the controller image."""
-        if self.controller_image is not None:
-            self.ui_manager.remove_component(self.controller_image)
-            self.controller_image = None
 
     def update_input_intro(self) -> None:
         """Update input intro phase."""
@@ -407,6 +346,9 @@ class SceneSetup:
                 "on your input device (START/B to skip)",
             )
         self.detected_input_type = None
+        self.temp_keyboard_map = {}
+        self.temp_gpio_map = {}
+        self.temp_joystick_map = {}
         self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # 30 second timeout
 
         runtime_globals.game_console.log("[SceneSetup] Input detection started")
@@ -420,14 +362,13 @@ class SceneSetup:
             runtime_globals.game_console.log("[SceneSetup] Input detection timed out")
             self.skip_input_setup()
 
-    def start_input_mapping(self) -> None:
-        """Start mapping individual buttons."""
+    def start_input_mapping(self, first_button: int = 0) -> None:
+        """Start mapping individual buttons, from *first_button*: the detect
+        step has already mapped what comes before it (it used to be reset
+        here, so the player was asked for UP a second time)."""
         self._clear_phase_buttons()
         self.phase = "input_mapping"
-        self.current_button_index = 0
-        self.temp_keyboard_map = {}
-        self.temp_gpio_map = {}
-        self.temp_joystick_map = {}
+        self.current_button_index = first_button
 
         # Copy F-keys to temp map (not remappable)
         for i in range(1, 13):
@@ -435,7 +376,8 @@ class SceneSetup:
 
         # Touch / mouse can't map gamepad buttons — give them an out.
         if self._is_touch_mode():
-            self._show_skip_button(self._on_skip_input_setup)
+            self._set_actions([("USE DEFAULT", self.use_default_for_current_button, "Keep this button's default"),
+                               ("SKIP", self._on_skip_input_setup, "Keep the default controls")])
 
         self.prompt_next_button()
 
@@ -482,11 +424,15 @@ class SceneSetup:
                         self.temp_gpio_map[pin] = button
                         break
             elif self.detected_input_type == "joystick":
-                for btn_idx, action in GameConfiguration.DEFAULT_JOYSTICK_MAP.items():
-                    if action == button:
-                        self.temp_joystick_map[btn_idx] = button
-                        break
-            
+                # the pad's own layout (an Xbox-style pad's differs); a
+                # direction its D-pad or stick gives needs no button
+                if not (button in self.INPUT_BUTTONS[:4] and getattr(self, "_pad_directions", False)):
+                    defaults = runtime_globals.game_input.pad_default_map(getattr(self, "_mapping_joy", None))
+                    for btn_idx, action in defaults.items():
+                        if action == button and btn_idx not in self.temp_joystick_map:
+                            self.temp_joystick_map[btn_idx] = button
+                            break
+
             self.current_button_index += 1
             self.prompt_next_button()
 
@@ -514,11 +460,12 @@ class SceneSetup:
         self.phase = "input_complete"
         self.update_labels("Input configured!", "Press button on another device or A/START to continue")
         self.input_wait_timer = int(10 * game_globals.configuration.frame_rate)  # 10 second timeout
+        self._set_actions([("CONTINUE", self.finalize_input_setup, "On to the next step")])
         
     def finalize_input_setup(self) -> None:
         """Finalize input setup and move to next phase."""
         game_globals.setup_input = False
-        self.hide_controller_image()
+        self._clear_phase_buttons()
         
         # Move to graphics test if needed
         if game_globals.setup_graphics:
@@ -529,7 +476,7 @@ class SceneSetup:
     def skip_input_setup(self) -> None:
         """Skip input setup and use defaults."""
         game_globals.setup_input = False
-        self.hide_controller_image()
+        self._clear_phase_buttons()
         
         runtime_globals.game_console.log("[SceneSetup] Input setup skipped")
         
@@ -548,11 +495,11 @@ class SceneSetup:
         self.phase = "graphics_test"
         if self._is_touch_mode():
             self.update_labels("Graphics Setup", "Testing graphics performance...")
-            self._show_skip_button(self._on_skip_graphics)
         else:
             self.update_labels("Graphics Setup", "Testing... Press B to skip")
-        self.hide_controller_image()
-        
+        self._set_actions([("KEEP", None, "Wait for the test"),
+                           ("SKIP", self._on_skip_graphics, "Keep the default graphics")], focus=1)
+
         # Get real screen resolution
         display_info = pygame.display.Info()
         self.real_screen_width = display_info.current_w
@@ -560,8 +507,8 @@ class SceneSetup:
         
         runtime_globals.game_console.log(f"[SceneSetup] Real screen: {self.real_screen_width}x{self.real_screen_height}")
         
-        # Load test sprite (JumboPoop1.png - 48x48)
-        sprite_path = "assets/JumboPoop1.png"
+        # Load test sprite (the Jumbo poop, 48x48)
+        sprite_path = "assets/pet/jumbo_poop_1.png"
         if os.path.exists(sprite_path):
             self.test_sprite = image_load(sprite_path)
             self.test_sprite_scaled = self.test_sprite.copy()
@@ -603,7 +550,7 @@ class SceneSetup:
         # Blit 12 test sprites at random locations on test surface
         if self.test_surface and self.test_sprite_scaled:
             self.test_surface.fill((0, 0, 0))
-            
+                        
             for _ in range(12):
                 max_x = max(1, self.test_surface.get_width() - self.test_sprite_scaled.get_width())
                 max_y = max(1, self.test_surface.get_height() - self.test_sprite_scaled.get_height())
@@ -699,16 +646,19 @@ class SceneSetup:
             on_confirm=self._on_graphics_confirm,
             on_cancel=self._on_graphics_cancel,
         )
-        self.graphics_accepted = None
         self.test_message_timer = int(10 * game_globals.configuration.frame_rate)  # 10 seconds auto-accept
 
         runtime_globals.game_console.log(f"[SceneSetup] Graphics test complete. Multiplier: {self.test_current_multiplier:.2f}")
 
     def _on_graphics_confirm(self) -> None:
+        if self.phase != "graphics_confirm":
+            return                      # its timer got there during the press
         self._clear_phase_buttons()
         self.accept_graphics_settings()
 
     def _on_graphics_cancel(self) -> None:
+        if self.phase != "graphics_confirm":
+            return
         self._clear_phase_buttons()
         self.reject_graphics_settings()
 
@@ -745,6 +695,8 @@ class SceneSetup:
             # game into the top-left of the screen until the next restart.
             from utils import display_utils
             display_utils.ensure_render_surface_matches()
+            # The frame and the board follow it at their whole scale
+            self._build_scene()
 
         game_globals.setup_graphics = False
         runtime_globals.game_console.log("[SceneSetup] Graphics settings accepted and applied")
@@ -788,17 +740,10 @@ class SceneSetup:
     def start_game_mode_selection(self) -> None:
         """Show the game mode selection screen (Progression vs Free)."""
         self.phase = "game_mode"
-        
-        # Hide the title/subtitle labels
-        self.title_label.visible = False
-        self.subtitle_label.visible = False
-        
+        self._clear_phase_buttons()
+
         # Create and add the game mode selector
-        self.game_mode_selector = GameModeSelector(
-            x=0, y=0,
-            width=240, height=240,
-            on_select_callback=self._on_game_mode_selected
-        )
+        self.game_mode_selector = ModeChooser(on_select_callback=self._on_game_mode_selected)
         self.ui_manager.add_component(self.game_mode_selector)
         self.ui_manager.set_focused_component(self.game_mode_selector)
         
@@ -810,6 +755,8 @@ class SceneSetup:
         Args:
             index: 0 = Progression Mode, 1 = Free Mode
         """
+        if self.checking_account:
+            return                      # the saved account is being checked
         if index == 0:
             game_globals.game_mode = game_globals.GAME_MODE_PROGRESS
             runtime_globals.game_console.log("[SceneSetup] Progression Mode selected")
@@ -856,12 +803,9 @@ class SceneSetup:
         the main update() loop reads that and performs the UI mutation
         on the same thread the UIManager is iterated on.
         """
-        # Show a transient label while we wait for the validate call —
-        # don't tear down the mode selector yet in case the server
-        # rejects the saved key.
-        self.title_label.set_text("Checking saved account...")
-        self.title_label.visible = True
-        self.subtitle_label.visible = False
+        # The bar says so while we wait for the validate call — don't tear
+        # down the mode selector yet in case the server rejects the saved key.
+        self.checking_account = True
         self._account_check_result = None
 
         def _worker():
@@ -884,6 +828,7 @@ class SceneSetup:
         if result is None:
             return
         self._account_check_result = None
+        self.checking_account = False
         outcome, username = result
         if outcome == "ok" and username:
             # Mirror player id immediately so save dir / routing pick it up
@@ -898,7 +843,7 @@ class SceneSetup:
 
     def _open_account_menu(self, username: str) -> None:
         """Show the two-option chooser: keep this account / sign in to another."""
-        # Tear down the mode selector before showing the new menu
+        # Tear down the mode selector before showing the two buttons
         if self.game_mode_selector:
             try:
                 self.ui_manager.remove_component(self.game_mode_selector)
@@ -906,30 +851,19 @@ class SceneSetup:
                 pass
             self.game_mode_selector = None
 
-        self.title_label.visible = False
-        self.subtitle_label.visible = False
         self.phase = "account_select"
-
-        self.account_menu = Menu(width=180, height=80)
-        self.ui_manager.add_component(self.account_menu)
-        self.account_menu.open(
-            options=[f"Use {username}", "Another account"],
-            on_select=self._on_account_selected,
-            on_cancel=lambda: self._on_account_selected(0),
-        )
-        self.ui_manager.set_focused_component(self.account_menu)
+        self._clear_phase_buttons()
+        self._add_button(30, 84, 180, f"USE {username}".upper(), lambda: self._on_account_selected(0),
+                         "Keep this Omninet account")
+        self._add_button(30, 118, 180, "ANOTHER ACCOUNT", lambda: self._on_account_selected(1),
+                         "Sign in to a different one")
+        self.ui_manager.set_focused_component(self._phase_buttons[0])
         runtime_globals.game_console.log(
             f"[SceneSetup] Account chooser open for '{username}'")
 
     def _on_account_selected(self, index: int) -> None:
         """Handle the chooser pick — 0 keeps the saved account, 1 opens login."""
-        # Cleanup the menu either way
-        if getattr(self, 'account_menu', None):
-            try:
-                self.ui_manager.remove_component(self.account_menu)
-            except Exception:
-                pass
-            self.account_menu = None
+        self._clear_phase_buttons()
 
         if index == 1:
             # "Another account" — wipe credentials and bounce to login
@@ -981,32 +915,29 @@ class SceneSetup:
         game_globals.skip_tutorial_on_mode_switch = False
         navigation_utils.route_to_next_scene(check_tutorial=not skip_tutorial)
 
-    def draw(self, surface: pygame.Surface) -> None:
-        """Draws the setup scene."""
-        self.background.draw(surface)
-        self.ui_manager.draw(surface)
-
     def handle_event(self, event) -> bool:
         """Handle input events."""
-        event_type, event_data = event
-        
-        # Welcome phase - START / B skip the entire setup; A / SELECT /
-        # LCLICK advance to the next phase.  Touch / mouse players use
-        # the on-screen Skip button instead of START / B.
+        if not isinstance(event, tuple) or len(event) != 2:
+            return False
+        event_type, _data = event
+
+        # Welcome phase - START / B skip the entire setup; SELECT starts it;
+        # A, a click or a tap press the buttons.
         if self.phase == "welcome":
             if event_type in ["START", "B"]:
                 self._on_skip_entire_setup()
                 return True
-            elif event_type in ["A", "SELECT", "LCLICK"]:
-                self._clear_phase_buttons()
-                self.transition_from_welcome()
+            elif event_type == "SELECT":
+                self._on_welcome_start()
                 return True
-        
+                
         # Input intro - ESC/B skips
         elif self.phase == "input_intro":
             if event_type in ["B", "START", "SELECT"]:
                 self.skip_input_setup()
                 return True
+            if event_type == "LCLICK" and self.ui_manager.handle_event(event):
+                return True             # its SKIP
             if event_type in ["A", "LCLICK"]:
                 self.start_input_detect()
                 return True
@@ -1048,10 +979,14 @@ class SceneSetup:
         # that point, so it bounced straight back to graphics_test and
         # the A press never escaped the loop.)
         elif self.phase == "graphics_confirm":
+            if event_type == "A" and self.ui_manager.handle_event(event):
+                return True             # the button in focus: KEEP or DEFAULT
             if event_type in ["A", "START"]:
+                self._clear_phase_buttons()
                 self.accept_graphics_settings()
                 return True
             elif event_type == "B":
+                self._clear_phase_buttons()
                 self.reject_graphics_settings()
                 return True
         
@@ -1060,10 +995,11 @@ class SceneSetup:
             if self.game_mode_selector:
                 return self.game_mode_selector.handle_event(event)
 
-        # Account chooser - the Menu component owns its own input via
-        # ui_manager.handle_event; we only need to make sure B doesn't
-        # cancel out and stop the player from picking something.
+        # Account chooser - its buttons; B keeps the saved account
         elif self.phase == "account_select":
+            if event_type == "B":
+                self._on_account_selected(0)
+                return True
             return self.ui_manager.handle_event(event)
 
         return self.ui_manager.handle_event(event)
@@ -1121,44 +1057,17 @@ class SceneSetup:
             if self.detected_input_type != "keyboard":
                 self.detected_input_type = "keyboard"
                 self.update_labels("Keyboard detected", "Now press UP")
-                self.last_raw_input = None
                 self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
                 runtime_globals.game_console.log("[SceneSetup] Keyboard detected, waiting for UP")
                 return True
             
             # Keyboard already detected, this is the UP button
-            key_name = pygame.key.name(pygame_event.key).upper()
-            # Handle special key names
-            if key_name == "UP":
-                key_str = "K_UP"
-            elif key_name == "DOWN":
-                key_str = "K_DOWN"
-            elif key_name == "LEFT":
-                key_str = "K_LEFT"
-            elif key_name == "RIGHT":
-                key_str = "K_RIGHT"
-            elif key_name == "RETURN":
-                key_str = "K_RETURN"
-            elif key_name == "ESCAPE":
-                key_str = "K_ESCAPE"
-            elif key_name == "BACKSPACE":
-                key_str = "K_BACKSPACE"
-            elif key_name == "TAB":
-                key_str = "K_TAB"
-            elif key_name == "SPACE":
-                key_str = "K_SPACE"
-            elif key_name == "LEFT CTRL":
-                key_str = "K_LCTRL"
-            elif key_name == "LEFT SHIFT":
-                key_str = "K_LSHIFT"
-            else:
-                key_str = f"K_{key_name.replace(' ', '_')}"
-            
+            key_str = self._key_constant(pygame_event.key)
+
             self.temp_keyboard_map["UP"] = key_str
-            self.current_button_index = 1  # Skip to next button
-            
+
             runtime_globals.game_console.log(f"[SceneSetup] Keyboard detected, UP mapped to {key_str}")
-            self.start_input_mapping()
+            self.start_input_mapping(first_button=1)
             return True
         
         # GPIO (only react to release events to match fire-on-release debounce)
@@ -1173,17 +1082,15 @@ class SceneSetup:
                 if self.detected_input_type != "gpio":
                     self.detected_input_type = "gpio"
                     self.update_labels("GPIO detected", "Now press UP")
-                    self.last_raw_input = None
                     self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
                     runtime_globals.game_console.log("[SceneSetup] GPIO detected, waiting for UP")
                     return True
                 
                 # GPIO already detected, this is the UP button
                 self.temp_gpio_map[pin] = "UP"
-                self.current_button_index = 1
-                
+
                 runtime_globals.game_console.log(f"[SceneSetup] GPIO detected, UP mapped to pin {pin}")
-                self.start_input_mapping()
+                self.start_input_mapping(first_button=1)
                 return True
         
         # Joystick button
@@ -1194,35 +1101,102 @@ class SceneSetup:
             
             # If joystick not yet detected, detect it and prompt for UP
             if self.detected_input_type != "joystick":
-                self.detected_input_type = "joystick"
+                self._detect_pad(pygame_event)
                 self.update_labels("Joystick detected", "Now press UP")
-                self.last_raw_input = None
                 self.input_wait_timer = int(30 * game_globals.configuration.frame_rate)  # Reset timer
                 runtime_globals.game_console.log("[SceneSetup] Joystick detected, waiting for UP")
                 return True
             
             # Joystick already detected, this is the UP button
             self.temp_joystick_map[pygame_event.button] = "UP"
-            self.current_button_index = 1
-            
+
             runtime_globals.game_console.log(f"[SceneSetup] Joystick detected, UP mapped to button {pygame_event.button}")
-            self.start_input_mapping()
+            self.start_input_mapping(first_button=1)
             return True
         
-        # Joystick hat (D-pad)
-        if pygame_event.type == pygame.JOYHATMOTION:
-            hat_x, hat_y = pygame_event.value
-            if hat_y == 1:  # Up on D-pad
-                self.detected_input_type = "joystick"
-                self.update_labels("Joystick D-pad", "Using defaults for directions")
-                
-                # For hat-based input, use defaults for directions
-                runtime_globals.game_console.log("[SceneSetup] Joystick D-pad detected, using hat defaults")
-                self.current_button_index = 4  # Skip to A button
-                self.start_input_mapping()
-                return True
-        
+        # Joystick hat (a D-pad most pads report as one) or the left stick:
+        # they always give the directions (input_manager), so the mapping
+        # goes on to A. (It used to map buttons 11-14 for them, which such
+        # pads do not have.)
+        if self._pad_direction(pygame_event):
+            self._detect_pad(pygame_event)
+            self._pad_directions = True
+            runtime_globals.game_console.log("[SceneSetup] Joystick D-pad / stick detected: it gives the directions")
+            self.start_input_mapping(first_button=4)  # On to the A button
+            return True
+
         return False
+
+    # ------------------------------------------------------------ pads
+    @staticmethod
+    def _key_constant(key) -> str:
+        """The pygame constant's name of *key* ("K_PAGEUP"): what the
+        keyboard map holds. (Built from the key's spoken name it gave
+        "K_PAGE_UP" for Page Up, a name pygame does not have.)"""
+        names = getattr(SceneSetup, "_KEY_NAMES", None)
+        if names is None:
+            names = {}
+            for name in sorted(n for n in dir(pygame) if n.startswith("K_")):
+                names.setdefault(getattr(pygame, name), name)
+            # the usual spellings where pygame has two (K_RETURN, not K_KP_ENTER's twin)
+            for name in ("K_RETURN", "K_ESCAPE", "K_BACKSPACE", "K_LCTRL", "K_LSHIFT", "K_PAGEUP", "K_PAGEDOWN"):
+                if hasattr(pygame, name):
+                    names[getattr(pygame, name)] = name
+            SceneSetup._KEY_NAMES = names
+        if key in names:
+            return names[key]
+        return "K_" + pygame.key.name(key).upper().replace(" ", "_")
+
+    def _detect_pad(self, pygame_event) -> None:
+        """The pad that answered: its id (for its own default layout) and
+        where its axes rest (a trigger rests at -1, a stick at 0)."""
+        self.detected_input_type = "joystick"
+        self._pad_directions = False
+        self._axis_held = set()
+        jid = getattr(pygame_event, "instance_id", getattr(pygame_event, "joy", None))
+        self._mapping_joy = jid
+        self._axis_rest = {}
+        joy = getattr(runtime_globals.game_input, "joysticks", {}).get(jid)
+        if joy is not None:
+            try:
+                self._axis_rest = {axis: joy.get_axis(axis) for axis in range(joy.get_numaxes())}
+            except Exception:
+                self._axis_rest = {}
+
+    @staticmethod
+    def _pad_direction(pygame_event) -> bool:
+        """Whether the event is a press of the pad's D-pad (hat) or a push
+        of its left stick: what gives the directions on every pad."""
+        if pygame_event.type == pygame.JOYHATMOTION:
+            return tuple(pygame_event.value) != (0, 0)
+        if pygame_event.type == pygame.JOYAXISMOTION:
+            return pygame_event.axis in (0, 1) and abs(pygame_event.value) > 0.6
+        return False
+
+    def _pad_axis_press(self, pygame_event):
+        """A trigger (or another axis past the left stick) pressed: its key
+        in the joystick map ("axis:5+"), once a press; None otherwise. A
+        trigger resting at -1 reads as pressed only past the middle."""
+        from input.input_manager import AXIS_PRESS, AXIS_RELEASE, axis_key
+        if pygame_event.type != pygame.JOYAXISMOTION or pygame_event.axis in (0, 1):
+            return None
+        axis, value = pygame_event.axis, pygame_event.value
+        held = getattr(self, "_axis_held", set())
+        self._axis_held = held
+        rest = getattr(self, "_axis_rest", {}).get(axis)
+        if axis in held:
+            if abs(value - (rest or 0.0)) < AXIS_RELEASE or (rest is None and value < AXIS_RELEASE):
+                held.discard(axis)
+            return None
+        sign = None
+        if value > AXIS_PRESS and (rest is None or rest < AXIS_RELEASE):
+            sign = "+"
+        elif value < -AXIS_PRESS and rest is not None and rest > -AXIS_RELEASE:
+            sign = "-"
+        if sign is None:
+            return None
+        held.add(axis)
+        return axis_key(axis, sign)
 
     def _mapping_button_b(self) -> bool:
         """Whether the mapping prompt is asking for B."""
@@ -1247,36 +1221,8 @@ class SceneSetup:
                     self.skip_input_setup()
                     return True
                 
-                key_name = pygame.key.name(pygame_event.key).upper()
-                # Handle special key names
-                if key_name == "UP":
-                    key_str = "K_UP"
-                elif key_name == "DOWN":
-                    key_str = "K_DOWN"
-                elif key_name == "LEFT":
-                    key_str = "K_LEFT"
-                elif key_name == "RIGHT":
-                    key_str = "K_RIGHT"
-                elif key_name == "RETURN":
-                    key_str = "K_RETURN"
-                elif key_name == "ESCAPE":
-                    key_str = "K_ESCAPE"
-                elif key_name == "BACKSPACE":
-                    key_str = "K_BACKSPACE"
-                elif key_name == "TAB":
-                    key_str = "K_TAB"
-                elif key_name == "SPACE":
-                    key_str = "K_SPACE"
-                elif key_name == "LEFT CTRL":
-                    key_str = "K_LCTRL"
-                elif key_name == "LEFT SHIFT":
-                    key_str = "K_LSHIFT"
-                elif key_name.startswith("["):
-                    # Numpad keys
-                    key_str = f"K_KP{key_name[1:-1]}"
-                else:
-                    key_str = f"K_{key_name.replace(' ', '_')}"
-                
+                key_str = self._key_constant(pygame_event.key)
+
                 self.temp_keyboard_map[current_button] = key_str
                 runtime_globals.game_console.log(f"[SceneSetup] {current_button} mapped to {key_str}")
                 
@@ -1307,10 +1253,28 @@ class SceneSetup:
                 
                 self.temp_joystick_map[pygame_event.button] = current_button
                 runtime_globals.game_console.log(f"[SceneSetup] {current_button} mapped to button {pygame_event.button}")
-                
+
                 self.current_button_index += 1
                 self.prompt_next_button()
                 return True
-        
+
+            # The D-pad (a hat) or the stick asked for a direction: they give
+            # all four, on to A
+            if current_button in self.INPUT_BUTTONS[:4] and self._pad_direction(pygame_event):
+                self._pad_directions = True
+                runtime_globals.game_console.log("[SceneSetup] Directions from the D-pad / stick")
+                self.current_button_index = self.INPUT_BUTTONS.index("A")
+                self.prompt_next_button()
+                return True
+
+            # A trigger (an axis) for a button: L and R on most pads
+            key = self._pad_axis_press(pygame_event)
+            if key is not None and current_button not in self.INPUT_BUTTONS[:4]:
+                self.temp_joystick_map[key] = current_button
+                runtime_globals.game_console.log(f"[SceneSetup] {current_button} mapped to {key}")
+                self.current_button_index += 1
+                self.prompt_next_button()
+                return True
+
         return False
 

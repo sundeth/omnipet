@@ -1,23 +1,46 @@
 #=====================================================================
-# ShakeTraining (Simple Strength Bar Training)
+# ShakeTraining (Punch: shake to punch, up to 20)
 #=====================================================================
+"""
+Punch: shake (A, Y, a click or a tap, a motion sensor) to throw punches into
+the target, 20 at most in combat_constants.PUNCH_HOLD_TIME_MS; 10 wins.
 
-import pygame
+Its screen (minigame rework, 2026-11-07) is the Vital Bracelet's
+(ui.minigames.shake_punch: its training landscape, the target on the left
+taking the punches, the ring of twenty round the count); the pets stand in
+the training's column on the right, still while the shakes land. The volley
+flies over the same landscape. READY and the results are the VBE set
+(ui/banners/vbe.py: READY? then GO! on the beeps).
+"""
 
 from core import runtime_globals
 from models.animation import PetFrame
 from training.training import Training
 from ui.ui_manager import UIManager
-from ui.minigames.shake_punch import ShakePunch
+from utils.sprite_utils import resize_pet_frame
+from ui.minigames.shake_punch import ShakePunch, training_picture
 from battle import combat_constants
 import core.constants as constants
-from utils.pygame_utils import blit_with_cache
-from utils.scene_utils import change_scene
+
+class _Landscape:
+    """Punch's backdrop: the VB's training landscape (made once a size by
+    ui.minigames.shake_punch.landscape)."""
+
+    def draw(self, surface):
+        from ui.minigames.shake_punch import landscape
+        surface.blit(landscape(runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT,
+                               max(1, int(runtime_globals.UI_SCALE))), (0, 0))
+
 
 class ShakeTraining(Training):
     """
     Shake training mode where players build up strength by holding a bar.
     """
+
+    #: Played by shaking: A (or a tap) is the shake
+    ACTION_EVENT = "SHAKE"
+    #: Its own READY and results: the Vital Bracelet's (VBE)
+    BANNERS = "vbe"
 
     def __init__(self, ui_manager: UIManager) -> None:
         super().__init__(ui_manager)
@@ -29,6 +52,8 @@ class ShakeTraining(Training):
         self.shake_punch = None
         if self.pets:
             self.shake_punch = ShakePunch(self.ui_manager, self.pets)
+            self.shake_punch.in_training = True         # its landscape: training's only
+            self.shake_punch.own_pets = False       # the training's column
         
         # Keep references to bag sprites for attack/result phases
         self.bag1 = None
@@ -58,48 +83,9 @@ class ShakeTraining(Training):
             self.shake_punch.set_phase("punch")
 
     def move_attacks(self):
-        """Handles the attack movement towards the bag."""
-        now = pygame.time.get_ticks()
-        if not hasattr(self, '_last_atk_tick'):
-            self._last_atk_tick = now
-        dt_ms = min(100, max(1, now - self._last_atk_tick))
-        self._last_atk_tick = now
-        speed = combat_constants.ATTACK_SPEED * 30 * dt_ms / 1000
-
-        finished = False
-        new_positions = []
-
-        if self.attack_phase == 1:
-            for sprite, (x, y) in self.attack_positions:
-                x -= speed
-                if x <= 0:
-                    finished = True
-                new_positions.append((sprite, (x, y)))
-
-            if finished:
-                new_positions = []
-                self.attack_phase = 2
-                for sprite, (x, y) in self.attack_positions:
-                    x += runtime_globals.SCREEN_WIDTH
-                    new_positions.append((sprite, (x, y)))
-
-            self.attack_positions = new_positions
-
-        elif self.attack_phase == 2:
-            bag_x = 50 * runtime_globals.UI_SCALE
-            for sprite, (x, y) in self.attack_positions:
-                x -= speed
-
-                if x <= bag_x + (48 * runtime_globals.UI_SCALE):
-                    finished = True
-                new_positions.append((sprite, (x, y)))
-
-            if finished:
-                runtime_globals.game_sound.play("attack_hit")
-                self.phase = "impact"
-                self.flash_frame = 0
-
-            self.attack_positions = new_positions
+        """The volley, off the left edge and into the target
+        (Training.move_volley)."""
+        self.move_volley()
 
     def check_victory(self):
         """Apply training results and return to game."""
@@ -119,33 +105,36 @@ class ShakeTraining(Training):
         if self.strength == 20:
             for pet in self.pets:
                 pet.award_trophies(2)
-            runtime_globals.game_console.log(f"[TROPHY] Shake training excellent score achieved! Trophy awarded.")
+            runtime_globals.game_console.log("[TROPHY] Shake training excellent score achieved! Trophy awarded.")
         elif self.strength >= 15:
             for pet in self.pets:
                 pet.award_trophies(1)
-            runtime_globals.game_console.log(f"[TROPHY] Shake training great score achieved! Trophy awarded.")
+            runtime_globals.game_console.log("[TROPHY] Shake training great score achieved! Trophy awarded.")
+
+    def charge_picture(self, pet):
+        """A Vital Bracelet Digimon trains on its card's own two drawings."""
+        picture = training_picture(pet)
+        return picture and resize_pet_frame(picture, self._pet_sprite_size)
 
     def draw_charge(self, surface):
-        # Don't fill the screen - let the background show through so EXIT button is visible
-        # Use the shake punch minigame to handle punch interface drawing
         if self.shake_punch:
             self.shake_punch.draw(surface)
+        self.draw_pets(surface)
+
+    def make_backdrop(self):
+        """The VB's landscape under the attack, the hit and the result
+        (Training.draw_backdrop: every phase after the play, unless a banner
+        covers it). It was drawn by the attack's two phases only, so a frame
+        with no banner on it -- the old impact pictures run out before their
+        phase does when frames run slow, Flashy Effects off -- showed the
+        scene's own background."""
+        return _Landscape()
+
+    def draw_attack_ready(self, surface):
+        self.draw_pets(surface, PetFrame.IDLE1)
 
     def draw_attack_move(self, surface):
-        if self._wave_in_prep:
-            self.draw_pets(surface)
-            return
-
-        if self.attack_phase == 1:
-            if self.frame_counter < int(10 * (constants.FRAME_RATE / 30)):
-                self.draw_pets(surface, PetFrame.ATK2)
-            else:
-                self.draw_pets(surface, PetFrame.ATK1)
-        else:
-            blit_with_cache(surface, self.bag1, (int(50 * runtime_globals.UI_SCALE), runtime_globals.SCREEN_HEIGHT // 2 - self.bag1.get_height() // 2))
-
-        for sprite, (x, y) in self.attack_positions:
-            blit_with_cache(surface, sprite, (int(x), int(y)))
+        self.draw_volley(surface, self.bag1)
 
     def draw_result(self, surface):
         # Use AnimatedSprite component with predefined result animations
@@ -182,30 +171,9 @@ class ShakeTraining(Training):
         total_pets = len(targets)
         if total_pets == 0:
             return
-
-        available_height = runtime_globals.SCREEN_HEIGHT
-        spacing = min(available_height // total_pets, int(48 * runtime_globals.UI_SCALE) + int(20 * runtime_globals.UI_SCALE))
-        start_y = (runtime_globals.SCREEN_HEIGHT - (spacing * total_pets)) // 2
-
-        s = runtime_globals.UI_SCALE
-        for i, pet in enumerate(targets):
-            # Use atk_alt for stronger attacks when available
-            if attack_count >= 2 and getattr(pet, "atk_alt", 0) > 0:
-                atk_sprite = self.get_attack_sprite(pet, pet.atk_alt)
-            else:
-                atk_sprite = self.get_attack_sprite(pet, pet.atk_main)
-            x = runtime_globals.SCREEN_WIDTH - int(48 * s) - int(70 * s)
-            y = start_y + i * spacing
-
-            if attack_count == 1:
-                self.attack_positions.append((atk_sprite, (x, y)))
-            elif attack_count == 2:
-                offsets = [(0, 0), (int(20 * s), int(10 * s))]
-                combined = self._combine_sprites(atk_sprite, offsets)
-                self.attack_positions.append((combined, (x, y)))
-            elif attack_count == 3:
-                scaled_sprite = pygame.transform.scale2x(atk_sprite)
-                self.attack_positions.append((scaled_sprite, (x, y)))
+        # Training.prepare_volley: a Bad's weak shot falls short, a Great is
+        # two strong ones, the top a critical
+        self.prepare_volley(attack_count)
 
     def get_attack_count(self):
         """Returns the number of attacks based on strength."""
@@ -219,22 +187,7 @@ class ShakeTraining(Training):
             return 3
         
     def handle_event(self, event):
-        if not isinstance(event, tuple) or len(event) != 2:
-            return
-        
-        event_type, event_data = event
-
-        if self.phase == "alert":
-            return
-        
-        if self.phase == "charge" and event_type in ("Y", "SHAKE"):
-            # Let the minigame handle the input
-            if self.shake_punch and self.shake_punch.handle_event(event):
-                pass  # Minigame handled the input
-        elif self.phase in ["wait_attack", "attack_move", "impact"] and event_type in ["B", "START"]:
-            runtime_globals.game_sound.play("cancel")
-            self.animated_sprite.stop()
-            self.phase = "result"
-        elif self.phase == "charge" and event_type == "B":
-            runtime_globals.game_sound.play("cancel")
-            change_scene("game")
+        """The play's shakes go to the minigame (A is the shake:
+        Training.handle_input)."""
+        if self.phase == "charge" and event[0] == "SHAKE" and self.shake_punch:
+            self.shake_punch.handle_event(event)

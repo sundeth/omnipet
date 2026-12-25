@@ -39,7 +39,7 @@ class SeasonFetch(unittest.TestCase):
 
 class DiscordSavePath(unittest.TestCase):
     def setUp(self):
-        from scenes.scene_connect import DiscordModule
+        from services.discord_service import DiscordModule
         self.tmp = tempfile.mkdtemp(prefix="discord_path_")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         for p in (patch.object(DiscordModule, "SAVE_PATH", None),
@@ -69,7 +69,7 @@ class DiscordSavePath(unittest.TestCase):
                              os.path.normpath(os.path.join("save", "discord_data.json")))
 
     def test_a_path_set_by_the_harness_wins(self):
-        from scenes.scene_connect import DiscordModule
+        from services.discord_service import DiscordModule
         target = os.path.join(self.tmp, "x", "discord_data.json")
         with patch.object(DiscordModule, "SAVE_PATH", target):
             self.assertEqual(self.discord._get_save_path(), target)

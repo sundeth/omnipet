@@ -22,6 +22,10 @@ class GameConfiguration:
         "START": "K_BACKSPACE",
         "X": "K_LCTRL",
         "Y": "K_SPACE",
+        # L: a key that types nothing (a letter would be lost to a text
+        # field), that no window switch presses (Alt-Tab) and that is not
+        # R's mirror (Right Shift)
+        "L": "K_PAGEUP",
         "R": "K_LSHIFT",
         "B": "K_ESCAPE",
         "SELECT": "K_TAB",
@@ -49,6 +53,11 @@ class GameConfiguration:
     # Valid GPIO pins for input detection
     VALID_GPIO_PINS = [16, 13, 5, 6, 21, 20, 15, 12, 23, 14, 26, 19]
     
+    #: Raw button index -> action, in the numbering SDL gives a PlayStation
+    #: pad (and its GameController layout). A pad SDL knows by another
+    #: layout (an Xbox-style one) gets its own while this map is unchanged
+    #: (input_manager.InputManager.pad_default_map). Keys "axis:<n>+" /
+    #: "axis:<n>-" name an axis pushed that way (a trigger) as a button.
     DEFAULT_JOYSTICK_MAP = {
         0: "A",
         1: "B",
@@ -98,6 +107,10 @@ class GameConfiguration:
         
         # Audio settings
         self.sound_volume = 3  # 0-10
+        # Music off: an evolution plays the device's evolution jingle and a
+        # temporary evolution its xros sounds; battles play only their sounds.
+        self.disable_evolution_music = False
+        self.disable_battle_music = False
         
         # Screen behavior
         self.screen_timeout = 60  # seconds, 0 = disabled
@@ -110,6 +123,15 @@ class GameConfiguration:
         # Graphics settings
         self.sprite_resolution_preference = 0  # 0=Default, 1=Color, 2=HD
         self.enable_old_sprites = False  # True = use old sprites with fallback, False = use modern priority
+        # Minigames (owner, 2026-11-08): their backgrounds' slight motion
+        # (off: the same background, still), and the flashy effects
+        # (off: as the old ones, no particles, still READY/COUNT screens);
+        # read through ui.fx_settings
+        self.animated_backgrounds = True
+        self.flashy_animations = True
+        # Pets of non-combat modules (module.json `non_combat`: the DinoKun)
+        # battle too (Settings, All Pets Fight; D15, owner 2026-12-17).
+        self.non_combat_battles = False
         
         # Input mappings (copy defaults, can be overridden by user)
         self.keyboard_map = dict(self.DEFAULT_KEYBOARD_MAP)
@@ -317,12 +339,17 @@ class GameConfiguration:
             "debug_file_logging": self.debug_file_logging,
             "debug_battle_logging": self.debug_battle_logging,
             "sound_volume": self.sound_volume,
+            "disable_evolution_music": self.disable_evolution_music,
+            "disable_battle_music": self.disable_battle_music,
             "screen_timeout": self.screen_timeout,
             "rotated": self.rotated,
             "wake_time": self.wake_time,
             "sleep_time": self.sleep_time,
             "sprite_resolution_preference": self.sprite_resolution_preference,
             "enable_old_sprites": self.enable_old_sprites,
+            "animated_backgrounds": self.animated_backgrounds,
+            "flashy_animations": self.flashy_animations,
+            "non_combat_battles": self.non_combat_battles,
             "keyboard_map": self.keyboard_map,
             "gpio_map": self.gpio_map,
             "joystick_map": self.joystick_map,
@@ -345,9 +372,27 @@ class GameConfiguration:
                 if key == "gpio_map" and isinstance(value, dict):
                     self.gpio_map = {int(k): v for k, v in value.items()}
                 elif key == "joystick_map" and isinstance(value, dict):
-                    self.joystick_map = {int(k): v for k, v in value.items()}
+                    # a button's index, or an axis ("axis:5+")
+                    self.joystick_map = {(int(k) if str(k).lstrip("-").isdigit() else str(k)): v
+                                         for k, v in value.items()}
                 else:
                     setattr(self, key, value)
+
+        # A default key added since the map was saved (L, 1.1) joins it when
+        # its key is free: the player's own keys stay as they were
+        if isinstance(data.get("keyboard_map"), dict):
+            used = set(self.keyboard_map.values())
+            for action, key_str in self.DEFAULT_KEYBOARD_MAP.items():
+                if action not in self.keyboard_map and key_str not in used:
+                    self.keyboard_map[action] = key_str
+                    used.add(key_str)
+
+        # Max Pets went up to 10 before the party limit (1.1).
+        from core import constants
+        try:
+            self.max_pets = max(1, min(constants.PARTY_LIMIT, int(self.max_pets)))
+        except (TypeError, ValueError):
+            self.max_pets = 4
 
         # Backfill the window size for configs saved before the setting
         # existed, or if it came through as an invalid value — default it to
@@ -364,71 +409,12 @@ class GameConfiguration:
         import pygame
         key_map = {}
         for action, key_str in self.keyboard_map.items():
-            if key_str.startswith("K_"):
-                key_map[getattr(pygame, key_str)] = action
+            # a name pygame does not know (a map saved by an older setup as
+            # "K_PAGE_UP") is left out rather than stopping the game
+            key = getattr(pygame, key_str, None) if str(key_str).startswith("K_") else None
+            if key is not None:
+                key_map[key] = action
         return key_map
-    
-    def get_reverse_keyboard_map(self) -> dict:
-        """Get reverse keyboard map for looking up keys by action.
-        Returns: {action_name: pygame_key_constant}
-        """
-        import pygame
-        reverse_map = {}
-        for action, key_str in self.keyboard_map.items():
-            if key_str.startswith("K_"):
-                reverse_map[action] = getattr(pygame, key_str)
-        return reverse_map
-    
-    def reset_input_mappings(self, input_type: str = None):
-        """Reset input mappings to defaults.
-        
-        Args:
-            input_type: "keyboard", "gpio", "joystick", or None for all
-        """
-        if input_type is None or input_type == "keyboard":
-            self.keyboard_map = dict(self.DEFAULT_KEYBOARD_MAP)
-        if input_type is None or input_type == "gpio":
-            self.gpio_map = dict(self.DEFAULT_GPIO_MAP)
-        if input_type is None or input_type == "joystick":
-            self.joystick_map = dict(self.DEFAULT_JOYSTICK_MAP)
-        if input_type is None:
-            self.configured_input_type = None
-    
-    # Legacy property aliases for backward compatibility
-    @property
-    def FRAME_RATE(self) -> int:
-        """Legacy alias for frame_rate."""
-        return self.frame_rate
-    
-    @property
-    def MAX_PETS(self) -> int:
-        """Legacy alias for max_pets."""
-        return self.max_pets
-    
-    @property
-    def DEBUG_MODE(self) -> bool:
-        """Legacy alias for debug_mode."""
-        return self.debug_mode
-    
-    @property
-    def SHOW_FPS(self) -> bool:
-        """Legacy alias for show_fps."""
-        return self.show_fps
-    
-    @property
-    def DEBUG_FILE_LOGGING(self) -> bool:
-        """Legacy alias for debug_file_logging."""
-        return self.debug_file_logging
-    
-    @property
-    def DEBUG_BLIT_LOGGING(self) -> bool:
-        """Legacy alias for debug_blit_logging."""
-        return self.debug_blit_logging
-    
-    @property
-    def DEBUG_BATTLE_INFO(self) -> bool:
-        """Legacy alias for debug_battle_logging."""
-        return self.debug_battle_logging
     
     # Sound property for compatibility with game_globals.sound
     @property

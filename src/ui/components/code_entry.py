@@ -45,8 +45,18 @@ class CodeEntry(UIComponent):
         ["BACK", "0", "OK"],
     ]
 
+    #: UI rework 3.0, opt-in (the login scene): the frame's boxes and keypad
+    #: (ui.frame_fields: sunk boxes with cut corners, the characters in the
+    #: devices' LCD dots, drawn at 1x and scaled whole; the keypad above the
+    #: description bar). A click or a tap chooses a box instead of stepping
+    #: it; LEFT / RIGHT stop at the ends (the scene moves on from there);
+    #: without an on-screen keyboard A sends (it stepped the box).
+    frame_style = False
+    #: frame_style: the code was refused (red rims until the next key)
+    frame_error = False
+
     def __init__(self, x, y, length=4, callback=None, on_focus_callback=None,
-                 numeric=False, char_w=40, char_h=50, spacing=10):
+                 numeric=False, char_w=40, char_h=50, spacing=10, blank=False, auto_submit=False):
         # Size based on length (each char is char_w x char_h, base coordinates)
         self.base_char_w = char_w
         self.base_char_h = char_h
@@ -68,6 +78,14 @@ class CodeEntry(UIComponent):
         self.numeric = numeric
         self.charset = string.digits if numeric else (string.digits + string.ascii_uppercase)
         self.default_char = '0' if numeric else 'A'
+        #: Opt-in: the boxes start empty (get_text() is shorter until every
+        #: box is filled) instead of 0 / A
+        self.blank = blank
+        if blank:
+            self.default_char = ''
+        #: Opt-in: typing the last box with every box filled sends the code
+        #: (callback), as pressing OK did
+        self.auto_submit = auto_submit
         self.vk_rows = self.VK_ROWS_NUMERIC if numeric else self.VK_ROWS
 
         # State
@@ -83,6 +101,9 @@ class CodeEntry(UIComponent):
         # click-activation guard (activate_on_click).
         self.activate_on_click = False
 
+        # Android native keyboard (open while focused)
+        self._android_active = False
+
         runtime_globals.game_console.log(f"[CodeEntry] Created length={length} numeric={numeric}")
 
     def reset(self):
@@ -95,16 +116,64 @@ class CodeEntry(UIComponent):
         self.chars = [self.default_char] * self.length
         self.selected_index = 0
         self.mouse_over_index = -1
+        self.frame_error = False
         self.needs_redraw = True
 
+    def _typed(self, index):
+        """A character was typed into box *index*: move on; the last box with
+        every box filled sends the code (auto_submit)."""
+        self.frame_error = False
+        if index < self.length - 1:
+            self.selected_index = index + 1
+        elif self.auto_submit and all(self.chars) and self.callback:
+            self.callback(self.get_text())
+
+    def press_rect(self, pos=None):
+        """ui.press: frame_style presses the box chosen, not the whole row."""
+        if not self.frame_style or not self.rect:
+            return self.rect
+        scale = self.manager.ui_scale if self.manager else 1
+        index = self.selected_index
+        if pos is not None and self.rect.collidepoint(pos):
+            index = int((pos[0] - self.rect.x) / scale // (self.base_char_w + self.base_spacing))
+            index = max(0, min(self.length - 1, index))
+        box = self._get_char_rect(index)
+        return pygame.Rect(self.rect.x + box.x * scale, self.rect.y, box.w * scale, self.rect.h)
+
     def on_focus_gained(self):
-        """Notify the host scene so it can clear any prior error state."""
+        """Open the phone's keyboard (Android) and notify the host scene so it
+        can clear any prior error state.
+
+        Android draws no on-screen keypad (the scenes skip the overlay there),
+        so without the native keyboard the only way to enter a code was
+        tapping each box through its digits.
+        """
+        if runtime_globals.IS_ANDROID and not self._android_active:
+            self._open_android_keyboard()
         if self.on_focus_callback:
             try:
                 self.on_focus_callback()
             except Exception as exc:
                 runtime_globals.game_console.log(
                     f"[CodeEntry] on_focus_callback error: {exc}")
+
+    def _open_android_keyboard(self):
+        try:
+            pygame.key.start_text_input()
+            self._android_active = True
+        except Exception as exc:
+            runtime_globals.game_console.log(
+                f"[CodeEntry] Failed to open Android keyboard: {exc}")
+
+    def on_focus_lost(self):
+        """Close the phone's keyboard (Android)."""
+        if runtime_globals.IS_ANDROID and self._android_active:
+            try:
+                pygame.key.stop_text_input()
+            except Exception as exc:
+                runtime_globals.game_console.log(
+                    f"[CodeEntry] Failed to close Android keyboard: {exc}")
+            self._android_active = False
 
     def get_text(self):
         """Get current code as string."""
@@ -124,8 +193,10 @@ class CodeEntry(UIComponent):
         """
         if 0 <= index < self.length:
             current_char = self.chars[index]
-            char_idx = self.charset.index(current_char)
-            new_idx = (char_idx + direction) % len(self.charset)
+            if current_char in self.charset and current_char:
+                new_idx = (self.charset.index(current_char) + direction) % len(self.charset)
+            else:                       # an empty box (blank): 0 going up, 9 going down
+                new_idx = 0 if direction > 0 else len(self.charset) - 1
             self.chars[index] = self.charset[new_idx]
             self.needs_redraw = True
             runtime_globals.game_sound.play("menu")
@@ -150,7 +221,9 @@ class CodeEntry(UIComponent):
             ch = (event.text or "").upper()
             if ch and ch[0] in self.charset:
                 self._set_character(self.selected_index, ch[0])
-                if self.selected_index < self.length - 1:
+                if self.frame_style or self.auto_submit:
+                    self._typed(self.selected_index)
+                elif self.selected_index < self.length - 1:
                     self.selected_index += 1
                 return True
             return False
@@ -179,7 +252,10 @@ class CodeEntry(UIComponent):
 
     def update(self):
         """Update component state including mouse hover detection."""
-        super().update()
+        if not self.frame_style:
+            # frame_style: the focus comes from the manager only (see
+            # TextInput.update)
+            super().update()
         
         # Handle mouse hover for visual feedback
         if (runtime_globals.INPUT_MODE in [runtime_globals.MOUSE_MODE, runtime_globals.TOUCH_MODE]) and self.focused:
@@ -238,12 +314,35 @@ class CodeEntry(UIComponent):
                     local_x = mouse_pos[0] - self.rect.x
                     clicked_index = int(local_x // (self.base_char_w + self.base_spacing))
                     if 0 <= clicked_index < self.length:
+                        if runtime_globals.IS_ANDROID:
+                            # Back hides the keyboard while the entry keeps
+                            # its focus; a tap on a box brings it back.
+                            self._open_android_keyboard()
                         direction = 1 if event_type == "LCLICK" else -1
+                        if self.frame_style and event_type == "LCLICK":
+                            # the box is where the next character goes, never
+                            # past the first empty one (a tap on the middle of
+                            # empty boxes starts at the first)
+                            empty = [i for i, c in enumerate(self.chars) if not c]
+                            self.selected_index = min(clicked_index, empty[0]) if empty else clicked_index
+                            self.needs_redraw = True
+                            return True
                         runtime_globals.game_console.log(
                             f"[CodeEntry] {event_type} box {clicked_index} dir={direction}")
                         self._cycle_character(clicked_index, direction)
                         self.selected_index = clicked_index
                         return True
+
+        # frame_style: LEFT / RIGHT stop at the ends (the scene moves on)
+        elif (self.frame_style and event_type in ("LEFT", "RIGHT")
+              and self.selected_index == (0 if event_type == "LEFT" else self.length - 1)):
+            return False
+
+        # frame_style without an on-screen keyboard: A sends the code
+        elif self.frame_style and event_type == "A" and not runtime_globals.use_virtual_keyboard():
+            if self.callback:
+                self.callback(self.get_text())
+            return True
 
         # Keyboard: LEFT/RIGHT navigate boxes
         elif event_type == "LEFT":
@@ -278,6 +377,8 @@ class CodeEntry(UIComponent):
 
     def render(self):
         """Render the code entry widgets."""
+        if self.frame_style and self.manager:
+            return self._render_frame()
         surface = pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
         
         colors = self.get_colors()
@@ -337,6 +438,34 @@ class CodeEntry(UIComponent):
 
         return surface
 
+    def _render_frame(self):
+        """frame_style: the boxes at 1x (ui.frame_fields), scaled whole: each
+        character in the LCD dots, a dash where a box is empty, the box the
+        next character goes to rimmed while focused."""
+        from ui import frame_fields, library_kit as kit, pixel_art
+        P = frame_fields.palette(self.manager)
+        w = self.base_char_w * self.length + self.base_spacing * (self.length - 1)
+        h = self.base_char_h
+        canvas = pygame.Surface((w, h), pygame.SRCALPHA)
+        dot = max(1, min(3, (h - 10) // 7))
+        for i, ch in enumerate(self.chars):
+            r = self._get_char_rect(i)
+            lit = self.focused and i == self.selected_index
+            frame_fields.well(canvas, P, r, frame_fields.rim(P, lit, self.frame_error))
+            if ch:
+                rows = 7 if ch.isdigit() else 5
+                top = r.y + (r.h - rows * dot) // 2 - (0 if ch.isdigit() else 2 * dot)
+                text = ch if ch.isdigit() else frame_fields.lcd_caps(ch)
+                kit.L(canvas, text, r.centerx, top, P["title"], "c", dot)
+            else:
+                dash = P["highlight"] if lit else frame_fields.mix(P["line"], P["background"], 0.55)
+                canvas.fill(dash, (r.centerx - 2 * dot, r.bottom - 6 - dot, 4 * dot, dot))
+        return pixel_art.upscale(canvas, max(1, int(self.manager.ui_scale)))
+
+    def _frame_rows(self):
+        return [[(k, {"BACK": "backspace", "OK": "confirm"}.get(k, "char:" + k), 1) for k in row]
+                for row in self.vk_rows]
+
     # ── Touch-mode virtual keyboard ──────────────────────────────────
 
     def _keyboard_geometry(self, screen_size):
@@ -362,6 +491,12 @@ class CodeEntry(UIComponent):
         if runtime_globals.IS_ANDROID or not self.focused:
             return
         if not runtime_globals.use_virtual_keyboard():
+            return
+
+        if self.frame_style and self.manager:
+            from ui import frame_fields
+            frame_fields.draw_keyboard(target_surface, self.manager, self._frame_rows(), self.VK_HEIGHT,
+                                       words={"backspace": "BACK", "confirm": "OK"})
             return
 
         screen_size = target_surface.get_size()
@@ -409,6 +544,28 @@ class CodeEntry(UIComponent):
             return False
         if not runtime_globals.use_virtual_keyboard():
             return False
+
+        if self.frame_style and self.manager:
+            from ui import frame_fields
+            inside, key = frame_fields.key_at(self.manager, self._frame_rows(), self.VK_HEIGHT, pos)
+            if key is None:
+                return inside
+            label = key[3]
+            if label == "OK":
+                runtime_globals.game_sound.play("menu")
+                if self.callback:
+                    self.callback(self.get_text())
+            elif label == "BACK":
+                if self.chars[self.selected_index]:
+                    self._set_character(self.selected_index, self.default_char)
+                elif self.selected_index > 0:
+                    self.selected_index -= 1
+                    self._set_character(self.selected_index, self.default_char)
+            else:
+                index = self.selected_index
+                self._set_character(index, label)
+                self._typed(index)
+            return True
 
         kb_rect, _, row_h = self._keyboard_geometry(screen_size)
         if not kb_rect.collidepoint(pos):

@@ -32,7 +32,7 @@ class GameEvent:
                  event_type: EventType, chance_percent: int, area: int, round_num: int,
                  item: str = "", item_quantity: int = 1, shop: str = "",
                  access_minutes: int = 0, reward_round: int = 0,
-                 opponent: str = "", opponent_version: int = 0):
+                 opponent: str = "", opponent_version: int = 0, journey: str = ""):
         self.id = event_id
         self.name = name
         self.module = module
@@ -48,6 +48,9 @@ class GameEvent:
         self.reward_round = reward_round
         self.opponent = opponent
         self.opponent_version = opponent_version
+        #: The journey its area/round are in (models.journey); "" for the
+        #: module's first special journey. Events saved before have none.
+        self.journey = journey
 
     def __str__(self) -> str:
         if self.type == EventType.ITEM_PACKAGE:

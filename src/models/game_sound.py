@@ -1,8 +1,7 @@
-import sys
 import pygame
 import os
 from core import game_globals
-from utils.asset_utils import sound_load, resolve_path
+from utils.asset_utils import sound_load
 import core.constants as constants
 
 #=====================================================================
@@ -45,8 +44,6 @@ class GameSound:
             15: "fail",
             16: "death",
             17: "happy2",
-            18: "evolution_plus",
-            19: "evolution_2020",
             20: "training_ready",
             21: "xros_start",
             22: "xros_animation",
@@ -65,6 +62,89 @@ class GameSound:
             33: "card_pack_open",
             34: "card_reveal",
             35: "card_shiny",
+            # The Digimon Twin's call before a charge (utilities/TWIN/make_twin_sounds.py).
+            36: "twin_call",
+            37: "twin_shot",
+            # The iC's key chirp and its shot (utilities/IC/make_ic_sounds.py).
+            38: "ic_menu",
+            39: "ic_shot",
+            40: "ic_crit",
+            # The Twin's double shot (utilities/claude/device_sound_extract.py).
+            41: "twin_shot2",
+            # The Twin's READY, press, window closing, happy and lose
+            # (utilities/TWIN/make_twin_sounds.py).
+            42: "twin_ready",
+            43: "twin_press",
+            44: "twin_charged",
+            45: "twin_happy",
+            46: "twin_lose",
+            # The Digimon Mini's READY, press, a round won and lost, its
+            # Single, Double/Triple and Hyper shots (lifted from a recording:
+            # utilities/claude/device_sound_extract.py).
+            47: "dmm_ready",
+            48: "dmm_press",
+            49: "dmm_happy",
+            50: "dmm_lose",
+            51: "dmm_shot",
+            52: "dmm_shot2",
+            53: "dmm_crit",
+            # The iC's Plate Charge: the plate read, the item got (lifted from
+            # the owner's recording: utilities/claude/device_sound_extract.py).
+            54: "ic_charge",
+            55: "ic_get",
+            # The Twin's Event Communication: ACCESS and each outcome, lifted
+            # from the owner's video of 2026-11-06 (device_sound_extract.py).
+            56: "twin_event_access",
+            57: "twin_event_meat",
+            58: "twin_event_sandbag",
+            59: "twin_event_eat",
+            60: "twin_event_clockmon",
+            61: "twin_event_bomb",
+            62: "twin_event_egg",
+            # The Digivice Burst, lifted from the owner's Air Signal
+            # recordings of 2026-12-02 (device_sound_extract.py): its Burst
+            # Evolution, and a point (the 1st to 8th; from the 9th, high).
+            63: "burst_evolution",
+            64: "air_signal_hit",
+            65: "air_signal_high",
+            # The Twin's Banana (its slip, in an Event and fed), rendered from
+            # the owner's video of 2026-12-04 (clean_event_sounds_20261125.py).
+            66: "twin_event_slip",
+            # The Twin's Burpmon change, into it or out of it (the same both
+            # ways), rendered from the owner's video of 2026-12-06
+            # (clean_event_sounds_20261125.py).
+            67: "twin_burpmon",
+            # The RakuRaku DinoKun's key and its Jokenpo tunes (a hand to
+            # choose, the pet's hand, the pet wins, the pet loses), made
+            # clean from the notes measured on the owner's recording of
+            # 2026-12-19 (utilities/DINOKUN/tools/make_kun_sounds.py).
+            68: "kun_press",
+            69: "kun_choose",
+            70: "kun_hand",
+            71: "kun_win",
+            72: "kun_lose",
+            # The original Tamagotchi's scolding, made from its notes read
+            # off its running program (2026-12-21,
+            # utilities/TAMAGOTCHI/tools/make_chi_sounds.py): the Care
+            # scene's SCOLD (owner: only Tamagotchis are scolded).
+            73: "chi_scold",
+            # Its game, "Look This Way!" (training.look_training), from the
+            # same program: the key, the pet's sway one way and the other,
+            # a round right, a round wrong, and the five-note count after
+            # the fifth round (then right = won, wrong = lost).
+            74: "chi_press",
+            75: "chi_tick",
+            76: "chi_tock",
+            77: "chi_right",
+            78: "chi_wrong",
+            79: "chi_count",
+            # The original Tamagotchi's death tone, played by the `_chi`
+            # death show (same program, same tool).
+            80: "chi_death",
+            # Its evolution tune and its egg cracking, played by the `_chi`
+            # evolution show (ui.evolution.chi_evolution) the device's way.
+            81: "chi_evolution",
+            82: "chi_hatch",
         }
 
         # Initialize pygame mixer with a small buffer to minimise playback latency.
@@ -100,12 +180,7 @@ class GameSound:
             # Build relative path from workspace root for asset_utils functions
             rel_path = os.path.join(self.base_path, filename)
             try:
-                if index not in (18, 19):
-                    sound = sound_load(rel_path)
-                    self.sounds[label] = sound
-                else:
-                    # For music files (18+), store the resolved path
-                    self.sounds[label] = resolve_path(rel_path)
+                self.sounds[label] = sound_load(rel_path)
             except pygame.error as e:
                 print(f"[!] Failed to load sound '{filename}': {e}")
         
@@ -113,18 +188,21 @@ class GameSound:
 
     
 
-    def play(self, name: str):
+    def play(self, name: str, loops: int = 0):
         """
         Plays a sound by its label.
 
         Args:
             name (str): The sound label to play (e.g., 'menu', 'fail', 'evolution').
+            loops (int): Times it repeats after the first; -1 until stopped.
 
         Returns:
             The pygame Channel used for a sound effect, or None when playback
             could not be started (including when sound is muted).
         """
         self.play_requests += 1
+        #: The last sound asked for (ui.press: a press answered with "cancel")
+        self.last_request = name
         if not game_globals.configuration.sound_volume:
             return None
         
@@ -135,11 +213,7 @@ class GameSound:
         if name in self.sounds:
             if isinstance(self.sounds[name], pygame.mixer.Sound):
                 self.sounds[name].set_volume(game_globals.configuration.sound_volume / 10)
-                return self.sounds[name].play()
-            else:
-                pygame.mixer.music.load(self.sounds[name])
-                pygame.mixer.music.set_volume(game_globals.configuration.sound_volume / 10)
-                pygame.mixer.music.play()
+                return self.sounds[name].play(loops=loops)
         else:
             print(f"[!] Sound '{name}' not found.")
         return None
@@ -170,31 +244,3 @@ class GameSound:
         if isinstance(sound, pygame.mixer.Sound):
             return sound.get_length()
         return 0.0
-
-    def stop_all(self) -> None:
-        """
-        Stops all currently playing sounds.
-        """
-        pygame.mixer.stop()
-
-    def get_music_position(self) -> float:
-        """Returns the current playback position in milliseconds."""
-        return pygame.mixer.music.get_pos() / 1000
-
-    def fade_in_music(target_volume=1.0, duration=3):
-        """Gradually increases the volume over the given duration in seconds."""
-        steps = 30  # 🔹 Adjust volume in 30 steps for smooth fading
-        increment = target_volume / steps
-        for i in range(steps):
-            pygame.mixer.music.set_volume(i * increment)
-            pygame.time.delay(duration * 1000 // steps)  # 🔥 Small delay for smooth transition
-
-    def fade_out_music(duration=3):
-        """Gradually decreases the volume to 0 over the given duration."""
-        steps = 30  
-        current_volume = pygame.mixer.music.get_volume()  # 🔹 Get current volume
-        decrement = current_volume / steps
-        for i in range(steps):
-            pygame.mixer.music.set_volume(current_volume - (i * decrement))
-            pygame.time.delay(duration * 1000 // steps)  
-        pygame.mixer.music.stop()  # 🔥 Stops music after fade-out

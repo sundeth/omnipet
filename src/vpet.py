@@ -13,22 +13,22 @@ from input.system_stats import get_system_stats
 from utils.module_utils import load_modules
 from utils.pygame_utils import blit_with_cache, load_misc_sprites
 from utils.asset_utils import image_load
+from scenes.scene_away_evolutions import SceneAwayEvolutions
 from scenes.scene_battle import SceneBattle
 from scenes.scene_battle_pvp import SceneBattlePvP
 from scenes.scene_boot import SceneBoot
-from scenes.scene_connect import SceneConnect
-from scenes.scene_digidex import SceneDigidex
+from scenes.scene_shop import SceneShop
 from scenes.scene_eggselection import SceneEggSelection
 from scenes.scene_evolution import SceneEvolution
-from scenes.scene_freezerbox import SceneFreezerBox
-from scenes.scene_library import SceneLibrary
-from scenes.scene_collection import SceneCollection
-from scenes.scene_settingsmenu import SceneSettingsMenu
+from scenes.scene_codes import SceneCodes
+from scenes.scene_library import (SceneLibrary, SceneLibraryCards, SceneLibraryDigidex, SceneLibrarySecrets,
+                                  SceneLibraryFreezer, SceneLibrarySettings)
 from scenes.scene_setup import SceneSetup
 from scenes.scene_tutorial import SceneTutorial
 from scenes.scene_error import SceneError
 from scenes.scene_login import SceneLogin
 from scenes.scene_sleep import SceneSleep
+from scenes.scene_care import SceneCare
 from scenes.scene_healing import SceneHealing
 from scenes.scene_status import SceneStatus
 from scenes.scene_maingame import SceneMainGame
@@ -128,7 +128,7 @@ class VirtualPetGame:
         self._mouse_pointer_size = None
         if not runtime_globals.IS_ANDROID:
             try:
-                pointer_path = "assets/Pointer.png"
+                pointer_path = "assets/system/pointer.png"
                 self._mouse_pointer_orig = image_load(pointer_path).convert_alpha()
                 self._update_mouse_pointer_scale()
                 print(f"[Init] Mouse pointer sprite loaded: {pointer_path}")
@@ -175,14 +175,12 @@ class VirtualPetGame:
         Updates the current scene and handles scene transitions if needed.
         """
         self.scene.update()
-        # A card pack being opened plays over the scene (ui.card_reveal).
+        # A card pack being opened plays over the scene (ui.card_reveal); one
+        # waiting for a scene does not start on a scene being left (the main
+        # screen leaving for an evolution's cutscene).
         from ui.card_reveal import REVEAL
         if REVEAL.pending():
-            REVEAL.update(type(self.scene).__name__)
-
-        # Poll joystick actions (including analog stick directions)
-        #for action in runtime_globals.game_input.get_just_pressed_joystick():
-        #    self.scene.handle_event(action)
+            REVEAL.update(None if runtime_globals.game_state_update else type(self.scene).__name__)
 
         if runtime_globals.game_state_update:
             self.change_scene()
@@ -199,6 +197,11 @@ class VirtualPetGame:
             if shake_action:
                 from input.input_event import create_simple_event
                 self.scene.handle_event(create_simple_event(shake_action))
+            # The light sensor, on only while the Air Signal wants it
+            wave = runtime_globals.game_input.poll_light()
+            if wave:
+                from input.input_event import create_simple_event
+                self.scene.handle_event(create_simple_event(wave))
         else:
             if runtime_globals.shake_detector.check_for_shake():
                 from input.input_event import create_simple_event
@@ -240,9 +243,6 @@ class VirtualPetGame:
                 # Draw pointer slightly offset so the tip points to the actual position
                 pointer_x = mouse_pos[0] - 2
                 pointer_y = mouse_pos[1] - 2
-                # Ensure pointer stays within screen bounds
-                #pointer_x = max(0, min(pointer_x, runtime_globals.SCREEN_WIDTH - self.mouse_pointer.get_width()))
-                #pointer_y = max(0, min(pointer_y, runtime_globals.SCREEN_HEIGHT - self.mouse_pointer.get_height()))
                 blit_with_cache(surface, self.mouse_pointer, (pointer_x, pointer_y))
 
         if self.rotated:
@@ -266,7 +266,13 @@ class VirtualPetGame:
         # Only offered while a text field has focus: most scenes take input
         # tuples only, and handing them the raw event raised TypeError in 8 of
         # 21 scenes, so START never arrived from the keyboard there.
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_BACKSPACE and self._text_field_focused():
+        # On Android Return can only come from a keyboard (the phone's own:
+        # its Enter/Done key), so it goes to the field too: mapped to A it
+        # stepped the selected code box instead, and a login code typed and
+        # confirmed with Done was sent one higher (135790 as 135791). On
+        # other platforms Return may be a handheld's A button.
+        field_keys = (pygame.K_BACKSPACE, pygame.K_RETURN) if runtime_globals.IS_ANDROID else (pygame.K_BACKSPACE,)
+        if event.type == pygame.KEYDOWN and event.key in field_keys and self._text_field_focused():
             try:
                 if self.scene.handle_event(event):
                     return
@@ -281,10 +287,8 @@ class VirtualPetGame:
         # every player input passes through, whatever the scene.
         # (guarded on sounds_loaded so the first press doesn't trigger the
         # lazy load just to ask whether anything is playing)
-        if input_event and runtime_globals.game_sound.sounds_loaded:
-            for _call in ("need_attention", "alarm"):
-                if runtime_globals.game_sound.is_playing(_call):
-                    runtime_globals.game_sound.stop(_call)
+        if input_event:
+            self._answer_calls()
 
         # Pass the input event tuple to the scene if we got one
         if input_event:
@@ -305,14 +309,25 @@ class VirtualPetGame:
             except Exception:
                 pass
         
-        if not runtime_globals.IS_ANDROID:
-            # Handle analog joystick inputs (they come through get_just_pressed_joystick)
-            for action in runtime_globals.game_input.get_just_pressed_joystick():
-                # Convert analog actions to directional events
-                if action in ("ANALOG_UP", "ANALOG_DOWN", "ANALOG_LEFT", "ANALOG_RIGHT"):
-                    from input.input_event import create_simple_event
-                    directional = action.replace("ANALOG_", "")
-                    self.dispatch_input(create_simple_event(directional))
+        # A gamepad's D-pad (a hat), its left stick and its triggers return no
+        # action of their own (one hat event can press two directions): what
+        # they pressed is handed on here, once each. Joystick buttons are not
+        # queued (process_event returned their action above). On Android the
+        # axes never press anything (input_manager ignores them there).
+        pressed = runtime_globals.game_input.get_just_pressed_joystick()
+        if pressed:
+            from input.input_event import create_simple_event
+            self._answer_calls()
+            for action in pressed:
+                self.dispatch_input(create_simple_event(action))
+
+    def _answer_calls(self):
+        """A player input stops the attention sounds (guarded on
+        sounds_loaded so the first press doesn't load them to ask)."""
+        if runtime_globals.game_sound.sounds_loaded:
+            for _call in ("need_attention", "alarm"):
+                if runtime_globals.game_sound.is_playing(_call):
+                    runtime_globals.game_sound.stop(_call)
 
     #: Presses and taps that must answer with a sound (owner rule, 2026-10-13):
     #: "menu" when something was selected or switched, "cancel" when nothing
@@ -371,7 +386,7 @@ class VirtualPetGame:
 
     def _input_fingerprint(self):
         """What a press can visibly change: the scene, its view and phase, focus,
-        an open menu, the focused component's selection."""
+        the focused component's selection."""
         scene = self.scene
         parts = [id(scene), runtime_globals.game_state_update, runtime_globals.game_state,
                  getattr(runtime_globals, "main_menu_index", None), getattr(runtime_globals, "show_hearts", None)]
@@ -387,11 +402,7 @@ class VirtualPetGame:
             manager = getattr(owner, "ui_manager", None)
             if manager is None:
                 continue
-            menu = getattr(manager, "active_menu", None)
-            parts += [getattr(manager, "focused_index", None),
-                      id(menu) if menu is not None and getattr(menu, "visible", False) else None,
-                      getattr(menu, "selected_index", None) if menu is not None else None,
-                      getattr(manager, "active_tooltip", None) is not None]
+            parts.append(getattr(manager, "focused_index", None))
             focusables = getattr(manager, "focusable_components", [])
             index = getattr(manager, "focused_index", -1)
             if 0 <= index < len(focusables):
@@ -409,37 +420,60 @@ class VirtualPetGame:
         """
         runtime_globals.game_state_update = False
         state = runtime_globals.game_state
+        # Android: evolutions while the game was away are offered before the
+        # main screen ever draws the evolved pets (scenes.scene_away_evolutions).
+        if state == "game" and runtime_globals.away_evolutions:
+            state = runtime_globals.game_state = "away_evolutions"
 
         scene_mapping = {
             # The error screen's Retry, and its switch to Free Mode, start
             # the boot again; without it here they did nothing.
             "boot": SceneBoot,
-            "egg": SceneEggSelection,
+            "egg": SceneEggSelection,       # UI rework 3.0
             "game": SceneMainGame,
-            "settings": SceneSettingsMenu,
+            "settings": SceneLibrarySettings,   # UI rework 3.0: the Library's tabs
             "setup": SceneSetup,
             "tutorial": SceneTutorial,
             "error": SceneError,
-            "login": SceneLogin,
-            "status": SceneStatus,
+            "login": SceneLogin,            # UI rework 3.0
+            "status": SceneStatus,          # UI rework 3.0
             "feeding": SceneInventory,
-            "training": SceneTraining,
+            "training": SceneTraining,      # UI rework 3.0
             "sleepmenu": SceneSleep,
-            "healing": SceneHealing,
-            "battle": SceneBattle,
+            "care": SceneCare,              # UI rework 3.0: the DinoKun's spa
+            "healing": SceneHealing,        # UI rework 3.0
+            "battle": SceneBattle,          # UI rework 3.0
             "battle_pvp": SceneBattlePvP,
-            "connect": SceneConnect,
-            "digidex": SceneDigidex,
+            "shop": SceneShop,              # UI rework 3.0
+            "digidex": SceneLibraryDigidex,
             "evolution": SceneEvolution,
-            "freezer": SceneFreezerBox,
+            "away_evolutions": SceneAwayEvolutions,
+            "freezer": SceneLibraryFreezer,
             "library": SceneLibrary,
-            "collection": SceneCollection,
+            "secrets": SceneLibrarySecrets,     # UI rework 3.0: back from a device's codes
+            "codes": SceneCodes,                # UI rework 3.0: a device's codes (from SECRETS)
+            "collection": SceneLibraryCards,
             "debug": SceneDebug,
         }
 
         scene_class = scene_mapping.get(state)
         if scene_class and type(self.scene) is not scene_class:  # Prevent redundant scene switches
             print(f"[Scene] Switching to {scene_class.__name__}")
+            if runtime_globals.IS_ANDROID:
+                # A text field focused in the scene being left would keep the
+                # phone's keyboard open over the next one (after a login, over
+                # the game). A field the new scene focuses opens it again.
+                try:
+                    pygame.key.stop_text_input()
+                except Exception:
+                    pass
+            # The Digimon's size follows who the scene fields: a battle's
+            # fighters, elsewhere the party.
+            try:
+                from utils.pet_utils import set_field_scene
+                set_field_scene(state)
+            except Exception as exc:
+                runtime_globals.game_console.log(f"[Scene] pet resize for {state} failed: {exc}")
             self.scene = scene_class()
 
     def save(self) -> None:

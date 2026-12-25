@@ -134,8 +134,10 @@ def check_encounter_unlocks(module_name: str, defeated=None):
       * named by a defeated enemy's ``unlock`` field - the Xros Wars Event
         Battles work this way, one opening the Blue Flare Digitama and
         another the Island Zone background;
-      * carrying an ``amount``, granted once that many Friends are registered
-        ("obtain every friend").
+      * carrying an ``amount``, granted once that many Friends are registered;
+      * with ``every_friend``, granted once every Friend the module's battles
+        can make is registered (xros_utils.grantable_friends; DMXW's Metal
+        Album Cover, "Obtain every friend": no count to drift).
     Modules that declare none are unaffected.
     """
     module_obj = runtime_globals.game_modules.get(module_name)
@@ -150,15 +152,20 @@ def check_encounter_unlocks(module_name: str, defeated=None):
     wanted.discard(None)
     wanted.discard("")
 
-    from utils.xros_utils import get_module_friends
-    friend_count = len(get_module_friends(module_name))
+    from utils.xros_utils import get_module_friends, grantable_friends
+    friends = set(get_module_friends(module_name))
+    friend_count = len(friends)
+    every = None
 
     for unlock in unlocks:
         name = unlock.get("name")
         if not name or is_unlocked(module_name, "encounter", name):
             continue
         amount = unlock.get("amount")
-        if name in wanted or (amount is not None and friend_count >= amount):
+        if unlock.get("every_friend") and every is None:
+            every = grantable_friends(module_obj)
+        if name in wanted or (amount is not None and friend_count >= amount) \
+                or (unlock.get("every_friend") and every and every <= friends):
             unlock_item(module_name, "encounter", name)
 
 

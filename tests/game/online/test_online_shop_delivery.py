@@ -22,8 +22,7 @@ sys.path.insert(0, HERE)
 
 from fake_omninet import (FakeOmninet, isolate_client, login_service, png_bytes,  # noqa: E402
                           reset_service, wait_for)
-from online_ui import (connect, detail_settled, idle, labels, progress_mode, settle,  # noqa: E402
-                       tap_button, tap_row)
+from online_ui import idle, pick, press_good, progress_mode, settle, shelf_settled, shop, shop_line  # noqa: E402
 
 #: Omninet storage/items/items.json: the Vital Bracelets' Battle Clock S.
 BATTLE_CLOCK_S = "e3c1a686-10f8-47e7-a467-b0e407407066"
@@ -57,7 +56,7 @@ class OnlineShopDeliveryTests(unittest.TestCase):
 
     def setUp(self):
         env = self.env
-        env.reset(input_mode=env.rg.TOUCH_MODE)
+        env.reset(input_mode=env.rg.KEYBOARD_MODE)     # the Shop is moved about by keys
         reset_service(self.svc)
         from services.shop_image_cache import shop_image_cache
         shop_image_cache.clear()
@@ -71,21 +70,26 @@ class OnlineShopDeliveryTests(unittest.TestCase):
         self.assertEqual(tracebacks, [], "a scene or view logged a traceback")
 
     # ------------------------------------------------------------ helpers
-    def _open(self, view_name):
-        game = connect(self.env, view_name)
-        v = game.scene.current_view
-        self.assertTrue(settle(self.env, game, lambda: v.state == "list"), f"{view_name} never loaded")
-        return game, v
+    def _open(self, shelf):
+        """The Shop inside Omninet's shop on *shelf*, its listing loaded."""
+        game = shop(self.env, shelf)
+        self.assertTrue(shelf_settled(self.env, game), f"{shelf} never loaded")
+        self.assertEqual(game.scene.board.shelf.status, "ready", f"{shelf} failed to load")
+        return game, game.scene.board.shelf
+
+    def _buy(self, game, name, done):
+        """Pick *name*, press its button (BUY's panel answered), wait for
+        *done* and the worker."""
+        good = pick(self.env, game, name)
+        press_good(self.env, game)
+        self.assertTrue(settle(self.env, game, lambda: done(good) and game.scene.stock.busy is None),
+                        f"buying {name} never landed: {shop_line(game)!r}")
+        idle()
+        return good
 
     def _buy_clock(self):
-        env = self.env
-        game, v = self._open("shop_items")
-        tap_row(env, game, v.shop_list, [it.name for it in v.shop_list.items].index("Battle Clock S"))
-        detail_settled(env, game, v)
-        item = v.selected_item
-        tap_button(env, game, "Buy", frames=0)
-        self.assertTrue(settle(env, game, lambda: item.quantity == 1), "the purchase never landed")
-        idle()
+        game, _shelf = self._open("items")
+        self._buy(game, "Battle Clock S", lambda good: good.count == 1)
 
     def _inventory_entries(self):
         game = self.env.game("feeding")
@@ -180,15 +184,12 @@ class OnlineShopDeliveryTests(unittest.TestCase):
     def test_a_background_whose_download_has_no_picture_still_draws(self):
         env = self.env
         self.assertFalse(self.fake.download_pictures)
-        game, v = self._open("shop_cosmetics")
-        tap_row(env, game, v.shop_list, [it.name for it in v.shop_list.items].index("Ocean"))
-        detail_settled(env, game, v)
-        item = v.selected_item
-        tap_button(env, game, "Buy", frames=0)
-        self.assertTrue(settle(env, game, lambda: item.owned), "the purchase never landed")
-        tap_button(env, game, "Download", frames=0)
+        game, _shelf = self._open("cosmetics")
+        # BUY buys and downloads at once (the Shop, 1.1)
+        good = self._buy(game, "Ocean", lambda good: not good.busy and good.state != "buy")
         self.assertTrue(wait_for(lambda: self.ocean["id"] in env.gg.shop_backgrounds),
                         "the download never registered the background")
+        self.assertEqual(good.state, "owned")
         idle()
         paths = env.gg.shop_backgrounds[self.ocean["id"]]["sprite_paths"]
         self.assertEqual(list(paths), ["bg_ocean.png"])
@@ -197,11 +198,12 @@ class OnlineShopDeliveryTests(unittest.TestCase):
         settings = env.game("settings")
         env.frames(settings, 1)
         scene = settings.scene
-        scene._navigate_to("background")
-        for _ in range(len(scene.unlocked_backgrounds)):
+        pane = scene.view.pane                 # the Library's SETTINGS tab: its background picker
+        pane.activate("background")
+        for _ in range(len(pane.backgrounds)):
             if env.gg.background_module_name == "shop":
                 break
-            scene._change_background(True)
+            pane.change_background(1)
         self.assertEqual((env.gg.background_module_name, env.gg.game_background), ("shop", "Ocean"))
         env.frames(settings, 1)
         drawn = scene.window_background.last_image_path or ""
@@ -217,24 +219,20 @@ class OnlineShopDeliveryTests(unittest.TestCase):
     # priced again after the free one); kept as a regression test.
     def test_after_the_free_first_module_the_next_one_costs_its_price(self):
         env = self.env
-        game, v = self._open("shop_modules")
-        names = [it.name for it in v.shop_list.items]
-        tap_row(env, game, v.shop_list, names.index("Alpha"))
-        detail_settled(env, game, v)
-        self.assertIn("Free", labels(game))
-        self.assertIn("Author: Sundeth", labels(game))
-        alpha = v.selected_item
-        tap_button(env, game, "Purchase", frames=0)
-        self.assertTrue(settle(env, game, lambda: alpha.owned), "the purchase never landed")
-        beta = next(it for it in v.shop_list.items if it.name == "Beta")
-        wait_for(lambda: beta.price > 0, timeout=5)
+        game, shelf = self._open("modules")
+        alpha = pick(env, game, "Alpha")
+        self.assertEqual((shelf.price(alpha), shelf.label(alpha)), (0, ("GET", True)), "the first module is free")
+        self.assertEqual(alpha.by, "by Sundeth")
+        # Bought and then downloaded at once; the fake's zip is empty, so the
+        # install fails after the purchase (the module stays the player's)
+        self._buy(game, "Alpha", lambda good: env.gg.purchases.owns_module(self.alpha["id"]) and not good.busy)
+        beta = next(good for good in shelf.goods if good.name == "Beta")
+        self.assertTrue(wait_for(lambda: beta.price > 0, timeout=5), "the list was not priced again")
         idle()
-        tap_button(env, game, "Back")
-        tap_row(env, game, v.shop_list, names.index("Beta"))
-        detail_settled(env, game, v)
-        self.assertNotIn("Free", labels(game), "the second module is offered free")
-        tap_button(env, game, "Purchase", frames=0)
-        self.assertTrue(settle(env, game, lambda: beta.owned), "the purchase never landed")
+        pick(env, game, "Beta")
+        self.assertGreater(shelf.price(beta), 0, "the second module is offered free")
+        self.assertEqual(shelf.label(beta), ("BUY", True))
+        self._buy(game, "Beta", lambda good: env.gg.purchases.owns_module(self.beta["id"]) and not good.busy)
         server = self.fake.account(self.acc)["coins"]
         self.assertEqual(server, 50)
         self.assertEqual(env.gg.coins, server, "the game's coins differ from the account's")

@@ -90,7 +90,8 @@ try {
     Push-Location $PROJECT_ROOT
     
     # Set PYTHONPATH for Nuitka compilation
-    $env:PYTHONPATH = "$PROJECT_ROOT;$PROJECT_ROOT\src"
+    # (a PYTHONPATH already set stays at the end: it may hold pyscard, the card reader)
+    $env:PYTHONPATH = ("$PROJECT_ROOT;$PROJECT_ROOT\src;$env:PYTHONPATH").TrimEnd(";")
     Write-Status "Temporarily setting PYTHONPATH for Nuitka: $env:PYTHONPATH"
 
     # Nuitka build command for Windows
@@ -310,7 +311,7 @@ try {
     # Forward slashes and Unix permissions (scripts executable, folders
     # writable): .NET's ZipFile wrote backslashes and no modes, which Linux
     # unzip and Python's zipfile mis-extract (build/make_zip.py).
-    python (Join-Path $PSScriptRoot "make_zip.py") $sourcePath $zipPath
+    python (Join-Path $PSScriptRoot "make_zip.py") $sourcePath $zipPath windows-nuitka $Version
     if ($LASTEXITCODE -ne 0) { throw "make_zip.py failed with exit code $LASTEXITCODE" }
 } catch {
     Write-Error-Message "Failed to create ZIP file: $_"

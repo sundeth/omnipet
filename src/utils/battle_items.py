@@ -68,12 +68,45 @@ def offers_items_now(module, first_battle, pets=None) -> bool:
     return bool(battle_items(module, pets))
 
 
+def active_item(module):
+    """The battle item in use for *module* (a module or its name): the one
+    whose effect is still running, or None. It stays in use across leaving
+    the adventure (the effect is saved), until its boost time runs out."""
+    from core import game_globals
+    from utils.inventory_utils import get_item_by_id
+    name = getattr(module, "name", module)
+    for effect in game_globals.battle_effects.values():
+        if not isinstance(effect, dict) or effect.get("module") != name:
+            continue
+        if int(effect.get("boost_time", 0) or 0) <= 0:
+            continue
+        item = get_item_by_id(effect.get("item_id"))
+        if item is not None:
+            return item
+    return None
+
+
+def refusal(item):
+    """Why *item* cannot be used now, or None: one battle item a module at a
+    time (owner, 2026-11-17: "only 1 item is used for the module at time,
+    player cant have 2 buffs"), the one in use included."""
+    using = active_item(getattr(item, "module", None))
+    if using is None:
+        return None
+    if getattr(using, "id", None) == getattr(item, "id", None):
+        return f"{item.name} is already applied"
+    return f"Item already applied: {using.name}"
+
+
 def use_battle_item(item, pets):
     """Use *item* for the coming battle: its effect is stored for its
     module, then its weight and extra effects go to the *pets* it fits; one
-    is used up unless it is reusable. Returns lines for the player."""
+    is used up unless it is reusable. Returns lines for the player, or None
+    when it is refused (another of the module's is in use: refusal)."""
     from utils import item_effects
     from utils.inventory_utils import item_fits_pet, remove_from_inventory
+    if refusal(item):
+        return None
     item_effects.add_battle_boost(item, item.status, item.amount, item.boost_time)
     takers = [pet for pet in pets or [] if item_fits_pet(item, pet)]
     notes = item_effects.finish_use(item, takers)
@@ -83,11 +116,6 @@ def use_battle_item(item, pets):
         f"[BattleItems] {item.name} used ({item.status} {item.amount}, "
         f"{item.boost_time} {'round' if item_use_timing(runtime_globals.game_modules.get(item.module)) == BATTLE_ITEM_USE_ROUND else 'area'}(s))")
     return notes
-
-
-def menu_options(items):
-    """The pre-battle list: FIGHT first, then each item and how many."""
-    return ["Fight"] + [f"{item.name} x{quantity}" for item, quantity in items]
 
 
 def wire_items(module, pet):

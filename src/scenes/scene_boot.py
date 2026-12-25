@@ -19,20 +19,33 @@ import threading
 
 from ui.windows.window_background import WindowBackground
 from core import game_globals, runtime_globals
-import core.constants as constants
 from utils.data_compat import availability as read_availability
 from utils.module_utils import get_module
 from utils.pet_utils import fix_positions_for_current_resolution
-from utils.pygame_utils import blit_with_cache, blit_with_shadow, sprite_load_percent, get_font
+from utils.asset_utils import image_load
+from utils.pygame_utils import blit_with_cache, rle_accelerate
 from utils.scene_utils import change_scene
 from utils import navigation_utils
+
+#: The logo at the game's base size, one pixel per dot: the owner's 240 px
+#: drawing (2026-11-24, utilities/claude/ui_rework/module_artwork/omnipet_logo.png,
+#: its few half-transparent edge pixels made whole). Only ever drawn at whole
+#: multiples, so the dots of the face's mouth never touch; the 960 px file is
+#: not on a clean grid and is no longer drawn.
+LOGO_240_PATH = "assets/brand/omnipet_logo_1x.png"
+#: The status band along the bottom (1x): the frame's description bar, and a
+#: progress line on top of it while the sprites update.
+BAND_HEIGHT = 13
+BAND_PROGRESS = 2
+#: How far the logo stands above the middle, clear of the band (1x).
+LOGO_LIFT = 8
 
 #: The error when no module is installed and the Shop cannot be reached. A
 #: lets the player try again once connected or after installing a module by
 #: hand; the screen had no way out but restarting the game.
 NO_MODULE_ERROR = dict(
     message="NO MODULE DETECTED",
-    bottom_message="Connect to the internet or install a module, then A: Retry",
+    bottom_message="Connect to the internet or install a module.",
     action_a=("boot", "Retry"),
 )
 
@@ -47,21 +60,15 @@ def check_internet_connection(timeout: float = 2.0) -> bool:
     Returns:
         True if internet is available, False otherwise.
     """
-    try:
-        # Try to connect to Google's DNS server
-        socket.setdefaulttimeout(timeout)
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("8.8.8.8", 53))
-        return True
-    except (socket.timeout, socket.error, OSError):
-        pass
-    
-    # Try alternative - Cloudflare DNS
-    try:
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("1.1.1.1", 53))
-        return True
-    except (socket.timeout, socket.error, OSError):
-        pass
-    
+    # Google's DNS server, then Cloudflare's. The timeout is this probe's
+    # own: socket.setdefaulttimeout() gave every later socket of the process
+    # (any request without a timeout of its own) a 2 s limit.
+    for host in ("8.8.8.8", "1.1.1.1"):
+        try:
+            socket.create_connection((host, 53), timeout=timeout).close()
+            return True
+        except OSError:
+            continue
     return False
 
 
@@ -79,18 +86,23 @@ class SceneBoot:
         Initializes the boot scene with a temporary timer.
         """
         self.background = WindowBackground(True)
-        # Use "Fit" method for logo image for both landscape and portrait devices
-        if runtime_globals.SCREEN_WIDTH >= runtime_globals.SCREEN_HEIGHT:
-            self.logo = sprite_load_percent(constants.OMNIPET_LOGO_PATH, percent=100, keep_proportion=True, base_on="height")
-        else:
-            self.logo = sprite_load_percent(constants.OMNIPET_LOGO_PATH, percent=100, keep_proportion=True, base_on="width")
+        self.band_scale = max(1, int(runtime_globals.UI_SCALE))
+        self.logo = self._load_logo()
+        self.logo_pos = self.logo.get_rect(center=(
+            runtime_globals.SCREEN_WIDTH // 2,
+            runtime_globals.SCREEN_HEIGHT // 2 - LOGO_LIFT * self.band_scale)).topleft
+        self._band = None           # (what it shows, its picture)
+        self._band_palette = None
 
         self.boot_timer = int(120 * (game_globals.configuration.frame_rate / 30))
         self.f12_press_count = 0  # Track F12 presses for debug toggle
 
         # Sprite-database sync state (background thread updates these).
         self._sync_active = False
-        self._sync_current = ""
+        self._sync_name = ""        # the module being checked
+        self._sync_index = 0        # how many modules are done
+        self._sync_count = 0
+        self._sync_part = 0.0       # how far into the current module
         self._sync_thread = None
         self._sync_skipped = False  # Set when the user skips the sync wait
         self._sync_abort = False    # Cooperative stop flag for the worker
@@ -100,6 +112,14 @@ class SceneBoot:
         # stalling on sprite requests) must never freeze the boot screen — we
         # give up after this and continue (sprites just aren't refreshed).
         self._sync_max_ms = 12000
+
+        # Progress Mode account check: its requests run in a worker, one step
+        # at a time ("validate", then "sync"), and update() goes on when each
+        # answers. On the main thread they froze this screen for as long as
+        # Omninet took: three requests in a row for a player far from it.
+        self._progress_phase = None
+        self._progress_result = None
+        self._progress_started_ms = 0
 
         # Eagerly load sound effects now that the Android environment
         # (IS_ANDROID / APP_ROOT) is configured.  GameSound was
@@ -117,7 +137,28 @@ class SceneBoot:
         # before transitioning. Skipped entirely if the DB / internet is down.
         self._start_sprite_sync()
 
+        # Is a newer game out? Once a day, in the background: nothing waits
+        # for it (services.update_service; a checkout never asks)
+        from services import update_service
+        update_service.start_daily()
+
         runtime_globals.game_console.log("[SceneBoot] Initialized")
+
+    @staticmethod
+    def _load_logo() -> pygame.Surface:
+        """The 240 px logo at the largest whole multiple that fits the screen's
+        shorter side (1x at 240 and 320x240, 2x at 480, 3x at 720, 4x at 960).
+        Encoded: on the Pi, blending a 240 px alpha picture costs about 17 ms,
+        and this one is drawn every frame."""
+        side = min(runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT)
+        art = image_load(LOGO_240_PATH).convert_alpha()
+        whole = side // art.get_width()
+        if whole >= 1:
+            picture = pygame.transform.scale(art, (art.get_width() * whole, art.get_height() * whole))
+        else:
+            # Smaller than the game's base size: no whole multiple fits
+            picture = pygame.transform.smoothscale(art, (side, side))
+        return rle_accelerate(picture)
 
     @staticmethod
     def _sprite_sync_marker_path() -> str:
@@ -171,16 +212,13 @@ class SceneBoot:
                         "[SceneBoot] Sprite database unavailable; skipping sync")
                     return
                 def progress(text, done=None, total=None):
-                    # Boot shows several modules in a row, so the module name
-                    # the service prefixes is worth keeping; the count is what
-                    # the shop's single-module view spends instead.
+                    # How far into the current module (the bar's part)
                     if total:
-                        self._sync_current = f"{text} ({done * 100 // total}%)"
-                    else:
-                        self._sync_current = text
+                        self._sync_part = done / total
 
                 completed = True
-                for module in modules:
+                self._sync_count = len(modules)
+                for number, module in enumerate(modules):
                     # Stop promptly once boot has given up waiting (slow server).
                     if self._sync_abort:
                         runtime_globals.game_console.log(
@@ -188,7 +226,7 @@ class SceneBoot:
                         completed = False
                         break
                     name = getattr(module, "name", "")
-                    self._sync_current = f"{name}: checking..."
+                    self._sync_name, self._sync_index, self._sync_part = name, number, 0.0
                     try:
                         n = sprite_sync_service.update_module(module, progress_cb=progress)
                         if n:
@@ -214,6 +252,10 @@ class SceneBoot:
         """
         self.boot_timer -= 1
 
+        if self._progress_phase is not None:
+            self._poll_progress_mode()
+            return
+
         # Hold the boot scene while the sprite database is being updated,
         # unless the user chose to skip the wait.
         if self._sync_active and not self._sync_skipped:
@@ -238,36 +280,64 @@ class SceneBoot:
         while syncing.
         """
         self.background.draw(surface)
-        # Center the logo image (always shown)
-        sprite_rect = self.logo.get_rect(center=(runtime_globals.SCREEN_WIDTH // 2, runtime_globals.SCREEN_HEIGHT // 2))
-        blit_with_cache(surface, self.logo, sprite_rect)
+        blit_with_cache(surface, self.logo, self.logo_pos)
         if self._sync_active:
             self._draw_sync_status(surface)
+        elif self._progress_phase is not None:
+            self._draw_progress_status(surface)
+
+    def _draw_progress_status(self, surface: pygame.Surface) -> None:
+        """'Connecting to Omninet' and the seconds waited, in the band."""
+        waited = (pygame.time.get_ticks() - self._progress_started_ms) // 1000
+        text = "Connecting to Omninet..." if waited < 10 else "Omninet is slow..."
+        if waited >= 3:
+            text += f" {waited}s"
+        self._draw_band(surface, text)
 
     def _draw_sync_status(self, surface: pygame.Surface) -> None:
-        """Draw 'Updating Sprite Database' + current module name near the bottom
-        of the screen (the logo fills the screen, so this overlays its lower
-        area where it stays visible)."""
-        cx = runtime_globals.SCREEN_WIDTH // 2
-        scale = getattr(runtime_globals, "UI_SCALE", 1)
-        margin = int(10 * scale)
+        """The module being updated, how far the update is, and the skip."""
+        name = self._sync_name
+        text = f"Updating {name}" if name else "Updating sprites..."
+        part = None
+        if self._sync_count:
+            part = min(1.0, (self._sync_index + self._sync_part) / self._sync_count)
+        self._draw_band(surface, text, part, "ANY: SKIP")
 
-        title = get_font(int(20 * scale)).render("Updating Sprite Database", True, (255, 255, 255))
-        sub = get_font(int(16 * scale)).render(self._sync_current or "...", True, (220, 220, 220))
-        skip = get_font(int(16 * scale)).render("Press any button to skip", True, (200, 200, 200))
-
-        skip_rect = skip.get_rect(midbottom=(cx, runtime_globals.SCREEN_HEIGHT - margin))
-        sub_rect = sub.get_rect(midbottom=(cx, skip_rect.top - int(4 * scale)))
-        title_rect = title.get_rect(midbottom=(cx, sub_rect.top - int(4 * scale)))
-
-        blit_with_shadow(surface, title, title_rect.topleft)
-        blit_with_shadow(surface, sub, sub_rect.topleft)
-        blit_with_shadow(surface, skip, skip_rect.topleft)
+    def _draw_band(self, surface: pygame.Surface, text: str, part=None, hint: str = "") -> None:
+        """The description bar's look along the bottom, composed at 1x and
+        scaled whole; rebuilt only when what it shows changes."""
+        scale = self.band_scale
+        width = -(-runtime_globals.SCREEN_WIDTH // scale)
+        filled = None if part is None else int(width * part)
+        key = (text, filled, hint)
+        if self._band is None or self._band[0] != key:
+            from ui import library_kit as kit
+            from ui.scene_palette import scene_palette
+            from ui.ui_manager import UIManager
+            if self._band_palette is None:
+                self._band_palette = scene_palette("BLUE", UIManager("BLUE").get_theme_colors())
+            palette = self._band_palette
+            top = BAND_PROGRESS if filled is not None else 0
+            picture = pygame.Surface((width, BAND_HEIGHT + top))
+            picture.fill(palette["panel"])
+            if filled is not None:
+                picture.fill(palette["panel_shadow"], (0, 0, width, BAND_PROGRESS))
+                picture.fill(palette["title"], (0, 0, filled, BAND_PROGRESS))
+            picture.fill(palette["line"], (0, top, width, 1))
+            room = width - 6
+            if hint:
+                room -= kit.T(picture, hint, width - 3, top + 4, palette["icon"], align="r") + 6
+            kit.T(picture, text, 3, top + 4, palette["title"], maxw=room)
+            if scale > 1:
+                picture = pygame.transform.scale(picture, (picture.get_width() * scale, picture.get_height() * scale))
+            self._band = (key, picture)
+        picture = self._band[1]
+        surface.blit(picture, (0, runtime_globals.SCREEN_HEIGHT - picture.get_height()))
 
     def handle_event(self, event) -> None:
         """Handle key press events. A/B/START/LCLICK skips boot. F12 x3 toggles debug."""
 
-        event_type, event_data = event
+        event_type, _data = event
 
         if event_type in ["A", "B", "START", "LCLICK"]:
             runtime_globals.game_sound.play("menu")
@@ -329,46 +399,77 @@ class SceneBoot:
     def _validate_progress_mode(self) -> None:
         """Validate server credentials for Progress Mode.
 
+        The request runs in a worker; _poll_progress_mode goes on with
+        _on_device_validated when it answers.
         On success, syncs player_id and continues to normal routing.
         On failure, shows SceneError with retry / switch-to-free-mode options.
         """
         from services.omninet_service import omninet_service
 
         runtime_globals.game_console.log("[SceneBoot] Validating device credentials")
-        success, message, user_info = omninet_service.validate_device()
+        self._progress_started_ms = pygame.time.get_ticks()
+        self._run_progress_step("validate", omninet_service.validate_device)
+
+    def _run_progress_step(self, phase, func) -> None:
+        """Run *func* in a worker; update() hands its result on."""
+        self._progress_phase = phase
+        self._progress_result = None
+
+        def worker():
+            try:
+                result = func()
+            except Exception as exc:
+                runtime_globals.game_console.log(f"[SceneBoot] {phase} failed: {exc}")
+                result = None
+            self._progress_result = (result,)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll_progress_mode(self) -> None:
+        """Main thread: go on from a finished account-check step."""
+        if self._progress_result is None:
+            return
+        (result,) = self._progress_result
+        phase = self._progress_phase
+        self._progress_phase = None
+        if phase == "validate":
+            self._on_device_validated(result or (False, "Omninet request failed, try again later", None))
+        else:
+            self._on_account_synced(bool(result))
+
+    def _on_device_validated(self, result) -> None:
+        from services.omninet_service import omninet_service
+
+        success, message, _user_info = result
 
         if success:
             # Sync player_id into game_globals (server may have refreshed it)
             server_id = omninet_service.get_player_id()
             if server_id:
                 game_globals.set_player_id(server_id)
+            # A refreshed player id, or one the cache did not hold at start,
+            # is another save folder than the one loaded: load it, since
+            # saving never writes one folder's state into another.
+            if not game_globals.holds_save_dir():
+                from utils import display_utils
+                display_utils.load_preserving_display()
             runtime_globals.game_console.log("[SceneBoot] Server validation OK")
 
             # Reconcile coins / purchases / installed-module names with the
             # server so routing recognises modules the player owns (otherwise a
-            # no-pets load wrongly bounces to the shop).  This is fast (no
-            # downloads); fetching any module missing locally happens in the
-            # background so boot isn't blocked.
-            try:
-                from utils.module_utils import sync_account_data, sync_owned_modules
-                sync_account_data(download_missing=False)
-                threading.Thread(
-                    target=lambda: sync_owned_modules(download_missing=True),
-                    daemon=True).start()
-            except Exception as exc:
-                runtime_globals.game_console.log(
-                    f"[SceneBoot] account sync failed: {exc}")
+            # no-pets load wrongly bounces to the shop). After the load above,
+            # which would replace them; in a worker, like the validation.
+            def sync():
+                try:
+                    from utils.module_utils import sync_account_data
+                    sync_account_data(download_missing=False)
+                except Exception as exc:
+                    runtime_globals.game_console.log(
+                        f"[SceneBoot] account sync failed: {exc}")
+                # Still check modules
+                return navigation_utils.has_modules_installed() or check_internet_connection()
 
-            # Still check modules
-            if not navigation_utils.has_modules_installed():
-                if not check_internet_connection():
-                    from scenes.scene_error import SceneError
-                    SceneError.set_error(**NO_MODULE_ERROR)
-                    change_scene("error")
-                    return
-
-            self._refresh_pets()
-            navigation_utils.route_to_next_scene(check_tutorial=True)
+            self._run_progress_step("sync", sync)
         else:
             runtime_globals.game_console.log(
                 f"[SceneBoot] Server validation failed: {message}")
@@ -379,6 +480,27 @@ class SceneBoot:
                 action_b=("switch_free", "Free Mode"),
             )
             change_scene("error")
+
+    def _on_account_synced(self, can_continue: bool) -> None:
+        """The account is reconciled: route on (fetching any owned module
+        missing locally in the background, so boot isn't blocked)."""
+        try:
+            from utils.module_utils import sync_owned_modules
+            threading.Thread(
+                target=lambda: sync_owned_modules(download_missing=True),
+                daemon=True).start()
+        except Exception as exc:
+            runtime_globals.game_console.log(
+                f"[SceneBoot] account sync failed: {exc}")
+
+        if not can_continue:
+            from scenes.scene_error import SceneError
+            SceneError.set_error(**NO_MODULE_ERROR)
+            change_scene("error")
+            return
+
+        self._refresh_pets()
+        navigation_utils.route_to_next_scene(check_tutorial=True)
 
     def _refresh_pets(self) -> None:
         """Refresh pet data from modules before entering the game scene.

@@ -3,18 +3,13 @@
 import pygame
 from battle.battle_encounter import BattleEncounter, GameBattle
 from battle.sim.battle_simulator import BattleSimulator, BattleProtocol
-from models.animation import PetFrame, frame_or_fallback
-from utils.sprite_utils import get_right_sprite
-from battle.sim.models import Digimon
 from battle.sim.dcom_battle_simulator import pet_to_digimon
 from battle.sim import protocol_constants
-import core.constants as constants
 from utils.scene_utils import change_scene
 from core import game_globals, runtime_globals
 import ui.ui_constants as ui_constants
-from ui.components.image import Image
-from ui.components.label import Label
-from ui.components.component import UIComponent
+from ui.components import versus_intro
+from ui.components.versus_intro import VersusIntro
 
 class BattleEncounterVersus(BattleEncounter):
     def __init__(self, pet1, pet2, protocol: BattleProtocol, battle_format: str = None):
@@ -69,8 +64,6 @@ class BattleEncounterVersus(BattleEncounter):
             self.battle_player.team2_max_hp[0] = fixed_hp
             self.battle_player.team1_total_hp = fixed_hp
             self.battle_player.team2_total_hp = fixed_hp
-            self.battle_player.team1_max_total_hp = fixed_hp
-            self.battle_player.team2_max_total_hp = fixed_hp
         else:
             team1hp = pet1.get_hp()
             team2hp = pet2.get_hp()
@@ -80,14 +73,8 @@ class BattleEncounterVersus(BattleEncounter):
             self.battle_player.team2_max_hp[0] = team2hp
             self.battle_player.team1_total_hp = team1hp
             self.battle_player.team2_total_hp = team2hp
-            self.battle_player.team1_max_total_hp = team1hp
-            self.battle_player.team2_max_total_hp = team2hp
 
-        self.alert_sprite = self.ui_manager.load_sprite_integer_scaling("Battle", "VersusFrame", "")
-
-        # Setup persistent UI components for the alert phase (image + labels)
-        # These components are added to the UI manager so the manager will
-        # handle scaling and drawing automatically.
+        # The VS screen for the alert phase, on the UI manager
         self.setup_alert_components()
 
         # Initialize the BattleSimulator with the given protocol
@@ -130,58 +117,17 @@ class BattleEncounterVersus(BattleEncounter):
         runtime_globals.game_console.log(f"[BattleEncounterVersus] Loaded protocol turns for {len(self.global_battle_log.battle_log)} turns")
 
     def setup_alert_components(self):
-        """
-        Create persistent UI components for the alert phase and register them
-        with the UI manager so the UI system handles scaling/drawing.
-
-        Components created:
-        - self.alert_image : Image(0,0,240,240) using self.alert_sprite
-        - self.left_label  : Label(27,186) left-aligned, fixed_width=170, font size 48
-        - self.right_label : Label(280,245) right-aligned, fixed_width=170, font size 48
-        """
-        # Create alert image component (base UI coords covering the UI area)
-        self.alert_image = Image(0, 0, 240, 240, image_surface=self.alert_sprite)
-        # Add to UI manager so it gets scaled and drawn automatically
-        self.ui_manager.add_component(self.alert_image)
-
-        # Pet portrait images: left (above name) and right (below name)
-        # Use IDLE1 frame by default. We swap which pet is shown on each side
-        # so left will show pet2 (flipped to face right) and right will show pet1.
-        left_sprite = None
-        right_sprite = None
-        # Left side shows pet2 (flip so it faces toward the center)
-        left_sprite = (get_right_sprite(self.pet2, PetFrame.IDLE1.value)
-                       if hasattr(self.pet2, 'get_sprite') else None)
-
-        # Right side shows pet1 (no flip)
-        right_sprite = self.pet1.get_sprite(PetFrame.IDLE1.value) if hasattr(self.pet1, 'get_sprite') else None
-
-        # Create Image components for pet portraits (base coords)
-        # Left portrait above the left label
-        # Position: center of top-left quadrant on 240x240 base -> center (60,60)
-        # With size 70x70, top-left = (60-35, 60-35) = (25,25)
-        self.left_pet_image = Image(25, 15, 70, 70, image_surface=left_sprite)
-        self.ui_manager.add_component(self.left_pet_image)
-
-        # Right portrait below the right label
-        # Position: center of bottom-right quadrant on 240x240 base -> center (180,180)
-        # With size 70x70, top-left = (180-35, 180-35) = (145,145)
-        self.right_pet_image = Image(145, 155, 70, 70, image_surface=right_sprite)
-        self.ui_manager.add_component(self.right_pet_image)
-
-        # Left label (left aligned) - now shows pet2's name
-        self.left_label = Label(13, 99, text=getattr(self.pet2, 'name', ''), is_title=False, align_right=False, fixed_width=85, color_override=ui_constants.ANIM_BLACK)
-        # Force a fixed size for this label instance regardless of manager
-        # defaults; scaled with the screen so it does not shrink away on a
-        # large display.
-        _versus_label_size = int(24 * runtime_globals.UI_SCALE)
-        self.left_label.get_font = lambda font_type, custom_size=None: UIComponent.get_font(self.left_label, font_type, custom_size=_versus_label_size)
-        self.ui_manager.add_component(self.left_label)
-
-        # Right label (right aligned) - now shows pet1's name
-        self.right_label = Label(140, 130, text=getattr(self.pet1, 'name', ''), is_title=False, align_right=True, fixed_width=85, color_override=ui_constants.ANIM_BLACK)
-        self.right_label.get_font = lambda font_type, custom_size=None: UIComponent.get_font(self.right_label, font_type, custom_size=_versus_label_size)
-        self.ui_manager.add_component(self.right_label)
+        """The VS screen for the alert phase (ui.components.versus_intro,
+        the owner's pick of 2026-11-25): pet2 on a GREEN plate in the top
+        left corner facing right, pet1 on a BLUE one in the bottom right,
+        each with its name; across the middle the chosen line's device,
+        "<line> DigiROM", VS and "1 v 1". On the UI manager, which draws
+        it; update_alert gives it the time."""
+        self.alert_intro = VersusIntro(
+            (getattr(self.pet2, 'name', ''), [self.pet2], True, versus_intro.GREEN),
+            (getattr(self.pet1, 'name', ''), [self.pet1], False, versus_intro.BLUE),
+            versus_intro.band_for(None, self.battle_format or getattr(self.pet1, 'module', None)))
+        self.ui_manager.add_component(self.alert_intro)
 
     #: The device line each versus protocol builds its packets for. The
     #: packets are the real ones, so the payload has to be built the same way
@@ -190,11 +136,13 @@ class BattleEncounterVersus(BattleEncounter):
         BattleProtocol.DMOG_BS: 'DMOG',
         BattleProtocol.PENOG_BS: 'PENOG',
         BattleProtocol.DMM_BS: 'DMM',
+        BattleProtocol.XWM_BS: 'XWM',
         BattleProtocol.IC_BS: 'IC',
         BattleProtocol.DM20_BS: 'DM20',
         BattleProtocol.PEN20_BS: 'PEN20',
         BattleProtocol.DMX_BS: 'DMX',
         BattleProtocol.DMC_BS: 'DMC',
+        BattleProtocol.TWIN_BS: 'TWIN',
     }
 
     #: Versus has no charge minigame; both sides get the same charge so the
@@ -219,6 +167,17 @@ class BattleEncounterVersus(BattleEncounter):
         # The chosen line, not the shared wire enum: PENC and DMXW share
         # DMC's, PENZ shares DMX's (BAT-F5)
         battle_format = self.battle_format or 'DM20'
+
+        if protocol_constants.turn_based(battle_format):
+            # The Digimon Twin's: played whole on its own rules (no charge,
+            # one random shot a turn for both; battle/twin_live.py), and
+            # replayed as any versus battle.
+            from battle import twin_live
+            self.global_battle_log = twin_live.versus_result(
+                self.battle_player.team1[0], self.battle_player.team2[0])
+            self.turn_limit = max(self.turn_limit, len(self.global_battle_log.battle_log))
+            self.victory_status = "Victory" if self.global_battle_log.winner == "device1" else "Defeat"
+            return
 
         # Built by the same conversion a DCom battle uses, so a versus packet
         # says the same thing about a pet as a packet sent to a real device.
@@ -247,10 +206,25 @@ class BattleEncounterVersus(BattleEncounter):
         """
         Handles the alert phase, transitioning to the battle phase.
         """
-        if self.frame_counter > game_globals.configuration.frame_rate * 3:  # Wait for 3 seconds
+        rate = game_globals.configuration.frame_rate
+        intro = getattr(self, 'alert_intro', None)
+        if intro is not None:
+            intro.show_at(self.frame_counter / max(1, rate))
+        if self.frame_counter > rate * 3:  # Wait for 3 seconds
             self.frame_counter = 0
             self.phase = "battle"
             self.calculate_combat_for_pairs()
+
+    #: The result: the device's WIN (DRAW) banner, then the VS screen as the
+    #: result for RESULT_SECONDS before the game returns to the main screen
+    RESULT_BANNER_SECONDS = 1.5
+    RESULT_SECONDS = 2.5
+
+    def _winner_side(self):
+        """The winner's plate on the VS screen: pet1 stands on the bottom
+        one, pet2 on the top one; None for a draw."""
+        winner = getattr(self.global_battle_log, 'winner', None)
+        return {"device1": "bottom", "device2": "top"}.get(winner)
 
     def update_result(self):
         """
@@ -258,8 +232,10 @@ class BattleEncounterVersus(BattleEncounter):
         """
         self.result_timer += 1
         if self.result_timer == 2:
-            runtime_globals.game_sound.play("happy")
-        if self.result_timer > 90:  # Wait for 1.5 seconds (assuming 60 FPS)
+            won = self._winner_side() is not None
+            runtime_globals.game_sound.play((self.theme.sound("win") if won else None) or "happy")
+        rate = max(1, game_globals.configuration.frame_rate)
+        if self.result_timer > int((self.RESULT_BANNER_SECONDS + self.RESULT_SECONDS) * rate):
             # Process the result
             winner = self.pet1 if self.global_battle_log.winner == "device1" else self.pet2
             loser = self.pet2 if winner == self.pet1 else self.pet1
@@ -317,68 +293,35 @@ class BattleEncounterVersus(BattleEncounter):
             runtime_globals.game_console.log(f"[Versus] connection unlocks failed: {exc}")
 
     def draw_result(self, surface: pygame.Surface):
-        """
-        Draws the result phase, showing the winner or indicating a draw with AnimatedSprite component.
-        """
-        # Start versus result animation if not already playing
-        if not self.animated_sprite.is_animation_playing():
-            self.animated_sprite.play_versus_result(duration_seconds=3.0)
-        
-        # Draw the animated sprite background
-        self.animated_sprite.draw(surface)
-        
-        # Determine which pet won and should be displayed
-        if self.global_battle_log.winner == "device1":
-            winner_pet = self.pet1
-        elif self.global_battle_log.winner == "device2":
-            winner_pet = self.pet2
-        else:
-            winner_pet = None  # Draw for tie case
-        
-        # Animate winner pet sprite centered on screen
-        # Toggle between IDLE1 and HAPPY every half second
-        anim_toggle = (self.frame_counter // (game_globals.configuration.frame_rate // 2)) % 2
-        
-        if winner_pet:
-            # Get the frame (IDLE1 or HAPPY)
-            frame_id = PetFrame.IDLE1.value if anim_toggle == 0 else PetFrame.HAPPY.value
-            pet_sprite = frame_or_fallback(winner_pet.get_sprite, frame_id)
-            
-            # Center the sprite on screen
-            pet_x = runtime_globals.SCREEN_WIDTH // 2 - pet_sprite.get_width() // 2
-            pet_y = runtime_globals.SCREEN_HEIGHT // 2 - pet_sprite.get_height() // 2
-            
-            surface.blit(pet_sprite, (pet_x, pet_y))
-        else:
-            # Draw both pets for a tie (smaller and side by side), snapped to
-            # the pixel-perfect ladder (PET//2 can land between steps).
-            from utils.sprite_utils import snap_pet_sprite_size
-            sprite_width = snap_pet_sprite_size(runtime_globals.PET_WIDTH // 2)
-            sprite_height = sprite_width
-            
-            # Both pets animate between IDLE1 and HAPPY
-            frame_id = PetFrame.IDLE1.value if anim_toggle == 0 else PetFrame.HAPPY.value
-            
-            # Position for pet1 (left side)
-            pet1_x = runtime_globals.SCREEN_WIDTH // 4 - sprite_width // 2
-            pet1_y = runtime_globals.SCREEN_HEIGHT // 2 - sprite_height // 2
-            pet1_sprite = frame_or_fallback(self.pet1.get_sprite, frame_id)
-            pet1_sprite = pygame.transform.scale(pet1_sprite, (sprite_width, sprite_height))
-            surface.blit(pet1_sprite, (pet1_x, pet1_y))
-            
-            # Position for pet2 (right side)
-            pet2_x = 3 * runtime_globals.SCREEN_WIDTH // 4 - sprite_width // 2
-            pet2_y = runtime_globals.SCREEN_HEIGHT // 2 - sprite_height // 2
-            pet2_sprite = frame_or_fallback(self.pet2.get_sprite, frame_id)
-            pet2_sprite = pygame.transform.scale(pet2_sprite, (sprite_width, sprite_height))
-            surface.blit(pet2_sprite, (pet2_x, pet2_y))
+        """The result (UI rework, 2026-11-29; it was the static
+        Combat_VersusResult band with the winner in the middle): the battle
+        device's WIN banner (DRAW for a tie, ui.battle_banners), then the VS
+        screen again as the result (VersusIntro.show_result: the winner's
+        plate lit and its Digimon cheering, the loser's grey on its LOSE
+        frame, "<name> WINS!" where VS was)."""
+        if not self.result_animation_started:
+            self.animated_sprite.stop()
+            self._play_banner("WIN" if self._winner_side() else "DRAW", self.RESULT_BANNER_SECONDS)
+            self.result_animation_started = True
+        if self.animated_sprite.is_playing:
+            self.animated_sprite.draw(surface)
+            return
+        intro = getattr(self, 'alert_intro', None)
+        if intro is None:
+            return
+        if intro.result is None:
+            intro.show_result(self._winner_side())
+            self._result_shown_at = self.result_timer
+        rate = max(1, game_globals.configuration.frame_rate)
+        intro.show_at((self.result_timer - self._result_shown_at) / rate)
+        surface.fill(intro.background)
+        self.ui_manager.draw(surface)
 
     def draw_alert(self, surface):
         """
         Draws the alert phase overlay.
         """
-        # Fill the entire screen (or UI area) with the combat blue color.
-        # The UI manager will draw the persistent Image and Label components
-        # that were registered in `setup_alert_components`.
-        surface.fill(ui_constants.COMBAT_BLUE)
+        # The screen around the UI square in the intro's background; the UI
+        # manager draws the VS screen (`setup_alert_components`).
+        surface.fill(getattr(getattr(self, 'alert_intro', None), 'background', ui_constants.COMBAT_BLUE))
         self.ui_manager.draw(surface)

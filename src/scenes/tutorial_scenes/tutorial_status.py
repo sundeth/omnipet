@@ -1,114 +1,77 @@
 """
 Tutorial Status Scene
-Inherits from SceneStatus and overrides input handling for tutorial control.
+The Status scene under the tutorial's control: EXIT and B only when it allows
+them, no jogress, and where each part is drawn for its focus box.
 """
 
-from scenes.scene_status import SceneStatus
+import pygame
+
 from core import runtime_globals
+from scenes.party_strip import RECT as STRIP_RECT
+from scenes.scene_status import SceneStatus
+from ui.components.status_board import BODY, HEADER, RECT as BOARD_RECT
 
 
 class TutorialStatus(SceneStatus):
-    """
-    Tutorial-controlled version of SceneStatus.
-    Overrides input handling to give tutorial full control.
-    """
-    
+    """Tutorial-controlled version of SceneStatus."""
+
     def __init__(self) -> None:
-        """Initialize the tutorial status scene."""
-        super().__init__()
-        
-        # Tutorial control flags
         self.allow_exit = False
         self.allow_pet_selection = False
         self.on_exit_callback = None
-        
-        # Store original exit callback and replace with our own
-        if self.pet_list:
-            self._original_exit_callback = self.pet_list.on_exit_click
-            self.pet_list.on_exit_click = self._tutorial_exit_handler
-        
+        super().__init__()
         runtime_globals.game_console.log("[TutorialStatus] Tutorial status scene initialized")
-    
+
     def set_allow_exit(self, allow: bool, callback=None):
         """Set whether exiting is allowed and optional callback when exit happens."""
         self.allow_exit = allow
         self.on_exit_callback = callback
-    
-    def set_allow_pet_selection(self, allow: bool):
-        """Set whether pet selection is allowed."""
-        self.allow_pet_selection = allow
-    
-    def _tutorial_exit_handler(self):
-        """Handle exit click in tutorial mode."""
+        if allow:
+            self.ui_manager.set_focused_component(self.exit_button)  # the button the box lights
+
+    def on_exit(self):
+        """EXIT and B: the tutorial changes the scene itself."""
         if self.allow_exit:
             runtime_globals.game_console.log("[TutorialStatus] Exit allowed - calling callback")
             if self.on_exit_callback:
                 self.on_exit_callback()
-            # Don't call original - let tutorial control the scene
         else:
             runtime_globals.game_console.log("[TutorialStatus] Exit blocked by tutorial")
-            # Play cancel sound to indicate blocked
-            if hasattr(runtime_globals, 'game_sound') and runtime_globals.game_sound:
+            if getattr(runtime_globals, "game_sound", None):
                 runtime_globals.game_sound.play("cancel")
-    
+
+    def open_jogress(self):
+        """No jogress in the tutorial."""
+
     def handle_event(self, event) -> bool:
-        """
-        Handle input events with tutorial control.
-        Only allows actions that the tutorial has enabled.
-        """
         if not isinstance(event, tuple) or len(event) != 2:
             return False
-        event_type, event_data = event
+        if event[0] in ("L", "R") and not self.allow_pet_selection:
+            return True
+        return super().handle_event(event)
 
-        # Handle exit with B button - only if allowed
-        if event_type == "B":
-            if self.allow_exit:
-                if self.on_exit_callback:
-                    self.on_exit_callback()
-                return True
-            else:
-                # Block exit - play cancel sound
-                if hasattr(runtime_globals, 'game_sound') and runtime_globals.game_sound:
-                    runtime_globals.game_sound.play("cancel")
-                return True
-        
-        # Let UI manager handle clicks - our callback will intercept EXIT clicks
-        if event_type in ["A", "LCLICK"]:
-            # Let it pass through to UI manager
-            return self.ui_manager.handle_event(event)
-        
-        # Allow navigation for visual feedback
-        if event_type in ["LEFT", "RIGHT", "UP", "DOWN"]:
-            return self.ui_manager.handle_event(event)
-        
-        # Allow mouse motion for hover effects
-        if event_type == "MOUSE_MOTION":
-            return self.ui_manager.handle_event(event)
-        
-        return True
-    
+    def _group_rect(self, index, fallback):
+        """Group *index* of the board (the plate, each column), in base 240 coordinates."""
+        groups = self.board.groups
+        rect = groups[index][0] if index < len(groups) else pygame.Rect(fallback)
+        return (BOARD_RECT[0] + rect.x, BOARD_RECT[1] + rect.y, rect.w, rect.h)
+
     def get_pet_list_rect(self):
-        """Get the pet list component bounds in base 240 coordinates."""
-        return (0, 7, 240, 44)
-    
+        """The party strip along the foot."""
+        return tuple(STRIP_RECT)
+
     def get_basic_info_rect(self):
-        """Get the basic info area bounds in base 240 coordinates."""
-        return (0, 54, 240, 71)
-    
+        """The plate with the name, stage and age."""
+        return self._group_rect(0, HEADER)
+
     def get_care_info_rect(self):
-        """Get the care info area (left column) bounds in base 240 coordinates."""
-        margin = 12
-        column_width = (240 - 2 * margin - 10) // 2
-        return (margin, 125, column_width, 72)
-    
+        """The main stats' column."""
+        return self._group_rect(1, BODY)
+
     def get_battle_info_rect(self):
-        """Get the battle info area (right column) bounds in base 240 coordinates."""
-        margin = 12
-        column_gap = 10
-        column_width = (240 - 2 * margin - column_gap) // 2
-        right_column_x = margin + column_width + column_gap
-        return (right_column_x, 125, column_width, 72)
-    
+        """The battle column."""
+        return self._group_rect(2, BODY)
+
     def get_exit_button_rect(self):
-        """Get the EXIT button bounds in base 240 coordinates."""
-        return (174, 7, 42, 44)
+        """The frame's EXIT button."""
+        return tuple(self.exit_button.base_rect)

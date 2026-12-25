@@ -24,7 +24,7 @@ class TrainingPlaysThrough(unittest.TestCase):
 
     def play(self, key):
         from harness import quiet
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         env = self.env
         env.reset(input_mode=env.rg.TOUCH_MODE)
         need = TRAINING_MODES[key].get("min_targets", 1)
@@ -32,13 +32,14 @@ class TrainingPlaysThrough(unittest.TestCase):
         game = env.game("training")
         env.frames(game, 4)
         scene = game.scene
-        button = scene.mode_buttons[key]
-        while not button.visible:            # the second page
-            with quiet():
-                scene.on_more()
-            env.frames(game, 2)
-        env.tap(game, button.rect.center)
-        env.frames(game, 10)
+        # The reworked menu's grid (UI rework 3.0): its page, then a tap on
+        # the tile; it swells, then the minigame starts.
+        grid = scene.grid
+        with quiet():
+            grid.go_to(next(i for i, c in enumerate(grid.cards) if c.key == key))
+        env.frames(game, 30)
+        env.tap(game, grid.card_rect(grid.index()).center)
+        env.frames(game, 40)
         phase = TRAINING_MODES[key]["phase"]
         self.assertEqual(getattr(game.scene, "phase", None), phase, f"{key} did not start")
         from harness import focusables
@@ -57,7 +58,7 @@ class TrainingPlaysThrough(unittest.TestCase):
 
     def test_every_minigame_finishes_without_raising(self):
         """By touch alone each minigame reaches its end and returns to the menu."""
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         for key in TRAINING_MODES:
             with self.subTest(minigame=key):
                 self.assertTrue(self.play(key), f"{key} never finished within 90 s of play")

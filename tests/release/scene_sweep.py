@@ -5,16 +5,21 @@
 The automated part of checklist UI-01..UI-07 and PERF-01. For each resolution
 a child process boots the game the way main.py does (SDL dummy drivers, a
 throw-away save folder, sockets refused so nothing reaches Omninet), gives it
-a small party, then for every scene in vpet's scene map:
+a small party, then for every scene in vpet's scene map (the live states
+away_evolutions, evolution, secrets and codes set up first: prepare_scene):
 
     enter     the scene is constructed and runs 20 frames without raising
     paint     every pixel of the canvas is drawn each frame (the canvas is
               pre-filled with a sentinel colour; any left = stale area: UI-05)
     bounds    every visible component lies on the canvas (UI-03) and, unless it
-              uses screen coordinates, inside the 240-base square (UI-07)
-    touch     in touch mode no component shows focus after entering (UI-02)
+              uses screen coordinates, inside the 240-base square (UI-07); the
+              description bar's deliberate overhang, which it clips, is not
+              counted (drawn_rects)
+    touch     in touch mode no component draws a focus highlight after
+              entering (UI-02; touch keeps a focus only to route taps)
     sound     UP/DOWN/LEFT/RIGHT, A, B, a mouse click and a tap on a focusable
-              component each play a sound (UI-06); recorded per input
+              component each play a sound by the time its press ends (UI-06,
+              ui.press); recorded per input
     frame     mean and worst update+draw time (PERF-01 desktop baseline)
 
     python -B tests/release/scene_sweep.py [--res 240x240 ...] [--scene game ...] [--json PATH] [--md PATH]
@@ -48,30 +53,110 @@ SCENES = {
     "login": ("scenes.scene_login", "SceneLogin"),
     "egg": ("scenes.scene_eggselection", "SceneEggSelection"),
     "game": ("scenes.scene_maingame", "SceneMainGame"),
-    "settings": ("scenes.scene_settingsmenu", "SceneSettingsMenu"),
+    "settings": ("scenes.scene_library", "SceneLibrarySettings"),
     "tutorial": ("scenes.scene_tutorial", "SceneTutorial"),
     "error": ("scenes.scene_error", "SceneError"),
-    "status": ("scenes.scene_status", "SceneStatus"),
+    "status": ("scenes.scene_status", "SceneStatus"),  # UI rework 3.0
     "feeding": ("scenes.scene_inventory", "SceneInventory"),
     "training": ("scenes.scene_training", "SceneTraining"),
     "sleepmenu": ("scenes.scene_sleep", "SceneSleep"),
+    "care": ("scenes.scene_care", "SceneCare"),
     "healing": ("scenes.scene_healing", "SceneHealing"),
     "battle": ("scenes.scene_battle", "SceneBattle"),
     "battle_pvp": ("scenes.scene_battle_pvp", "SceneBattlePvP"),
-    "connect": ("scenes.scene_connect", "SceneConnect"),
-    "digidex": ("scenes.scene_digidex", "SceneDigidex"),
-    # "evolution": SceneEvolution is reached only from a hard-coded demo in
-    # scene_maingame.start_evolution_sequence that nothing triggers
-    # (runtime_globals.evolution_pet is never set); see release finding UI-10.
-    "freezer": ("scenes.scene_freezerbox", "SceneFreezerBox"),
+    "shop": ("scenes.scene_shop", "SceneShop"),
+    "digidex": ("scenes.scene_library", "SceneLibraryDigidex"),
+    # "evolution" (the cutscene being rebuilt) is reached only from the main
+    # screen's debug shortcut; see release finding UI-10.
+    "freezer": ("scenes.scene_library", "SceneLibraryFreezer"),
     "library": ("scenes.scene_library", "SceneLibrary"),
-    "collection": ("scenes.scene_collection", "SceneCollection"),
+    "collection": ("scenes.scene_library", "SceneLibraryCards"),
     "debug": ("scenes.scene_debug", "SceneDebug"),
 }
+#: Live states: scenes the game opens only with something queued or chosen
+#: (an evolution to show, the device whose codes to enter). Each is set up by
+#: prepare_scene() before it is built, as the Scene Browser's scenarios do
+#: (utilities/claude/scene_browser/scenarios: start.py, misc.py, library.py).
+LIVE_SCENES = {
+    "away_evolutions": ("scenes.scene_away_evolutions", "SceneAwayEvolutions"),
+    "evolution": ("scenes.scene_evolution", "SceneEvolution"),
+    "secrets": ("scenes.scene_library", "SceneLibrarySecrets"),
+    "codes": ("scenes.scene_codes", "SceneCodes"),
+}
+#: Every scene the sweep enters
+ALL_SCENES = {**SCENES, **LIVE_SCENES}
+
+
+def _evolution_record():
+    """A real evolution of an installed module (DMC first), as the game
+    queues it (utils.evolution_shows.record)."""
+    from core import runtime_globals
+    from utils import evolution_shows
+    from utils.module_utils import get_module
+    names = ["DMC"] + [n for n in runtime_globals.game_modules if n != "DMC"]
+    for name in names:
+        module = get_module(name)
+        if module is None:
+            continue
+        # a Child's evolution first (an egg's is a hatching)
+        rows = [m for stage in (3, 4, 5, 6, 7, 8, 2, 1, 0) for m in (module.get_monsters_by_stage(stage) or [])]
+        stages = {m.get("name"): m.get("stage") for m in rows}
+        for row in rows:
+            for route in row.get("evolve") or []:
+                target = route.get("to") if isinstance(route, dict) else None
+                if target in stages:
+                    return evolution_shows.record("evolution", name, row.get("name"), target, stages[target] or 3)
+    return None
+
+
+def prepare_scene(name):
+    """What a live state needs before its scene is built (nothing for the
+    others): an evolution queued for away_evolutions and evolution, the
+    module whose codes SceneCodes opens."""
+    from core import runtime_globals
+    if name in ("away_evolutions", "evolution"):
+        record = _evolution_record()
+        queue = [record] if record else []
+        if name == "away_evolutions":
+            runtime_globals.away_evolutions = queue
+        else:
+            runtime_globals.evolution_shows = queue
+    elif name == "codes":
+        from scenes.scene_codes import SceneCodes
+        coded = [n for n, m in runtime_globals.game_modules.items() if getattr(m, "has_passwords", lambda: False)()]
+        SceneCodes.module_name = coded[0] if coded else None
+
+
 #: (module, version) of the party the sweep plays with: one per sprite library.
 PARTY = [("DMC", 1), ("PENC", 1), ("IC", 1), ("VB", 1)]
 SENTINEL = (255, 0, 254)
 FRAMES = 20
+#: Most frames an input's press may take to end (ui.press: the action, and
+#: the sound it brings, come when the press ends, 0.2 s after the input).
+PRESS_FRAMES = 30
+
+
+def drawn_rects(c, mgr):
+    """(screen rect, base rect) of what *c* can draw. The description bar
+    (ui.components.tooltip_bar.TooltipBar) reaches `overhang` base pixels
+    past the UI area on the left, right and bottom by design, so that only
+    its top edge shows, and clips its drawing to the UI area: its rects
+    without that overhang. Any other component: its rects."""
+    r, b = c.rect, getattr(c, "base_rect", None)
+    try:
+        from ui.components.tooltip_bar import TooltipBar
+    except Exception:
+        return r, b
+    over = getattr(c, "overhang", 0) if isinstance(c, TooltipBar) else 0
+    if not over:
+        return r, b
+    scale = max(1, int(getattr(mgr, "ui_scale", 1) or 1))
+    r = r.copy()
+    r.x, r.width, r.height = r.x + over * scale, r.width - 2 * over * scale, r.height - over * scale
+    if b is not None:
+        b = b.copy()
+        b.x, b.width, b.height = b.x + over, b.width - 2 * over, b.height - over
+    return r, b
 
 
 # ---------------------------------------------------------------- child process
@@ -124,10 +209,10 @@ def child(res, scene_names, out_path):
         game_globals.background_module_name = "DMC"
         sounds = []
         real_play = runtime_globals.game_sound.play
-        def record(name):
+        def record(name, *args, **kwargs):          # loops=-1: the Twin's press ticking
             sounds.append(name)
             try:
-                return real_play(name)
+                return real_play(name, *args, **kwargs)
             except Exception:
                 return None
         runtime_globals.game_sound.play = record
@@ -185,12 +270,56 @@ def child(res, scene_names, out_path):
         mask = pygame.mask.from_threshold(surface, SENTINEL, (1, 1, 1, 255))
         return mask.count()
 
+    from harness import press_pending
+
+    def after_input(scene):
+        """The frame after an input, then frames until its press ends (the
+        action waits for it, and so does the sound it brings)."""
+        frame(scene)
+        for _ in range(PRESS_FRAMES):
+            if not press_pending(scene):
+                break
+            frame(scene)
+
+    def drawn_focus(scene):
+        """Components that draw a focus highlight (UI-02): each focused one
+        rendered unfocused twice (a component whose two renders differ is
+        animating and is left out) and as it is. Touch mode keeps a focus
+        to route taps without drawing it (Component.focus_visible, owner
+        rule 2026-10-13), so the attribute alone says nothing. Text fields
+        (sticky focus) are exempt: their caret is the point."""
+        shown = []
+        for c in focusables(scene):
+            if not getattr(c, "focused", False) or getattr(c, "sticky_focus", False) or not hasattr(c, "render"):
+                continue
+            pictures = []
+            try:
+                for focused in (False, False, True):
+                    c.focused = focused
+                    for attr in ("static_layer", "cached_surface"):
+                        if hasattr(c, attr):
+                            setattr(c, attr, None)
+                    c.needs_redraw = True
+                    picture = c.render()
+                    pictures.append(pygame.image.tostring(picture, "RGBA") if picture is not None else b"")
+            except Exception:
+                continue
+            finally:
+                c.focused = True
+                c.needs_redraw = True
+            if pictures[0] == pictures[1] and pictures[2] != pictures[0]:
+                shown.append(type(c).__name__)
+        return sorted(set(shown))
+
     def fresh(cls, mode):
         runtime_globals.INPUT_MODE = mode
         runtime_globals.game_state_update = False
         runtime_globals.selected_pets = list(game_globals.pet_list[:1])
         with contextlib.redirect_stdout(io.StringIO()):
+            prepare_scene(current[0])
             return cls()
+
+    current = [None]
 
     def focusables(scene):
         out = []
@@ -199,7 +328,8 @@ def child(res, scene_names, out_path):
         return out
 
     for name in scene_names:
-        module_name, class_name = SCENES[name]
+        current[0] = name
+        module_name, class_name = ALL_SCENES[name]
         row = {"res": res, "scene": name, "enter": None, "paint": None, "bounds": [], "square": [],
                "touch_focus": [], "silent_inputs": [], "frame_ms": None, "worst_ms": None, "components": 0}
         try:
@@ -218,11 +348,10 @@ def child(res, scene_names, out_path):
                     if not getattr(c, "visible", True):
                         continue
                     row["components"] += 1
-                    r = c.rect
-                    label = f"{type(c).__name__}@{tuple(getattr(c, 'base_rect', r))}"
+                    r, b = drawn_rects(c, mgr)
+                    label = f"{type(c).__name__}@{tuple(b if b is not None else r)}"
                     if r.left < 0 or r.top < 0 or r.right > w or r.bottom > h:
                         row["bounds"].append(f"{label} -> {tuple(r)} off a {w}x{h} canvas")
-                    b = getattr(c, "base_rect", None)
                     if b is not None and not getattr(c, "use_screen_coordinates", False):
                         if b.left < 0 or b.top < 0 or b.right > 240 or b.bottom > 240:
                             row["square"].append(f"{label} outside the 240 square")
@@ -231,7 +360,7 @@ def child(res, scene_names, out_path):
                 before = len(sounds)
                 with contextlib.redirect_stdout(io.StringIO()):
                     send(scene, (action, None))
-                    frame(scene)
+                    after_input(scene)
                 if len(sounds) == before and not shell._scene_plays_own_input_sounds():
                     row["silent_inputs"].append(action)
             for action in ("A", "B"):
@@ -240,7 +369,7 @@ def child(res, scene_names, out_path):
                     frame(s2, 2)
                     before = len(sounds)
                     send(s2, (action, None))
-                    frame(s2)
+                    after_input(s2)
                 if len(sounds) == before:
                     row["silent_inputs"].append(action)
             # mouse: hover then click the first focusable component
@@ -255,14 +384,14 @@ def child(res, scene_names, out_path):
                     send(s3, ("MOUSE_MOTION", {"pos": pos}))
                     before = len(sounds)
                     send(s3, ("LCLICK", {"pos": pos}))
-                    frame(s3)
+                    after_input(s3)
                 if len(sounds) == before:
                     row["silent_inputs"].append(f"LCLICK on {type(targets[0]).__name__}")
             # touch: nothing focused on entry; a tap plays a sound
             s4 = fresh(cls, runtime_globals.TOUCH_MODE)
             with contextlib.redirect_stdout(io.StringIO()):
                 frame(s4, 3)
-            row["touch_focus"] = sorted({type(c).__name__ for c in focusables(s4) if getattr(c, "focused", False)})
+            row["touch_focus"] = drawn_focus(s4)
             targets = focusables(s4)
             if targets:
                 pos = targets[0].rect.center
@@ -270,7 +399,7 @@ def child(res, scene_names, out_path):
                     before = len(sounds)
                     runtime_globals.game_input.mouse_position = pos
                     send(s4, ("LCLICK", {"pos": pos}))
-                    frame(s4)
+                    after_input(s4)
                 if len(sounds) == before:
                     row["silent_inputs"].append(f"tap on {type(targets[0]).__name__}")
         except Exception as exc:
@@ -334,7 +463,7 @@ def markdown(rows):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--res", nargs="*", default=RESOLUTIONS)
-    ap.add_argument("--scene", nargs="*", default=list(SCENES))
+    ap.add_argument("--scene", nargs="*", default=list(ALL_SCENES))
     ap.add_argument("--json")
     ap.add_argument("--md")
     ap.add_argument("--child", nargs=2, metavar=("RES", "OUT"))
@@ -368,7 +497,7 @@ def main():
                              "paint": None, "bounds": [], "square": [], "touch_focus": [], "silent_inputs": [],
                              "frame_ms": None, "worst_ms": None, "traceback": log[-3000:]})
         time.sleep(0.2)
-    rows.sort(key=lambda r: (list(SCENES).index(r["scene"]) if r["scene"] in SCENES else 99, r["res"]))
+    rows.sort(key=lambda r: (list(ALL_SCENES).index(r["scene"]) if r["scene"] in ALL_SCENES else 99, r["res"]))
     bad = 0
     for r in rows:
         ok = r["enter"] == "ok" and r["paint"] == "ok" and not r.get("error")

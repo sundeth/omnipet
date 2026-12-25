@@ -10,7 +10,6 @@ import random
 import threading
 import time
 import uuid
-from datetime import datetime
 
 from core import game_globals as game, runtime_globals as runtime, constants
 from services.android_offline import OfflineWorld, event_from_data
@@ -74,7 +73,7 @@ def snapshot(meta, monotonic_time=None, restored=False):
     at = meta['clock']['wall']
     data = {k: copy.deepcopy(getattr(game, k)) for k in (
         'unlocks', 'traited', 'generations', 'gcell_fragments', 'quests', 'friends',
-        'friend_event_pending', 'xai', 'xai_date', 'event_time', 'event')}
+        'event_progress', 'friend_event_pending', 'xai', 'xai_date', 'event_time', 'event', 'room')}
     data.update(at=at, generation=meta['generation'], rng=meta['rng'],
                 zone=meta.get('zone'), utc_offset=meta.get('utc_offset', 0),
                 event_until=at + meta.get('event_remaining', 60),
@@ -83,6 +82,7 @@ def snapshot(meta, monotonic_time=None, restored=False):
                 # The Settings override lives on the configuration.
                 sleep_time=getattr(getattr(game, 'configuration', None), 'sleep_time', None),
                 wake_time=getattr(getattr(game, 'configuration', None), 'wake_time', None),
+                non_combat_battles=bool(getattr(getattr(game, 'configuration', None), 'non_combat_battles', False)),
                 digidex=copy.deepcopy(meta.get('digidex_pending', load_digidex())))
     return data
 
@@ -195,9 +195,13 @@ def enter_foreground():
     n = native()
     if n:
         n.setForeground(True)
-    if _background:
-        recover()
-    _background = False
+    try:
+        if _background:
+            recover()
+    finally:
+        # A failed recovery still leaves the background: kept, the next pause
+        # returned at once (no checkpoint, no reminders scheduled).
+        _background = False
 
 
 def recover_suspension(seconds):
@@ -299,6 +303,8 @@ def _walk_range(pet):
 def apply_world(world, monotonic_time=None):
     from models.game_poop import GamePoop
     old = {p.android_id: p for p in game.pet_list}
+    # Each pet's form and history length, to tell the evolutions it took away.
+    before = {aid: (p.name, len(getattr(p, 'evolution_history', None) or [])) for aid, p in old.items()}
     mono = time.monotonic() if monotonic_time is None else monotonic_time
     # Pets wander while the app is open, so after time away they are shown
     # somewhere else and each poop where it was dropped, not in one heap at
@@ -319,6 +325,7 @@ def apply_world(world, monotonic_time=None):
         if pet not in result:
             runtime.pet_sprites.pop(pet, None)
     game.pet_list = result
+    runtime.away_evolutions.extend(away_evolutions(world, before, result))
     game.poop_list = []
     spot = 0
     for data in world.poop_list:
@@ -344,7 +351,7 @@ def apply_world(world, monotonic_time=None):
         poop.patch()
         game.poop_list.append(poop)
     for key in ('unlocks', 'traited', 'generations', 'gcell_fragments', 'quests', 'friend_event_pending',
-                'xai', 'xai_date', 'event_time'):
+                'xai', 'xai_date', 'event_time', 'room'):
         setattr(game, key, copy.deepcopy(getattr(world, key)))
     # Offline arrivals are represented by native claims, never replayed in bulk.
     game.event = world.event if world.event is world.initial_event else None
@@ -366,13 +373,63 @@ def apply_world(world, monotonic_time=None):
             if effect.get('card'):
                 from utils.card_utils import add_card_copy
                 add_card_copy(effect['module'], effect['card'], shiny=True)
-    runtime.evolution_pet = None
     runtime.selected_pets = []
     runtime.game_pet_eating = {}
     runtime.friend_celebration = None
     if len(old) != len(result):
         from utils.pet_utils import refresh_pet_sizes
         refresh_pet_sizes()
+
+
+def away_evolutions(world, before, pets):
+    """The evolutions *pets* took while away, in the order they happened, as
+    utils.evolution_shows records: offered before the main screen
+    (scenes.scene_away_evolutions; owner, 2026-10-31). *before*: each pet's
+    name and history length before the result was applied. Each evolution
+    adds the old form to the pet's history; the world's evolution effects
+    (``generation:android_id:...``) give the order across pets. A hatching
+    is left out, as in the open game."""
+    from utils.evolution_shows import party_slot, record, release_partner, route_between, route_show
+    steps = {}
+    for pet in pets:
+        name, count = before.get(pet.android_id, (None, None))
+        forms = list(getattr(pet, 'evolution_history', None) or [])[count or 0:] + [pet.name]
+        if name is None or len(forms) < 2 or forms[0] != name:
+            continue
+        steps[pet.android_id] = [(pet, a, b) for a, b in zip(forms, forms[1:])]
+    order = []
+    for effect in world.effects:
+        if effect.get('kind') == 'evolution':
+            parts = str(effect.get('id', '')).split(':')
+            queue = steps.get(parts[1]) if len(parts) > 1 else None
+            if queue:
+                order.append(queue.pop(0))
+    for queue in steps.values():
+        order.extend(queue)
+
+    def stage(module, name, version):
+        data = ((module.get_monster(name, version) or module.find_monster(name)) if module else None) or {}
+        return int(data.get('stage', 0) or 0)
+
+    out = []
+    for pet, old_name, new_name in order:
+        module = runtime.game_modules.get(pet.module)
+        if stage(module, old_name, pet.version) == 0:
+            continue
+        # The route it most likely took says how it is shown (its cutscene);
+        # the DigiSoul it was fed is gone with the evolution.
+        route = route_between(module, old_name, new_name, pet.version)
+        # The old form's routes: its death route is a DigiXros's release
+        # when it holds one (the Mini Xros Wars), with the material given back
+        old = ((module.get_monster(old_name, pet.version) or module.find_monster(old_name)) if module else None) or {}
+        kind, style, music = route_show(route, 'evolution', pet.module, routes=old.get('evolve'))
+        partner = release_partner(pet.module, new_name, old_name, pet.version) if kind == 'release' else None
+        show = record(kind, pet.module, old_name, new_name, stage(module, new_name, pet.version),
+                      partner=partner, style=style, music=music)
+        if style == 'death' or kind == 'release':
+            show['pet'] = party_slot(pet)
+        out.append(show)
+    return out
 
 
 def flush_effects(meta):

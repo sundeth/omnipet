@@ -14,14 +14,9 @@ result on the view; update() acts on it on the game's thread.
 import threading
 
 from ui.ui_manager import UIManager
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.background import Background
-from ui.components.label import Label
-from ui.components.menu import Menu
-from ui.ui_constants import BASE_RESOLUTION
 from core import runtime_globals
 from battle import lan_link
+from scenes.connect_views import Line
 
 
 def player_name():
@@ -36,8 +31,6 @@ def player_name():
 class WifiHostingView:
     """WiFi hosting and joining for local network battles."""
 
-    HOST_JOIN_OPTIONS = ["Host Battle", "Join Battle", "Back"]
-
     def __init__(self, ui_manager: UIManager, change_view_callback,
                  selected_pets=None, is_online_mode=False, discord_module=None):
         """Initialize the WiFi hosting view.
@@ -51,7 +44,6 @@ class WifiHostingView:
         self.ui_manager = ui_manager
         self.change_view = change_view_callback
         self.selected_pets = selected_pets or []
-        self.is_online_mode = is_online_mode
 
         # host_join_menu, hosting, searching, device_list, connecting
         self.phase = "host_join_menu"
@@ -65,68 +57,16 @@ class WifiHostingView:
         self._join_error = None
         self._joining = None          # the host being connected to
 
-        self.background = None
-        self.title_scene = None
-        self.host_join_menu = None
-        self.device_list_menu = None
-        self.heading_label = None
-        self.code_label = None
-        self.address_label = None
-        self.status_label = None
-        self.cancel_button = None
-
-        self._setup_ui()
-
-    # ------------------------------------------------------------------ UI
-    def _setup_ui(self):
-        ui_width = ui_height = BASE_RESOLUTION
-
-        self.background = Background(ui_width, ui_height)
-        self.background.set_regions([(0, ui_height, "black")])
-        self.ui_manager.add_component(self.background)
-
-        self.title_scene = TitleScene(0, 9, "CONNECT")
-        self.ui_manager.add_component(self.title_scene)
-
-        # Opened before it is added: the manager only takes input to a
-        # component that is focusable when it arrives.
-        self.host_join_menu = Menu(width=BASE_RESOLUTION - 40, height=100)
-        self._open_host_join_menu()
-        self.ui_manager.add_component(self.host_join_menu)
-
-        self.heading_label = Label(10, 55, "", is_title=False)
-        self.code_label = Label(10, 85, "", is_title=False)
-        self.address_label = Label(10, 110, "", is_title=False)
-        self.status_label = Label(10, 140, "", is_title=False)
-        for label in (self.heading_label, self.code_label, self.address_label, self.status_label):
-            label.visible = False
-            self.ui_manager.add_component(label)
-
-        cancel_width, cancel_height = 100, 35
-        self.cancel_button = Button(
-            (BASE_RESOLUTION - cancel_width) // 2, 190, cancel_width, cancel_height,
-            "CANCEL", self._on_cancel
-        )
-        self.cancel_button.visible = False
-        self.ui_manager.add_component(self.cancel_button)
+        # What the screen reads (battle_views.link_net_views.WifiView): the
+        # phase, the hosts found and these lines
+        self.heading_label = Line(visible=False)
+        self.code_label = Line(visible=False)
+        self.address_label = Line(visible=False)
+        self.status_label = Line(visible=False)
 
         self._show_phase("host_join_menu")
-        runtime_globals.game_console.log("[WifiHostingView] UI setup complete")
 
-    def _open_host_join_menu(self):
-        """(Re)populate the host/join menu.
-
-        Menu.close() runs on every selection and clears the option list, so
-        coming back to this phase has to rebuild the menu -- just setting it
-        visible again showed an empty box with nothing to select.
-        """
-        self.host_join_menu.open(
-            options=list(self.HOST_JOIN_OPTIONS),
-            on_select=self._on_host_join_select,
-            on_cancel=self._on_host_join_back,
-            auto_center=True
-        )
-
+    # ------------------------------------------------------------- lines
     def _set_lines(self, heading="", code="", address="", status=""):
         for label, text in ((self.heading_label, heading), (self.code_label, code),
                             (self.address_label, address), (self.status_label, status)):
@@ -135,18 +75,7 @@ class WifiHostingView:
 
     def _show_phase(self, phase, status=""):
         self.phase = phase
-        self.host_join_menu.visible = False
-        if self.device_list_menu:
-            self.device_list_menu.visible = False
-        self.cancel_button.visible = phase in ("hosting", "searching", "connecting")
         self._set_lines()
-
-        if phase == "host_join_menu":
-            self._open_host_join_menu()
-            self.host_join_menu.visible = True
-            self.ui_manager.set_focused_component(self.host_join_menu)
-        elif self.cancel_button.visible:
-            self.ui_manager.set_focused_component(self.cancel_button)
 
         if phase == "hosting":
             addresses = lan_link.local_addresses()
@@ -156,30 +85,11 @@ class WifiHostingView:
         elif phase == "searching":
             self._set_lines("Join WiFi battle", status=status or "Searching for hosts...")
         elif phase == "device_list":
-            self._open_device_list(status)
+            # One line above the hosts: what happened, or what to do.
+            self._set_lines(status or ("Choose a host" if self.hosts else "No host found"))
         elif phase == "connecting":
             code = (self._joining or {}).get("code", "")
             self._set_lines("Join WiFi battle", status=status or f"Connecting to {code}...")
-
-    def _open_device_list(self, status=""):
-        """The hosts the search found, then "Search again" and "Back"."""
-        if self.device_list_menu:
-            self.ui_manager.remove_component(self.device_list_menu)
-        options = [self._host_label(h) for h in self.hosts] + ["Search again", "Back"]
-        self.device_list_menu = Menu(width=BASE_RESOLUTION - 40, height=100)
-        self.device_list_menu.open(options=options, on_select=self._on_device_select,
-                                   on_cancel=self._on_device_list_back, auto_center=False,
-                                   max_visible=5)
-        self.ui_manager.add_component(self.device_list_menu)
-        self.device_list_menu.set_position(20, 80)
-        self.ui_manager.set_focused_component(self.device_list_menu)
-        # One line above the list: what happened, or what to do.
-        self._set_lines(status or ("Choose a host" if self.hosts else "No host found"))
-
-    @staticmethod
-    def _host_label(host):
-        name = host.get("name") or host.get("address", "")
-        return f"{host.get('code', '----')} {name}"[:22]
 
     # -------------------------------------------------------------- actions
     def _on_host_join_select(self, index):
@@ -193,11 +103,6 @@ class WifiHostingView:
             runtime_globals.game_sound.play("cancel")
             self._stop_networking()
             self.change_view("main_menu", initial_submenu="local_battle")
-
-    def _on_host_join_back(self):
-        """B on the Host/Join menu: back to choosing the pets."""
-        self._stop_networking()
-        self.change_view("pet_selection", is_online_mode=self.is_online_mode)
 
     def _start_hosting(self):
         self.host_code = lan_link.host_code()
@@ -286,12 +191,6 @@ class WifiHostingView:
 
     # ------------------------------------------------------------- frames
     def update(self):
-        if self.phase == "host_join_menu" and not self.host_join_menu.visible:
-            # A menu closes itself after its handler returns, so a handler
-            # that comes back to this phase (hosting refused) left it shut.
-            self._open_host_join_menu()
-            self.host_join_menu.visible = True
-            self.ui_manager.set_focused_component(self.host_join_menu)
         if self.phase == "hosting" and self.host is not None:
             link = self.host.poll()
             if link is not None:
@@ -320,25 +219,11 @@ class WifiHostingView:
         pass
 
     def handle_event(self, event):
-        if not isinstance(event, tuple) or len(event) != 2:
-            return
-        event_type, _event_data = event
-        if event_type == "B":
-            if self.phase in ("hosting", "searching", "connecting"):
-                self._on_cancel()
-            elif self.phase == "host_join_menu":
-                self._stop_networking()
-                self.change_view("pet_selection", is_online_mode=self.is_online_mode)
-            return True
+        """Nothing: its screen takes the input (link_core.CoreScreen passes
+        presses to a core only while its charge minigame runs, and this one
+        has none)."""
+        return False
 
     def cleanup(self):
         self._stop_networking()
-        components = [
-            self.background, self.title_scene, self.host_join_menu, self.device_list_menu,
-            self.heading_label, self.code_label, self.address_label, self.status_label,
-            self.cancel_button,
-        ]
-        for comp in components:
-            if comp and comp in self.ui_manager.components:
-                self.ui_manager.remove_component(comp)
         runtime_globals.game_console.log("[WifiHostingView] Cleanup complete")

@@ -1,899 +1,595 @@
 """
-Scene Training
-Handles both Dummy and Head-to-Head training modes for pets.
+Scene Training (UI rework 3.0) - the training menu rebuilt on
+scenes.base_scene.
+
+Started 2026-11-07 as scene_training_new.py beside the old menu, which it
+replaced on 2026-11-21 (the old one is backed up under
+utilities/backups/src/scenes/). The minigames themselves are training/'s, and
+their tables (TRAINING_MODES, BONUS_MODES, the shop ids,
+order_training_modes) training.training_modes's.
+
+The menu (owner, 2026-11-07: not a plain grid; the party's minigames first;
+a loop; the iC's Bonus games among the others):
+
+    header     TRAINING, LOOP (on: a finished training starts again instead
+               of going back to the main screen; leaving one with B or its
+               exit button returns to the menu as ever), EXIT
+    grid       MinigameGrid (a Grid): eight minigame tiles a page, every one
+               whole on screen; first the party's own (a gold star and their
+               Digimon in the footer: the ones the party's modules battle
+               with and the bonus games of the party's pets, the iC's with an
+               iC Digimon, Study with a DinoKun: training_modes.plays_bonus),
+               then the rest alphabetically, last RANDOM; pips under the
+               tiles for the pages; a tile with an icon strip (ui.minigame_icons) plays its
+               animation while focused. A, a click or a tap starts a tile;
+               arrows past the edge, L/R, a swipe or the wheel turn the page
+               (owner, 2026-11-07: the wheel before it cut icons at the edges
+               and cost too many presses)
+    minigame   fills the screen; the frame's EXIT in the screen's top-right
+               corner, every input mode, is B; A plays and B cancels in every
+               minigame (training.Training.handle_input)
+    strip      the Digimon strip (scenes.party_strip): the Digimon that would
+               play the chosen minigame lit (a bonus game: its own pets only,
+               the iC's games iC Digimon, Study the DinoKun's pets),
+               under each its Strength hearts, or its Reliability gauge (the
+               iC, Digimon World); a Digimon whose module charges training as
+               a battle and that cannot pay shows the food it needs, blinking,
+               plays its lose animation and is dimmed
+    bar        the chosen minigame's description, or why it cannot be played
+
+ONLY (the NEED selection) lights those with an empty Strength heart or
+Reliability below its maximum (pet_utils.needs_training).
 """
-
-import os
-import random
-
 import pygame
 
-from battle.ic_attacks import is_ic_native
-from ui.ui_manager import UIManager
-from ui.components.title_scene import TitleScene
-from ui.components.button import Button
-from ui.components.pet_selector import PetSelector
-from ui.components.background import Background
-from ui.windows.window_background import WindowBackground
-from utils.pygame_utils import rle_accelerate
-
 from core import game_globals, runtime_globals
-from training.building_smash import BuildingSmash
-from training.digi_mash import DigiMash
-from training.digi_whack import DigiWhack
-from training.gotcha import Gotcha
-from training.poop_dodge import PoopDodge
-from training.shuffle import Shuffle
-from training.count_bar_training import CountBarTraining
-from training.rpm_training import RPMTraining
-from training.count_training import CountMatchTraining
-from training.count_classic_training import CountMatchClassicTraining
-from training.count_z_training import CountMatchZTraining
-from training.dummy_training import DummyTraining
-from training.excite_training import ExciteTraining
-from training.head_training import HeadToHeadTraining
-from training.mogera_training import MogeraTraining
-from training.shake_training import ShakeTraining
-import core.constants as constants
-from utils.pet_utils import get_selected_pets, get_training_targets
-from utils.scene_utils import change_scene
-from utils.asset_utils import resolve_path
-from ui.ui_constants import BASE_RESOLUTION, GREEN
+from core import constants
+from models.animation import PetFrame
+from scenes.base_scene import BaseScene
+from scenes.party_strip import PartyStrip, chosen_pets, cost_icon, living_pets
+from training.training_modes import (BONUS_MODES, TRAINING_GAMEPLAY_IDS, TRAINING_MODES, module_trains,
+                                     order_training_modes, plays_bonus)
+from ui import pixel_art
+from ui.components.frame_button import FrameButton
+from ui.components.header_button import HeaderButton
+from ui.components.minigame_grid import Card, MinigameGrid
+from ui.minigame_icons import load_icon
+from ui.scene_palette import scene_palette
+from ui.ui_constants import TEXT_FONT
+from utils import pet_formats
+from utils.asset_utils import base_font
+from utils.pet_utils import (field_limit_note, needs_training, over_field_limit, scene_strategy, stat_hearts,
+                             training_cost_short, training_stat, training_targets)
 
-# Gameplay shop item IDs for training modes
-TRAINING_GAMEPLAY_IDS = {
-    "count_classic": "b2c3d4e5-0002-4000-b000-000000000001",  # Count Match (Classic)
-    "count_z": "b2c3d4e5-0002-4000-b000-000000000002",        # Count Match (Z)
-    "count": "b2c3d4e5-0002-4000-b000-000000000003",          # Count Match (Color)
-    "head": "b2c3d4e5-0002-4000-b000-000000000004",           # Head Charge
-    "mogera": "b2c3d4e5-0002-4000-b000-000000000005",         # Mogera
-    "excite": "b2c3d4e5-0002-4000-b000-000000000006",         # Xai Bar (Excite)
-    "punch": "b2c3d4e5-0002-4000-b000-000000000007",          # Punch
-    "count_bar": "b2c3d4e5-0002-4000-b000-000000000008",      # Count Bar
-    "rpm": "b2c3d4e5-0002-4000-b000-000000000009",            # RPM
+#: What the description bar says of each minigame ({one}/{many}: the
+#: party's word, utils.pet_formats.worded: Digimon, Tamagotchi, DinoKun, pets)
+CARD_TEXT = {
+    "dummy": "Charge the bar, then break the training wall",
+    "head": "Two of your {many} charge at each other: time your press",
+    "tag": "Stop the tag meter, charge the bar, then break the wall in turns",
+    "classic_shuffle": "One of the Digital Monster's trainings, picked at random",
+    "twin": "Mash to enter the command before each of three attacks",
+    "count": "Shake to the colour that suits your {one}'s attribute",
+    "count_classic": "Shake as many times as you can",
+    "count_z": "Fill the meter up to your {one}'s target",
+    "count_bar": "Press as fast as you can for five seconds",
+    "rpm": "Press in a steady rhythm, at your {one}'s own pace",
+    "excite": "Stop the Xai roll on red, then charge the bar",
+    "punch": "Shake to throw punches",
+    "mogera": "Counter Mogera's attacks, then charge and strike back",
+    "jokenpo": "Rock, paper, scissors: let your pet win three of five",
+    "look": "Guess which way your pet will look: three right of five",
+    "higher_lower": "Is the next number higher or lower? Three right of five",
+    "building_smash": "iC: stop the cursor to smash the building, for Fight Money",
+    "poop_dodge": "iC: dodge Sukamon's poop on the way to the goal",
+    "shuffle": "iC: find Chuumon under the buckets",
+    "digi_whack": "iC: stop the cursor, then whack the Digimon",
+    "digi_mash": "iC: mash A as fast as you can",
+    "gotcha": "iC: drop the trap on Chuumon",
+    "digi_press": "iC: press the skulls in time, and spare Botamon",
+    "air_signal": "Burst: wave or press as the shadow crosses the middle, for Burst Points",
+    "study": "DinoKun: count the dots on each page, for Education",
+    "random": "A training chosen for you",
 }
 
-#: Every training minigame the menu can offer. The menu orders them itself
-#: (``order_training_modes``): ``name`` is what the alphabetical part sorts
-#: on, so it follows the label drawn on the button, and ``minigames`` lists the module.json ``battle_minigame`` values that
-#: put this one at the front for a pet from that module. Head Charge has no
-#: battle counterpart, so no module asks for it. Adding a minigame is one
-#: entry here.
-TRAINING_MODES = {
-    "dummy": {
-        "name": "Dummy", "phase": "dummy", "cls": DummyTraining,
-        "decorators": ["Dummy"], "minigames": ("Dummy Bar",),
-        "min_targets": 1, "cut_corners": {'tl': True},
-    },
-    "head": {
-        "name": "Head to Head", "phase": "headtohead", "cls": HeadToHeadTraining,
-        "decorators": ["HeadToHead"], "minigames": (),
-        "min_targets": 2, "cut_corners": {'tl': True},
-    },
-    "count": {
-        "name": "Count Match Color", "phase": "count", "cls": CountMatchTraining,
-        "decorators": ["CountMatch"], "minigames": ("Count Match Color",),
-        "min_targets": 1, "cut_corners": {'tl': True, 'br': True},
-    },
-    "count_bar": {
-        "name": "Count Bar", "phase": "count_bar", "cls": CountBarTraining,
-        "decorators": ["CountBar"], "minigames": ("Count Bar",),
-        "min_targets": 1, "cut_corners": {},
-    },
-    # The Digivice iC's. It shares the Count Bar's attack ladder -- the two
-    # devices use the same pool of rows -- and differs in the charge: a rate
-    # against the Digimon's own RPM target rather than a press count.
-    "rpm": {
-        "name": "RPM", "phase": "rpm", "cls": RPMTraining,
-        "decorators": ["RPM"], "minigames": ("RPM",),
-        "min_targets": 1, "cut_corners": {},
-    },
-    "count_classic": {
-        "name": "Count Match Classic", "phase": "count_classic",
-        "cls": CountMatchClassicTraining,
-        "decorators": ["CountMatch_Classic"], "minigames": ("Count Match Classic",),
-        "min_targets": 1, "cut_corners": {'tl': True},
-    },
-    "count_z": {
-        "name": "Count Match Z", "phase": "count_z", "cls": CountMatchZTraining,
-        "decorators": ["CountMatch_Z"], "minigames": ("Count Match Z",),
-        "min_targets": 1, "cut_corners": {'tl': True},
-    },
-    "excite": {
-        "name": "Excite", "phase": "excite", "cls": ExciteTraining,
-        "decorators": ["Excite"], "minigames": ("Xai Bar", "Xai Roll+Bar"),
-        "min_targets": 1, "cut_corners": {'tl': True, 'br': True},
-    },
-    "punch": {
-        "name": "Punch", "phase": "punch", "cls": ShakeTraining,
-        "decorators": ["Punch"], "minigames": ("Punch",),
-        "min_targets": 1, "cut_corners": {},
-    },
-    "mogera": {
-        "name": "Mogera", "phase": "mogera", "cls": MogeraTraining,
-        "decorators": ["Mogera"], "minigames": ("Mogera",),
-        "min_targets": 1, "cut_corners": {'tl': True, 'br': True},
-    },
-}
 
-#: The Digivice iC's own minigames, listed under BONUS. On the devices they
-#: earn Fight Money rather than train, so they belong to no battle protocol
-#: and are never sold: the BONUS button shows while an iC Digimon is in the
-#: party, and only iC Digimon play them. Device order, 10X then 20X, under
-#: the books' names (Master Book scans 63-64; the 20X booklet pp. 23-24).
-#: ``cls`` is None until the minigame is written: its button is there, and
-#: choosing it plays the cancel sound. ``label`` stands in for the button
-#: art until that exists. The buttons have square corners: their art fills
-#: them.
-BONUS_MODES = {
-    "building_smash": {
-        "name": "Building Smash", "label": "BUILDING\nSMASH", "cls": BuildingSmash,
-        "decorators": ["BuildingSmash"], "min_targets": 1, "cut_corners": {},
-    },
-    "poop_dodge": {
-        "name": "Poop Dodge", "label": "POOP\nDODGE", "cls": PoopDodge,
-        "decorators": ["PoopDodge"], "min_targets": 1, "cut_corners": {},
-    },
-    "shuffle": {
-        "name": "Shuffle", "label": "SHUFFLE", "cls": Shuffle,
-        "decorators": ["Shuffle"], "min_targets": 1, "cut_corners": {},
-    },
-    "digi_whack": {
-        "name": "Digi Whack", "label": "DIGI\nWHACK", "cls": DigiWhack,
-        "decorators": ["DigiWhack"], "min_targets": 1, "cut_corners": {},
-    },
-    "digi_mash": {
-        "name": "Digi Mash", "label": "DIGI\nMASH", "cls": DigiMash,
-        "decorators": ["DigiMash"], "min_targets": 1, "cut_corners": {},
-    },
-    "gotcha": {
-        "name": "Gotcha!", "label": "GOTCHA!", "cls": Gotcha,
-        "decorators": ["Gotcha"], "min_targets": 1, "cut_corners": {},
-    },
-}
+class SceneTraining(BaseScene):
+    """The training menu on the reworked frame."""
 
-#: Two rows of three minigames a page; the third row holds MORE/RANDOM/EXIT.
-COLUMNS = 3
-MODES_PER_PAGE = 6
+    THEME = "GREEN"
+    TITLE = "TRAINING"
+    MOTIF = "hatch"
+    HAS_BACK = False
 
-#: BONUS sits at the top right, level with the title strip (16 high at y 9).
-BONUS_BUTTON = (181, 9, 54, 16)
-
-
-def bonus_targets():
-    """The training targets that may play the Bonus minigames: iC Digimon.
-    The selected pets (or the whole party when none is selected) that can
-    train -- the pets the minigames themselves are played by (ICMinigame)."""
-    return [pet for pet in get_training_targets() if is_ic_native(pet)]
-
-
-def order_training_modes(owned_keys, pets, modules, dummy_first=False):
-    """Order the minigames the menu shows.
-
-    The minigames the pets' own modules battle with come first, in the order
-    of the pets that ask for them, and everything else follows alphabetically.
-    ``dummy_first`` replaces that first part with Dummy alone, which is what
-    the tutorial points at.
-
-    Args:
-        owned_keys: TRAINING_MODES keys the player may use.
-        pets: the pets whose modules decide the front of the list.
-        modules: module name -> loaded GameModule.
-        dummy_first: put Dummy first and ignore the pets' modules.
-    """
-    owned = [key for key in TRAINING_MODES if key in owned_keys]
-    front = []
-    if dummy_first:
-        if "dummy" in owned:
-            front.append("dummy")
-    else:
-        for pet in pets:
-            module = modules.get(getattr(pet, "module", None))
-            minigame = getattr(module, "battle_minigame", None)
-            for key in owned:
-                if minigame in TRAINING_MODES[key]["minigames"] and key not in front:
-                    front.append(key)
-    rest = sorted((key for key in owned if key not in front),
-                  key=lambda key: TRAINING_MODES[key]["name"].lower())
-    return front + rest
-
-
-#=====================================================================
-# SceneTraining (Training Menu)
-#=====================================================================
-
-class SceneTraining:
-    #: The tutorial shows Dummy first, never pages, and ignores the minigame
-    #: last played, so the button it points at is always where it expects.
-    TUTORIAL_LAYOUT = False
+    #: The minigame tiles (1x): four columns of three rows above the strip
+    GRID_RECT = (4, 24, 232, 156)
+    #: What the description bar says of each selection mode
+    MODE_NOTES = {
+        "all": "ALL: every {one} trains",
+        "only": "ONLY: the {many} that need training train",
+        "sel": "SEL: the {many} you chose train",
+    }
+    #: LOOP (this session): a finished training starts again
+    _loop = False
 
     def __init__(self) -> None:
-        # Use GREEN theme for training
-        self.ui_manager = UIManager("GREEN")
-
-        # UI Components for menu phase
-        self.background = None
-        self.title_scene = None
+        self.bonus_return = None
+        self.strip = None
         self.pet_selector = None
-        self.mode_keys = []       # ordered TRAINING_MODES keys on offer
-        self.mode_buttons = {}    # key -> Button
-        self.dummy_button = None
-        self.more_button = None
-        self.random_button = None
-        self.exit_button = None
-        self.prev_page_button = None
-        self.next_page_button = None
-        self.bonus_button = None
-        self.page = 0
+        self.grid = None
+        self.loop_button = None
+        self.mode = None
+        self.mode_key = None
+        self.phase = "menu"
+        self.training_exit_button = None
+        self._hidden = []
+        #: The scene's game_state name, to come back to when LOOP keeps it
+        self._state = runtime_globals.game_state
+        super().__init__()
+        runtime_globals.game_console.log("[SceneTraining] Training initialized.")
 
-        # "main" lists TRAINING_MODES, "bonus" the iC's BONUS_MODES. The
-        # Battle scene's Specials hub opens the Bonus list directly, and
-        # BACK then returns there (bonus_return: the Battle view and its
-        # arguments) instead of to the main list.
-        self.view = "main"
-        initial_view = runtime_globals.scene_training_initial_view
+    # ------------------------------------------------------------ building
+    def header_buttons(self):
+        self.loop_button = FrameButton(0, 0, HeaderButton.WIDTH, "LOOP", callback=self.toggle_loop, icon_x=3)
+        self.loop_button.description = "LOOP: a finished training starts again"
+        self.loop_button.toggle = True
+        self.loop_button.instant = True
+        self.loop_button.active = type(self)._loop
+        return (self.loop_button,)
+
+    def setup_content(self):
+        # Opened from the Battle scene's Specials (the iC's Minigames): the
+        # wheel opens on the iC's first game, and EXIT goes back there.
+        opened_for_bonus = runtime_globals.scene_training_initial_view == "bonus"
         self.bonus_return = runtime_globals.training_bonus_return
         runtime_globals.scene_training_initial_view = None
         runtime_globals.training_bonus_return = None
 
-        # Training phase UI components
-        self.training_exit_button = None
+        self.grid = MinigameGrid(*self.GRID_RECT)
+        self.grid.on_change = self._on_card
+        self.grid.on_start = self._on_start
+        cards = self._cards()
+        remembered = runtime_globals.training_focus
+        index = next((i for i, c in enumerate(cards) if c.key == remembered), 0)
+        if opened_for_bonus:
+            index = next((i for i, c in enumerate(cards) if c.key in BONUS_MODES), index)
+        self.grid.set_cards(cards, index)
+        self.ui_manager.add_component(self.grid)
 
-        # Legacy background for training phase
-        self.window_background = WindowBackground(False)
+        self.strip = PartyStrip(takers=self._takers, meter=self._meter, pose=self._pose,
+                                note=self._pet_note, mode_notes=self.MODE_NOTES, verb="train",
+                                scene="training")
+        self.strip.on_refresh = self._refresh_cards
+        self.pet_selector = self.strip.selector
+        self.ui_manager.add_component(self.pet_selector)
+        self.strip.start()
 
-        self.phase = "menu"
-        self.mode = None
+    # ------------------------------------------------------------ the cards
+    @staticmethod
+    def owns_training_mode(key):
+        """Dummy always; every minigame in Free Mode; else the bought ones."""
+        if key == "dummy" or game_globals.is_free_mode():
+            return True
+        gameplay_id = TRAINING_GAMEPLAY_IDS.get(key)
+        return bool(gameplay_id) and game_globals.purchases.owns_gameplay(gameplay_id)
 
-        # Create static background surface with border for menu phase
-        self.static_border_surface = None
-        self.create_static_background()
+    def _art(self, label, lit):
+        """A card's art (MinigameGrid.ART square) when its minigame has no
+        icon strip: its label. Every minigame has a strip (``_animate``); the
+        old static tiles (assets/ui/training/) are gone (2026-11-24)."""
+        size = MinigameGrid.ART
+        out = pygame.Surface((size, size), pygame.SRCALPHA)
+        palette = scene_palette(self.THEME, self.ui_manager.get_theme_colors())
+        color = palette["highlight"] if lit else palette["title"]
+        font = base_font(TEXT_FONT, 16)
+        lines = [font.render(line, False, color) for line in (label or "?").split("\n")]
+        top = (size - sum(pixel_art.ink_rect(t).height + 2 for t in lines)) // 2
+        for text in lines:
+            ink = pixel_art.ink_rect(text)
+            out.blit(text, ((size - ink.width) // 2 - ink.x, top - ink.y))
+            top += ink.height + 2
+        return out
 
-        # Set up modern UI for menu
-        self.setup_ui()
-        if initial_view == "bonus" and not self.TUTORIAL_LAYOUT:
-            self.show_view("bonus")
+    def _random_art(self, lit):
+        palette = scene_palette(self.THEME, self.ui_manager.get_theme_colors())
+        color = palette["highlight"] if lit else palette["title"]
+        size = MinigameGrid.ART
+        out = pygame.Surface((size, size), pygame.SRCALPHA)
+        mark = pixel_art.upscale(base_font(TEXT_FONT, 16).render("?", False, color), 3)
+        ink = pixel_art.ink_rect(mark)
+        out.blit(mark, ((size - ink.width) // 2 - ink.x, 6 - ink.y))
+        word = base_font(TEXT_FONT, 16).render("RANDOM", False, color)
+        ink = pixel_art.ink_rect(word)
+        out.blit(word, ((size - ink.width) // 2 - ink.x, size - 4 - ink.height - ink.y))
+        return out
 
-        runtime_globals.game_console.log("[SceneTraining] Training scene initialized.")
-
-    def owns_training_mode(self, mode_key: str) -> bool:
-        """Check if the player owns a training mode.
-
-        Args:
-            mode_key: Key for the training mode (e.g., 'count', 'head', 'mogera')
-
-        Returns:
-            True if the player owns the training mode, False otherwise.
-            Dummy training is always available.
-            In Free Mode, all training modes are unlocked.
-        """
-        if mode_key == "dummy":
-            return True  # Dummy is always available
-
-        if game_globals.is_free_mode():
-            return True  # Free Mode: all training modes unlocked
-
-        gameplay_id = TRAINING_GAMEPLAY_IDS.get(mode_key)
-        if not gameplay_id:
-            return False
-
-        return game_globals.purchases.owns_gameplay(gameplay_id)
-
-    def create_static_background(self):
-        """Create a static surface with GREEN border around the screen"""
-        # Get screen dimensions and UI information
-        screen_width, screen_height = runtime_globals.SCREEN_WIDTH, runtime_globals.SCREEN_HEIGHT
-        ui_scale = self.ui_manager.ui_scale
-
-        # Calculate border size (2 pixels * ui_scale)
-        border_size = 2 * ui_scale
-
-        # Create surface for just the GREEN border
-        self.static_border_surface = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
-        self.static_border_surface.fill((0, 0, 0, 0))  # Transparent
-
-        # Draw GREEN border around the UI area
-        for i in range(border_size):
-            border_rect = pygame.Rect(0, 0,
-                                    screen_width, screen_height)
-            pygame.draw.rect(self.static_border_surface, GREEN, border_rect, border_size)
-
-        # Blit position is always (0, 0) since surface covers entire screen
-        self.static_border_pos = (0, 0)
-        # Transparent but for the border, and blitted every frame: RLE skips
-        # the transparent runs (it cost the Pi Zero 2W 17 ms a frame).
-        rle_accelerate(self.static_border_surface)
-
-    def setup_ui(self):
-        """Setup the UI components for the training menu."""
-        try:
-            # Use base 240x240 resolution for UI layout
-            ui_width = ui_height = BASE_RESOLUTION
-
-            # Create and add the UI background that covers the full UI area
-            self.background = Background(ui_width, ui_height)
-            # Set single black region covering entire UI
-            self.background.set_regions([(0, ui_height, "black")])
-            self.ui_manager.add_component(self.background)
-
-            # Create and add the title scene at top left
-            self.title_scene = TitleScene(0, 9, "TRAINING")
-            self.ui_manager.add_component(self.title_scene)
-
-            # Create and add the pet selector at bottom right (60% of UI width)
-            selector_width = int(ui_width * 0.6)  # 60% of UI width
-            selector_height = 46
-            selector_x = ui_width - selector_width - 5  # Right aligned with margin
-            selector_y = ui_height - selector_height - 5  # Bottom aligned with margin
-
-            self.pet_selector = PetSelector(selector_x, selector_y, selector_width, selector_height)
-            # Set pets and make it static for now
-            self.pet_selector.set_pets(get_training_targets())
-            self.pet_selector.set_interactive(False)  # Static display for now
-            self.ui_manager.add_component(self.pet_selector)
-
-            # A 3x3 grid of 54x54 buttons: the top two rows are a page of
-            # minigames, the bottom row MORE / RANDOM / EXIT.
-            self.button_size = 54
-            self.button_spacing = 2
-            self.start_x = 36  # Left margin
-            self.start_y = 25  # Below title
-
-            self.bonus_button = Button(*BONUS_BUTTON, "BONUS", lambda: self.show_view("bonus"))
-            self.ui_manager.add_component(self.bonus_button)
-
-            control_y = self._slot_y(2)
-            control_corners = {'tl': True, 'tr': False, 'bl': False, 'br': True}
-            self.more_button = Button(
-                self._slot_x(0), control_y, self.button_size, self.button_size,
-                "MORE", self.on_more,
-                cut_corners=dict(control_corners)
-            )
-            self.random_button = Button(
-                self._slot_x(1), control_y, self.button_size, self.button_size,
-                "RANDOM", self.on_random,
-                cut_corners=dict(control_corners)
-            )
-            self.exit_button = Button(
-                self._slot_x(2), control_y, self.button_size, self.button_size,
-                "EXIT", self.on_exit_button,
-                cut_corners=dict(control_corners)
-            )
-            for button in (self.more_button, self.random_button, self.exit_button):
-                self.ui_manager.add_component(button)
-
-            # Page arrows for mouse and touch, in the margins beside the second
-            # row. Joysticks page by pressing past the edge of the grid instead.
-            arrow_width = 16
-            arrow_y = self._slot_y(1)
-            self.prev_page_button = Button(
-                self.start_x - self.button_spacing - arrow_width, arrow_y,
-                arrow_width, self.button_size,
-                "<", lambda: self.change_page(-1)
-            )
-            self.next_page_button = Button(
-                self._slot_x(COLUMNS - 1) + self.button_size + self.button_spacing, arrow_y,
-                arrow_width, self.button_size,
-                ">", lambda: self.change_page(1)
-            )
-            for button in (self.prev_page_button, self.next_page_button):
-                button.visible = False
-                self.ui_manager.add_component(button)
-
-            self.random_button.set_enabled(not self.TUTORIAL_LAYOUT)
-            self.show_view("main")
-
-        except Exception as e:
-            runtime_globals.game_console.log(f"[SceneTraining] ERROR in setup_ui: {e}")
-            import traceback
-            runtime_globals.game_console.log(f"[SceneTraining] Traceback: {traceback.format_exc()}")
-            raise
-
-    #-----------------------------------------------------------------
-    # Main and Bonus lists
-    #-----------------------------------------------------------------
-
-    def _modes(self):
-        return BONUS_MODES if self.view == "bonus" else TRAINING_MODES
-
-    def _view_keys(self):
-        if self.view == "bonus":
-            return list(BONUS_MODES)
+    def _cards(self):
+        """The tiles: the party's own minigames, the rest, RANDOM."""
+        party = living_pets()
+        modules = runtime_globals.game_modules
         owned = [key for key in TRAINING_MODES if self.owns_training_mode(key)]
-        return order_training_modes(
-            owned, get_selected_pets(), runtime_globals.game_modules,
-            dummy_first=self.TUTORIAL_LAYOUT)
+        ordered = order_training_modes(owned, party, modules)
 
-    def _bonus_available(self):
-        """BONUS shows only when one of the pets that would play is an iC
-        Digimon: a non-iC Digimon selected, with an iC one elsewhere in the
-        party, could enter none of the minigames (owner, 2026-10-07)."""
-        return self.view == "main" and not self.TUTORIAL_LAYOUT and bool(bonus_targets())
+        def players(spec):
+            return [pet for pet in party if module_trains(spec, pet.module, modules.get(pet.module))]
 
-    def _update_bonus_button(self):
-        show = self._bonus_available()
-        if self.bonus_button.visible != show:
-            self.bonus_button.needs_redraw = True
-        self.bonus_button.visible = self.bonus_button.focusable = show
+        cards, rest = [], []
+        for key in ordered:
+            spec = TRAINING_MODES[key]
+            pets = players(spec)
+            card = Card(key, spec["name"], self._art(spec.get("label"), False),
+                        self._art(spec.get("label"), True), pet_formats.worded(CARD_TEXT.get(key, ""), party),
+                        featured=bool(pets), pets=pets)
+            (cards if pets else rest).append(card)
+        # The bonus games (the iC's beside its RPM, the DinoKun's Study),
+        # each played by its own pets only (plays_bonus; one that only some
+        # of them play, `takes`: the Air Signal, a Digimon with Burst Points)
+        # and shown while one of them is in the party.
+        for key, spec in BONUS_MODES.items():
+            if spec["cls"] is None:
+                continue
+            takers = [pet for pet in party if plays_bonus(spec, pet)]
+            if not takers:
+                continue
+            cards.append(Card(key, spec["name"], self._art(spec.get("label"), False),
+                              self._art(spec.get("label"), True),
+                              CARD_TEXT.get(key, ""), featured=True, pets=takers))
+        random_card = Card("random", "Random", self._random_art(False), self._random_art(True),
+                           CARD_TEXT["random"])
+        return [self._animate(card) for card in cards + rest + [random_card]]
 
-    def show_view(self, view):
-        """Fill the grid with the main list or the Bonus list.
+    def _animate(self, card):
+        """A minigame with an icon strip (ui.minigame_icons): its still icon,
+        its lit still and the animation its tile plays under the cursor, in
+        the minigame's own colours."""
+        icon = load_icon(card.key)
+        if icon is not None:
+            card.art, card.art_lit, card.frames, card.frame_ms = icon
+        return card
 
-        Each list opens on the minigame last played from it, on whichever
-        page that now sits; the Bonus list's BACK replaces EXIT.
-        """
-        if view == "bonus" and self.view == "main":
-            runtime_globals.game_sound.play("menu")
-        for button in self.mode_buttons.values():
-            self.ui_manager.remove_component(button)
-        self.view = view
-        self.mode_keys = self._view_keys()
-        self.mode_buttons = {}
-        for slot, key in enumerate(self.mode_keys):
-            button = self._create_mode_button(key, slot % MODES_PER_PAGE)
-            self.mode_buttons[key] = button
-            self.ui_manager.add_component(button)
-        self.dummy_button = self.mode_buttons.get("dummy")
+    @staticmethod
+    def _spec(key):
+        return TRAINING_MODES.get(key) or BONUS_MODES.get(key)
 
-        bonus = view == "bonus"
-        self.title_scene.set_text("BONUS" if bonus else "TRAINING")
-        self.exit_button.set_text("BACK" if bonus else "EXIT")
-        self._update_bonus_button()
-        self.more_button.set_enabled(self._paging_enabled())
+    def _current_key(self):
+        card = self.grid.current() if self.grid else None
+        return card.key if card else None
 
-        focus_key = None if self.TUTORIAL_LAYOUT else self._remembered_focus()
-        if focus_key not in self.mode_buttons:
-            focus_key = self.mode_keys[0] if self.mode_keys else None
-        self.page = self.mode_keys.index(focus_key) // MODES_PER_PAGE if focus_key else 0
-        self._apply_page()
-        if focus_key:
-            self.ui_manager.set_focused_component(self.mode_buttons[focus_key])
-        self._update_page_arrows()
-        runtime_globals.game_console.log(
-            f"[SceneTraining] {view} list: {len(self.mode_keys)} minigames "
-            f"over {self._page_count()} page(s): {self.mode_keys}")
+    def _takers(self, chosen, key=None):
+        """Who of *chosen* would play minigame *key* (the chosen card's): a
+        bonus game only its own pets (the iC's iC Digimon, Study the
+        DinoKun's)."""
+        key = key or self._current_key()
+        targets = training_targets(chosen)
+        if key in BONUS_MODES:
+            targets = [pet for pet in targets if plays_bonus(BONUS_MODES[key], pet)]
+        return targets
 
-    def _remembered_focus(self):
-        if self.view == "bonus":
-            return runtime_globals.training_bonus_focus
-        return runtime_globals.training_focus
-
-    def _remember_focus(self, key):
-        if self.TUTORIAL_LAYOUT:
-            return
-        if self.view == "bonus":
-            runtime_globals.training_bonus_focus = key
-        else:
-            runtime_globals.training_focus = key
-
-    def on_exit_button(self):
-        """EXIT leaves the scene; on the Bonus list it reads BACK."""
-        if self.view == "bonus" and not self.mode:
-            runtime_globals.game_sound.play("cancel")
-            self.leave_bonus()
-            return
-        else:
-            self.on_exit_training()
-
-    def leave_bonus(self):
-        """Back to wherever the Bonus list was opened from."""
-        self._save_training_focus()
-        if self.bonus_return:
-            runtime_globals.scene_battle_initial_view = self.bonus_return
-            change_scene("battle")
-        else:
-            self.show_view("main")
-
-    #-----------------------------------------------------------------
-    # Pages
-    #-----------------------------------------------------------------
-
-    def _slot_x(self, column):
-        return self.start_x + column * (self.button_size + self.button_spacing)
-
-    def _slot_y(self, row):
-        return self.start_y + row * (self.button_size + self.button_spacing)
-
-    def _create_mode_button(self, key, slot):
-        """Build a minigame's button at its slot on whichever page it is on.
-
-        A Bonus minigame whose button art is not drawn yet shows its label.
-        """
-        spec = self._modes()[key]
-        decorators = list(spec["decorators"])
-        if key == "excite":
-            # Excite also shows the current XAI number
-            decorators.append(f"Xai_{game_globals.xai}")
-        text = ""
-        if "label" in spec and not all(
-                os.path.exists(resolve_path(f"assets/ui/Training_{name}_1.png"))
-                for name in decorators):
-            text, decorators = spec["label"], []
-        return Button(
-            self._slot_x(slot % COLUMNS), self._slot_y(slot // COLUMNS),
-            self.button_size, self.button_size,
-            text, lambda k=key: self.select_training(k),
-            cut_corners=dict(spec["cut_corners"]),
-            decorators=decorators
-        )
-
-    def _page_count(self):
-        return max(1, -(-len(self.mode_keys) // MODES_PER_PAGE))
-
-    def _paging_enabled(self):
-        return self._page_count() > 1 and not self.TUTORIAL_LAYOUT
-
-    def _page_keys(self, page=None):
-        page = self.page if page is None else page
-        return self.mode_keys[page * MODES_PER_PAGE:(page + 1) * MODES_PER_PAGE]
-
-    def _apply_page(self):
-        """Show the current page's minigames and hide every other page's."""
-        visible = set(self._page_keys())
-        for key, button in self.mode_buttons.items():
-            button.visible = key in visible
-            button.needs_redraw = True
-
-    def _update_page_arrows(self):
-        """The arrows are for pointers only, and only when there is a page to go to."""
-        pointer = runtime_globals.INPUT_MODE in (runtime_globals.MOUSE_MODE,
-                                                 runtime_globals.TOUCH_MODE)
-        show = pointer and self._paging_enabled()
-        for button in (self.prev_page_button, self.next_page_button):
-            if button and button.visible != show:
-                button.visible = show
-                button.needs_redraw = True
-
-    def _focused_component(self):
-        idx = self.ui_manager.focused_index
-        components = self.ui_manager.focusable_components
-        return components[idx] if 0 <= idx < len(components) else None
-
-    def _focused_mode_key(self):
-        focused = self._focused_component()
-        for key, button in self.mode_buttons.items():
-            if button is focused:
-                return key
+    def _playable(self, key, targets=None):
+        """Why minigame *key* cannot start with the chosen Digimon, or None."""
+        if key == "random":
+            if self._random_pool():
+                return None
+            if over_field_limit(training_targets(chosen_pets())):
+                return field_limit_note("train")
+            return "No training can start now"
+        spec = self._spec(key)
+        if spec is None or spec.get("cls") is None:
+            return "Not playable yet"
+        targets = self._takers(chosen_pets(), key) if targets is None else targets
+        if not targets:
+            if key in BONUS_MODES:
+                return f"No {spec.get('one', 'Digimon')} can play it now"
+            return f"No {pet_formats.noun(chosen_pets(), many=False)} can train now"
+        if len(targets) < spec["min_targets"]:
+            return f"Needs {spec['min_targets']} {pet_formats.noun()}"
+        if over_field_limit(targets):
+            # One lane each on the screen: the player leaves some out on the
+            # strip (A or a tap on a Digimon), which is the SEL selection.
+            return field_limit_note("train")
         return None
 
-    def change_page(self, step, row=None, column=None):
-        """Turn ``step`` pages, wrapping round at either end.
+    def _random_pool(self):
+        return [c.key for c in (self.grid.cards if self.grid else [])
+                if c.key != "random" and self._playable(c.key) is None]
 
-        A minigame that had the focus hands it to the one at the same place on
-        the new page — or to ``row``/``column`` when given — so the focus never
-        sits on a button that is no longer drawn. Anything else keeps it, so
-        MORE and the arrows can be pressed again.
-        """
-        if not self._paging_enabled():
-            runtime_globals.game_sound.play("cancel")
-            return False
+    def _refresh_cards(self):
+        """After the strip changes: which cards can start now."""
+        if not self.grid:
+            return
+        for card in self.grid.cards:
+            card.disabled = self._playable(card.key)
+        self.grid.needs_redraw = True
+        self._sync_description()
 
-        focused_key = self._focused_mode_key()
-        if focused_key is not None:
-            slot = self.mode_keys.index(focused_key) % MODES_PER_PAGE
-            row = slot // COLUMNS if row is None else row
-            column = slot % COLUMNS if column is None else column
+    def _sync_description(self):
+        """The bar's own line (shown when no focus shows, as with touch): the
+        middle card's description, or why it cannot start."""
+        if self.grid:
+            self.set_description(self.grid.description)
 
-        self.page = (self.page + step) % self._page_count()
-        self._apply_page()
+    def _on_card(self, card):
+        runtime_globals.training_focus = card.key
+        if self.strip:
+            self.strip.refresh()
+        self._sync_description()
+
+    # ------------------------------------------------------------ the strip
+    @staticmethod
+    def _cost_icon(cost):
+        """The food a cost asks for (party_strip.cost_icon)."""
+        return cost_icon(cost)
+
+    def _meter(self, pet):
+        if getattr(pet, "stage", 0) <= 0 or pet.state == "dead":
+            return None
+        cost = training_cost_short(pet)
+        if cost:
+            return ("badge", self._cost_icon(cost))
+        stat = training_stat(pet)
+        if stat == "strength":
+            hearts = stat_hearts(pet, "strength")
+            return ("hearts", hearts) if hearts else None
+        if stat == "reliability":
+            return ("gauge", (getattr(pet, "reliability", 0) or 0) / constants.RELIABILITY_MAX)
+        return None
+
+    @staticmethod
+    def _pose(pet):
+        """A Digimon that cannot pay for training plays its lose animation."""
+        if getattr(pet, "stage", 0) > 0 and pet.state != "dead" and training_cost_short(pet):
+            return [PetFrame.LOSE, PetFrame.ANGRY]
+        return None
+
+    def _pet_note(self, pet):
+        """The bar's line for a focused Digimon that is hatched, alive and
+        chosen."""
+        name = pet.name
+        cost = training_cost_short(pet)
+        if cost:
+            return f"{name} needs {'food' if cost == 'Hunger' else 'DP'} to train"
+        key = self._current_key()
+        spec = BONUS_MODES.get(key)
+        if spec and not plays_bonus(spec, pet, takes=False):
+            return f"Only {spec.get('who', 'some Digimon')} play {spec['name']}"
+        if spec and not spec.get("takes", bool)(pet):
+            return f"Only {spec.get('takes_who', 'some Digimon')} play {spec['name']}"
+        if pet.can_train():
+            if scene_strategy("training") != 0 and not needs_training(pet):
+                return f"{name} does not need training"
+            return f"{name} trains"
+        if pet._is_blocked_by_sleep():
+            return f"{name} is asleep"
+        return f"{name} cannot train now"
+
+    # ------------------------------------------------------------ LOOP
+    def toggle_loop(self):
+        type(self)._loop = not type(self)._loop
+        self.loop_button.active = type(self)._loop
+        self.loop_button.needs_redraw = True
         runtime_globals.game_sound.play("menu")
 
-        if focused_key is not None:
-            page_keys = self._page_keys()
-            row_keys = page_keys[row * COLUMNS:(row + 1) * COLUMNS]
-            if row_keys:
-                target = row_keys[min(column, len(row_keys) - 1)]
-            else:
-                target = page_keys[min(row * COLUMNS + column, len(page_keys) - 1)]
-            self.ui_manager.set_focused_component(self.mode_buttons[target])
-        return True
-
-    def _page_at_edge(self, direction):
-        """LEFT/RIGHT past the edge of the grid turns the page.
-
-        The edge is the first column going left, and going right the last
-        button in its row — a short row ends early, and there is nothing
-        further right to move to.
-        """
-        key = self._focused_mode_key()
-        if key is None or not self._paging_enabled():
-            return False
-        index = self.mode_keys.index(key)
-        slot = index % MODES_PER_PAGE
-        row, column = divmod(slot, COLUMNS)
-        if direction == "LEFT" and column == 0:
-            return self.change_page(-1, row=row, column=COLUMNS - 1)
-        if direction == "RIGHT" and (column == COLUMNS - 1 or index == len(self.mode_keys) - 1):
-            return self.change_page(1, row=row, column=0)
-        return False
-
-    def on_more(self):
-        """MORE turns to the next page, back round to the first after the last."""
-        self.change_page(1)
-
-    def on_random(self):
-        """RANDOM starts any minigame on the list the current pets are able to play."""
-        modes = self._modes()
-        targets = len(self._targets())
-        playable = [key for key in self.mode_keys
-                    if targets >= modes[key]["min_targets"] and modes[key]["cls"] is not None]
-        if not playable:
-            runtime_globals.game_sound.play("cancel")
-            return
-        key = random.choice(playable)
-        runtime_globals.game_console.log(f"[SceneTraining] Random picked {modes[key]['name']}")
-        self.select_training(key)
-
-    #-----------------------------------------------------------------
-    # Menu visibility
-    #-----------------------------------------------------------------
-
-    def _menu_components(self):
-        return [*self.mode_buttons.values(), self.more_button, self.random_button,
-                self.exit_button, self.prev_page_button, self.next_page_button,
-                self.bonus_button, self.pet_selector, self.title_scene, self.background]
-
-    def hide_menu_buttons(self):
-        """Hide all menu buttons when entering training phase."""
-        for component in self._menu_components():
-            if component is not None:
-                component.visible = False
-                component.focusable = False
-
-    def show_menu_buttons(self):
-        """Show the menu again, on the page it was left on."""
-        for component in (self.pet_selector, self.title_scene, self.background):
-            if component is not None:
-                component.visible = True
-        for button in (*self.mode_buttons.values(), self.more_button, self.random_button,
-                       self.exit_button, self.prev_page_button, self.next_page_button):
-            if button is not None:
-                button.visible = True
-                # A disabled button stays out of the focus order.
-                button.focusable = button.enabled
-        self._update_bonus_button()
-        self._apply_page()
-        self._update_page_arrows()
-
-    #-----------------------------------------------------------------
-    # Starting a minigame
-    #-----------------------------------------------------------------
+    # ------------------------------------------------------------ starting
+    def _on_start(self, card):
+        key = card.key
+        if key == "random":
+            import random
+            pool = self._random_pool()
+            if not pool:
+                runtime_globals.game_sound.play("cancel")
+                return
+            key = random.choice(pool)
+            self.grid.go_to(next(i for i, c in enumerate(self.grid.cards) if c.key == key))
+        self.start_training(key)
 
     def select_training(self, key):
-        """A minigame was chosen, from its button or by RANDOM.
-
-        Remembered and focused before it starts, so the menu comes back to it
-        — on its own page — whether the player backs out of the minigame or
-        finishes it and returns to the scene later.
-        """
-        if key not in self.mode_buttons:
-            return
-        self._remember_focus(key)
-        self.page = self.mode_keys.index(key) // MODES_PER_PAGE
-        self._apply_page()
-        self.ui_manager.set_focused_component(self.mode_buttons[key])
-        if key == "dummy":
-            self.on_dummy_training()  # the tutorial substitutes its own
-        else:
-            self.start_training(key)
-
-    def on_dummy_training(self):
-        """Handle Dummy training button press."""
-        self.start_training("dummy")
-
-    def _targets(self):
-        """The pets the current list's minigames are played by."""
-        return bonus_targets() if self.view == "bonus" else get_training_targets()
-
-    def _sync_pet_selector(self):
-        """Show the current targets in the pet row, only when they changed.
-
-        set_pets lays the row out again and marks it for redraw, which
-        rebuilds the whole menu's cached surface: done every frame it cost
-        the Pi Zero 2W about 30 ms a frame (19 fps). The row draws each pet's
-        idle or nap frame, so a pet falling asleep or evolving counts as a
-        change.
-        """
-        targets = self._targets()
-        key = [(id(pet), getattr(pet, "name", None), getattr(pet, "state", None) == "nap")
-               for pet in targets]
-        if key != getattr(self, "_pet_selector_key", None):
-            self._pet_selector_key = key
-            self.pet_selector.set_pets(targets)
+        """Turn the wheel to minigame *key* and start it (tests, the
+        tutorial)."""
+        if self.grid:
+            index = next((i for i, c in enumerate(self.grid.cards) if c.key == key), None)
+            if index is not None:
+                self.grid.go_to(index)
+        return self.start_training(key)
 
     def start_training(self, key):
-        """Hand the screen to a minigame, if enough pets can train for it."""
-        spec = self._modes()[key]
-        targets = self._targets()
-        if len(targets) < spec["min_targets"]:
+        """Hand the screen to minigame *key*."""
+        spec = self._spec(key)
+        targets = self._takers(chosen_pets(), key)
+        why = self._playable(key, targets)
+        if why:
             runtime_globals.game_sound.play("cancel")
-            return
-        if spec["cls"] is None:
-            runtime_globals.game_sound.play("cancel")
-            runtime_globals.game_console.log(f"[SceneTraining] {spec['name']} is not playable yet.")
-            return
-        runtime_globals.game_sound.play("menu")
-        self.hide_menu_buttons()
+            self.set_description(why)
+            return False
+        self.mode_key = key
         self.phase = spec.get("phase", key)
-        self.mode = spec["cls"](self.ui_manager)
+        self._hide_menu()
+        self.mode = self.make_mode(key, spec)
         # The play's cost, where the module charges training as a battle
         self.mode.pay_training_costs()
-        self.create_training_exit_button()  # Create exit button for training phase
+        self._create_training_exit_button()
         runtime_globals.game_console.log(f"Starting {spec['name']} Training.")
         for pet in targets:
             pet.check_disturbed_sleep()
         # Entering a training moves the Godzilla devices' encounter rotation on.
         from utils.event_utils import advance_rotation
         advance_rotation(targets)
+        return True
 
-    def on_exit_training(self):
-        """Handle EXIT button press."""
-        if self.mode:
-            if getattr(self.mode, "phase", None) == "alert":
-                return
-            runtime_globals.game_sound.play("cancel")
-            self.mode.handle_event(("B", None))
-        else:
-            runtime_globals.game_sound.play("cancel")
-            self._save_training_focus()
-            change_scene("game")
+    def make_mode(self, key, spec):
+        """The minigame *key* plays (the tutorial's Dummy is its own)."""
+        return spec["cls"](self.ui_manager)
 
-    def on_training_exit(self):
-        """Handle training exit button press - send B key to current training mode."""
-        if self.mode:
-            if getattr(self.mode, "phase", None) == "alert":
-                return
-            self.mode.handle_event(("B", None))
+    def _hide_menu(self):
+        """The menu out of the way of a minigame (and of the focus)."""
+        self._hidden = [(c, c.focusable) for c in self.ui_manager.components if c.visible]
+        for component, _focusable in self._hidden:
+            component.visible = False
+            component.focusable = False
 
-    def create_training_exit_button(self):
-        """Create the exit button for training phases using screen coordinates."""
-        if not self.training_exit_button:
-            # Calculate screen position (top right corner with margin)
-            button_size = 30  # 30x30 at 1x scale
-            margin = 10
+    def _show_menu(self):
+        for component, focusable in self._hidden:
+            component.visible = True
+            component.focusable = focusable
+        self._hidden = []
+        self.ui_manager.master_ui_dirty = True
+        if self.grid:
+            self.ui_manager.set_focused_component(self.grid)
+        if self.strip:
+            self.strip.refresh()
 
-            # Position at top right corner of screen
-            screen_x = 10 + margin
-            screen_y = margin
+    def _training_done(self):
+        """A minigame was left (B, the exit button): back to the menu."""
+        self.mode = None
+        self.phase = "menu"
+        self._remove_training_exit_button()
+        self._show_menu()
 
-            self.training_exit_button = Button(
-                0, 0, button_size, button_size,  # Base size, position will be set via screen coords
-                "", self.on_training_exit,
-                decorators=["ExitButton_Green"],
-                shadow_mode="full"
-            )
+    def _check_finished(self):
+        """A minigame that finished leaves for the main screen by itself
+        (Training.leave_training changes the scene). With LOOP, and when the
+        same minigame can start again, the scene stays and starts it again:
+        the change is taken back before the game makes it."""
+        mode = self.mode
+        if mode is None or not getattr(mode, "_left", False):
+            return False
+        key = self.mode_key
+        if not (type(self)._loop and key and runtime_globals.game_state_update
+                and runtime_globals.game_state == "game"):
+            return False
+        self.mode = None
+        self.phase = "menu"
+        self._remove_training_exit_button()
+        self._show_menu()
+        if self._playable(key) is not None:
+            return False                    # cannot go again: on to the main screen
+        runtime_globals.game_state_update = False
+        runtime_globals.game_state = self._state
+        runtime_globals.game_console.log(f"[SceneTraining] LOOP: {key} again")
+        return self.start_training(key)
 
-            # Enable screen coordinates and set position
-            self.training_exit_button.use_screen_coordinates = True
-            self.ui_manager.add_component(self.training_exit_button)
-
-            # Set screen position after adding to manager (so scaling is applied)
-            self.training_exit_button.set_screen_coordinates(True, screen_x, screen_y)
-            self.training_exit_button.focusable = True
-
-    def remove_training_exit_button(self):
-        """Remove the training exit button."""
+    def _create_training_exit_button(self):
+        """A minigame's EXIT (B, Training.cancel): the frame's EXIT button, in
+        the screen's top-right corner as the frame has it in the UI's square
+        (a minigame fills the whole screen; owner, 2026-11-07). Shown in every
+        input mode, pressed when B is."""
         if self.training_exit_button:
-            # Remove from UI manager components list and focusable list
-            if self.training_exit_button in self.ui_manager.components:
-                self.ui_manager.components.remove(self.training_exit_button)
-            if self.training_exit_button in self.ui_manager.focusable_components:
-                self.ui_manager.focusable_components.remove(self.training_exit_button)
+            return
+        button = HeaderButton(0, 0, "exit", self._on_training_exit)
+        self.ui_manager.add_component(button)
+        scale = self.ui_manager.ui_scale
+        # Placed on the screen by hand: set_screen_coordinates would drop the
+        # 1x size the frame button is drawn from.
+        button.use_screen_coordinates = True
+        button.rect.topleft = (runtime_globals.SCREEN_WIDTH - (self.EDGE_MARGIN + HeaderButton.WIDTH) * scale, 0)
+        self.training_exit_button = button
+
+    def _press_exit(self):
+        """B shows on the EXIT button as a press."""
+        button = self.training_exit_button
+        if button:
+            button.show_press()
+            button.needs_redraw = True
+
+    def _remove_training_exit_button(self):
+        button = self.training_exit_button
+        if button:
+            # Through the manager, which keeps its focus index in range
+            # (removed from its lists directly, the menu's focus could crash)
+            self.ui_manager.remove_component(button)
             self.training_exit_button = None
 
-    def update(self):
-        if self.phase == "menu":
-            # The input mode can change at any time; the arrows follow it.
-            self._update_page_arrows()
-            # Update UI manager for menu phase
-            self.ui_manager.update()
-            # Update pet selector with current targets (the Bonus list's are
-            # its iC Digimon)
-            if self.pet_selector:
-                self._sync_pet_selector()
-            # A pet that can no longer train (asleep, sick...) takes BONUS
-            # with it.
-            if self.bonus_button:
-                self._update_bonus_button()
-
-        elif self.mode:
-            self.mode.update()
-
-            # Update the training exit button if it exists
-            if self.training_exit_button:
-                self.training_exit_button.update()
-
-            # Check if training mode completed and return to menu
-            if hasattr(self.mode, 'phase') and self.mode.phase == "exit":
-                self.phase = "menu"
-                self.mode = None
-                self.remove_training_exit_button()
-                self.show_menu_buttons()
-
-    def draw(self, surface: pygame.Surface):
-        # Always draw the window background first (all states)
-        self.window_background.draw(surface)
-
-        # Draw the GREEN border on top
-        surface.blit(self.static_border_surface, self.static_border_pos)
-
-        if self.phase == "menu":
-            # Draw UI components on top
-            self.ui_manager.draw(surface)
-
-        elif self.mode:
-            # Use legacy system for training phases
-            self.mode.draw(surface)
-
-            # Draw training exit button AFTER training mode so it appears on top
-            # Only draw it during phases where we want it visible (not alert/impact which cover full screen)
-            if (self.training_exit_button and
-                (runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE or runtime_globals.INPUT_MODE == runtime_globals.TOUCH_MODE) and
-                self.mode.phase not in ["alert", "impact", "result", "currency"]):
-                self.training_exit_button.draw(surface)
+    def _on_training_exit(self):
+        """The minigame's EXIT: B (Training.cancel)."""
+        if self.mode:
+            self.mode.cancel()
+            self._check_finished()
 
     def plays_own_input_sounds(self):
         """A running minigame reads presses as play (dispatch_input leaves it be)."""
-        return self.phase != "menu" and self.mode is not None
+        return self.mode is not None
 
-    def handle_event(self, event):
-        if self.phase == "menu":
-            self.handle_menu_input(event)
-        elif self.mode:
-            # READY is non-skippable: do not let exit controls, buffered
-            # minigame actions, or hidden UI components consume alert input.
-            if getattr(self.mode, "phase", None) == "alert":
+    # ------------------------------------------------------------ loop
+    def update(self):
+        if self.mode:
+            self.mode.update()
+            if self.training_exit_button:
+                self.training_exit_button.update()
+            # The global press moves on (drawn by draw below)
+            from ui import press
+            press.update(self.ui_manager)
+            if self._check_finished():
                 return
-            # The currency screen after any minigame's result: a button
-            # moves on, whatever the minigame does with its own input.
-            if getattr(self.mode, "phase", None) == "currency":
-                if event[0] in ("A", "B", "START", "LCLICK"):
-                    self.mode.finish_training()
-                return
-
-            # Only route click events to the UIManager when the click actually lands
-            # on the exit button's rect.  Routing all events (including A keypresses
-            # and off-target clicks) would let the focused exit button steal inputs
-            # that should go to the active training minigame.
-            if self.training_exit_button and (runtime_globals.INPUT_MODE == runtime_globals.MOUSE_MODE or runtime_globals.INPUT_MODE == runtime_globals.TOUCH_MODE):
-                event_type, event_data = event
-                if event_type == "LCLICK" and event_data and "pos" in event_data:
-                    if self.training_exit_button.rect.collidepoint(event_data["pos"]):
-                        if self.ui_manager.handle_event(event):
-                            return  # Exit button consumed the click
-
-            # Pass event to training mode
-            self.mode.handle_event(event)
-
-    def _save_training_focus(self):
-        """Remember the focused minigame, if one is focused, for the next visit."""
-        key = self._focused_mode_key()
-        if key:
-            self._remember_focus(key)
-
-    def handle_menu_input(self, event):
-        event_type, event_data = event
-
-        # Pressing past the edge of the grid turns the page; this has to come
-        # before the UI manager, which would move the focus instead.
-        if event_type in ("LEFT", "RIGHT") and self._page_at_edge(event_type):
+            if self.mode and getattr(self.mode, "phase", None) == "exit":
+                self._training_done()
             return
+        if self.strip:
+            self.strip.update()
+        super().update()
 
-        # Handle pygame events through UI manager first
-        if self.ui_manager.handle_event(event):
+    def draw(self, surface: pygame.Surface):
+        if self.mode:
+            surface.fill((0, 0, 0))
+            self.window_background.draw(surface)
+            self.mode.draw(surface)
+            if self.training_exit_button and self.mode.phase not in ("alert", "exit"):
+                self.training_exit_button.draw(surface)
+            # The global press over the minigame's frame (ui.press: EXIT,
+            # Poop Dodge's arrow plates); the UI manager's own draw, which
+            # paints it in a menu, does not run while a minigame plays
+            from ui import press
+            press.draw(self.ui_manager, surface)
             return
+        super().draw(surface)
 
-        # The wheel turns pages: up for the previous one, down for the next.
-        if event_type == "SCROLL" and event_data and self._paging_enabled():
-            self.change_page(-1 if event_data.get("direction") == "UP" else 1)
-            return
+    def handle_event(self, event) -> bool:
+        if self.mode:
+            phase = getattr(self.mode, "phase", None)
+            if phase == "alert":
+                return True             # READY is not skippable
+            pointer = runtime_globals.INPUT_MODE in (runtime_globals.MOUSE_MODE, runtime_globals.TOUCH_MODE)
+            event_type, data = event
+            if event_type == "DRAG_END" and data and "pos" in data:
+                # A tap whose finger slid past the input manager's few pixels
+                # before it lifted arrives as a drag's end. A minigame drags
+                # nothing: it is the tap the player made, where it lifted
+                # (2026-12-21: the mashing games lost every such tap, about
+                # half a quick finger's; tests/game/training/
+                # test_minigame_input_modes.py)
+                event = ("LCLICK", {"pos": data["pos"]})
+                event_type, data = event
+            if (self.training_exit_button and pointer and event_type == "LCLICK" and data
+                    and "pos" in data and self.training_exit_button.rect.collidepoint(data["pos"])):
+                self._press_exit()
+                self._on_training_exit()
+                return True
+            # A plays, B cancels, nothing else reaches the minigame or the
+            # menu under it (Training.handle_input)
+            if event_type == self.mode.CANCEL:
+                self._press_exit()
+            self.mode.handle_input(event)
+            self._check_finished()
+            return True
+        if event[0] == "SELECT" and self.strip:
+            self.strip.switch_mode()
+            return True
+        if event[0] in ("L", "R") and self.grid:
+            # The shoulder buttons turn the page from anywhere.
+            if not self.grid.turn_page(-1 if event[0] == "L" else 1):
+                runtime_globals.game_sound.play("cancel")
+            return True
+        return super().handle_event(event)
 
-        # Handle string action events (from input manager)
-        if event_type == "B":
+    def on_exit(self):
+        """EXIT: back to the Battle scene's Specials when it opened this
+        scene, else to the main screen."""
+        if self.bonus_return:
             runtime_globals.game_sound.play("cancel")
-            if self.view == "bonus":
-                self.leave_bonus()
-                return
-            self._save_training_focus()
-            change_scene("game")
+            runtime_globals.scene_battle_initial_view = self.bonus_return
+            self.leave("battle")
             return
+        super().on_exit()
+
+    def on_leave(self):
+        card = self.grid.current() if self.grid else None
+        if card is not None and card.key != "random":
+            runtime_globals.training_focus = card.key

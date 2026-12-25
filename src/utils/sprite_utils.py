@@ -18,6 +18,8 @@ import io
 from typing import Dict, List, Optional, Tuple
 from core import runtime_globals, game_globals
 from utils.asset_utils import image_load, resolve_path
+from utils import pet_formats
+from utils.module_names import all_digimon_names
 
 
 def _frame_key(filename: str):
@@ -108,34 +110,117 @@ def get_sprite_name(pet_name: str, name_format: str = "$_dmc") -> str:
 
 
 def snap_pet_sprite_size(target: int, allow_up: bool = False) -> int:
-    """Snap a desired pet-sprite size to the pixel-perfect ladder.
+    """Snap a desired pet-sprite size to the pixel-perfect ladder: the
+    multiples of 16 (owner, 2026-11-11: "we should only allow multiples of
+    16").
 
-    Pet art is authored at 48x48. Integer multiples (48, 96, 144, ...) keep
-    every source pixel an exact k x k block for ANY sprite; below 1x only the
-    66% (32) and 33% (16) reductions keep the 3x3 art blocks uniform. Any
-    other size smears the pixel grid, so every place that scales a pet/enemy
-    sprite must pick its size through this function.
+    Dot and Color art is 16x16 drawn in blocks, so at 16, 32, 48, 64, 80,
+    96... every art pixel is an exact k x k block. HD art has no such grid:
+    it is drawn at the nearest proportional size instead
+    (scale_sprite_pixel_perfect). Any other size smears the blocks, so every
+    place that scales a pet/enemy sprite must pick its size through this
+    function. (Until then only 16, 32 and the multiples of 48 were allowed.)
 
     By default returns the largest allowed size <= target so sprites never
     overflow their layout slot (floors at 16). With allow_up=True returns the
-    nearest allowed size, rounding ties up — for elements allowed to exceed
-    their nominal box, like the boss sprite.
+    nearest allowed size, rounding ties up.
     """
     target = int(target)
-    if target < 48:
-        candidates = [16, 32, 48]
-    else:
-        floor_48 = (target // 48) * 48
-        candidates = [floor_48, floor_48 + 48]
-    below = [c for c in candidates if c <= target]
-    down = max(below) if below else 16
-    if not allow_up:
+    down = max(16, (target // 16) * 16)
+    if not allow_up or down >= target:
         return down
-    above = [c for c in candidates if c >= target]
-    if not above:
-        return down
-    up = min(above)
+    up = down + 16
     return up if (up - target) <= (target - down) else down
+
+
+#: A Vital Bracelet card's frame (utils.vb_format), in its own dots. Its art
+#: is as fine as the 240 px screen: any scale but a whole one blurs it or makes
+#: uneven dots (owner, 2026-12-22: "they dont look crisp"), so a card set is
+#: drawn at a whole multiple only, every card's at the same one, in a frame
+#: that may stand higher and wider than the slot (slot_pos places it).
+CARD_FRAME = (64, 56)
+#: A card's portrait: never resized by the loader (battle.card_cut_in draws it)
+CARD_SPLASH = (80, 160)
+#: Below this slot (party of six on, at 240 px) the whole frame cannot be
+#: shown whole: the art is made to fit, smoothly
+CARD_MIN_SLOT = 40
+
+
+def card_multiple(slot_h: int) -> int:
+    """The whole multiple a card's art is drawn at in a slot *slot_h* px
+    high: the nearest in proportion, 1 at least (240 px screen: 1 in 48 and
+    64, 2 in a lone Digimon's 80); 0 in a slot too small for any."""
+    if slot_h < CARD_MIN_SLOT:
+        return 0
+    k = max(1, int(slot_h // CARD_FRAME[1]))
+    return k + 1 if slot_h * slot_h > k * (k + 1) * CARD_FRAME[1] ** 2 else k
+
+
+def is_card_frame(sprite: pygame.Surface) -> bool:
+    """Whether *sprite* is a card's frame, at any whole multiple."""
+    w, h = sprite.get_size()
+    return h % CARD_FRAME[1] == 0 and h > 0 and w * CARD_FRAME[1] == h * CARD_FRAME[0]
+
+
+def card_at(sprite: pygame.Surface, slot_h: int) -> pygame.Surface:
+    """A card's frame (at any whole multiple) redrawn for a slot *slot_h* px
+    high, which card_multiple must allow."""
+    k = card_multiple(slot_h)
+    size = (CARD_FRAME[0] * k, CARD_FRAME[1] * k)
+    if sprite.get_size() == size:
+        return sprite
+    if sprite.get_size() != CARD_FRAME:
+        sprite = pygame.transform.scale(sprite, CARD_FRAME)     # its own dots again
+    return sprite if k == 1 else pygame.transform.scale(sprite, size)
+
+
+def slot_pos(sprite: pygame.Surface, pos: tuple, slot: tuple) -> tuple:
+    """Where to blit a pet's *sprite* so that it stands in the *slot*
+    (width, height) whose top-left corner is *pos*: a card's frame centred,
+    its feet on the slot's floor; anything else at *pos*, as always."""
+    if sprite is None or not is_card_frame(sprite):
+        return pos
+    return pos[0] + (slot[0] - sprite.get_width()) // 2, pos[1] + slot[1] - sprite.get_height()
+
+
+def pet_in_square(sprite: pygame.Surface, size: int) -> pygame.Surface:
+    """*sprite* as a *size* x *size* picture, for a minigame that draws
+    squares: a card's drawing without its empty margins, standing in the
+    middle, in whole dots where it fits; other art as it was (resized)."""
+    if not is_card_frame(sprite):
+        return pygame.transform.scale(sprite, (size, size))
+    art = pygame.transform.scale(sprite, CARD_FRAME)
+    art = art.subsurface(art.get_bounding_rect(1)) if art.get_bounding_rect(1).w else art
+    w, h = art.get_size()
+    k = size / max(w, h)
+    if k >= 1:
+        art = pygame.transform.scale(art, (w * int(k), h * int(k)))
+    else:
+        art = pygame.transform.smoothscale(art.convert_alpha(), (max(1, int(w * k)), max(1, int(h * k))))
+    out = pygame.Surface((size, size), pygame.SRCALPHA)
+    out.blit(art, ((size - art.get_width()) // 2, size - art.get_height()))
+    return out
+
+
+def resize_pet_frame(sprite: pygame.Surface, size: int) -> pygame.Surface:
+    """A loaded pet frame as a *size* x *size* picture.
+
+    The party's frames are loaded at the party's size (32 px for five or
+    more), and a scene may draw fewer of them bigger (a training with four
+    of six). Enlarging a 32 px frame to 48 directly makes uneven blocks, so
+    it goes back to its own pixel grid first (16 px for Dot and Color art).
+    A card's frame comes back at its whole multiple, larger than the square
+    (slot_pos places it).
+    """
+    if is_card_frame(sprite) and card_multiple(size):
+        return card_at(sprite, size)
+    w, h = sprite.get_size()
+    if (w, h) == (size, size):
+        return sprite
+    if w < size or h < size:
+        from ui import pixel_art
+        sprite = pixel_art.native_pixels(sprite)
+    return pygame.transform.scale(sprite, (size, size))
 
 
 def pixel_perfect_sprite_size(native_size: tuple, slot: tuple) -> tuple:
@@ -153,7 +238,7 @@ def pixel_perfect_sprite_size(native_size: tuple, slot: tuple) -> tuple:
     blocks uniform are the exact 1/n ones, so those are used instead.
     """
     native_w, native_h = native_size
-    slot_w, slot_h = slot
+    _, slot_h = slot
     if native_w <= 0 or native_h <= 0 or slot_h <= 0:
         return native_size
 
@@ -173,7 +258,23 @@ def pixel_perfect_sprite_size(native_size: tuple, slot: tuple) -> tuple:
 
 
 def scale_sprite_pixel_perfect(sprite: pygame.Surface, slot: tuple) -> pygame.Surface:
-    """Scale a pet/enemy sprite to a whole multiple of its own size."""
+    """A pet/enemy sprite at the height of *slot*, its width in proportion.
+
+    A slot on the ladder (a multiple of 16: snap_pet_sprite_size) is filled
+    exactly: Dot and Color art from its own 16 px grid, in whole blocks; HD
+    art, which has no grid, at the nearest proportional size (54x48 becomes
+    72x64 in a 64 px slot), a whole multiple above and smoothly down so no
+    pixel comes out wider than its neighbours (pygame_utils.sharp_scale).
+    Any other slot keeps the old rule: a whole multiple of the file's size.
+    """
+    slot_h = int(slot[1])
+    if is_card_frame(sprite) and card_multiple(slot_h):
+        return card_at(sprite, slot_h)
+    if slot_h > 0 and slot_h % 16 == 0:
+        if sprite.get_height() == slot_h:
+            return sprite
+        from utils.pygame_utils import sharp_scale
+        return sharp_scale(sprite, slot_h)
     target = pixel_perfect_sprite_size(sprite.get_size(), slot)
     if target == sprite.get_size():
         return sprite
@@ -204,26 +305,6 @@ def scale_sprite_proportionally(sprite: pygame.Surface, target_size: tuple) -> p
     new_height = int(original_height * scale_factor)
     
     return pygame.transform.scale(sprite, (new_width, new_height))
-
-
-def create_fallback_sprite(size: tuple) -> pygame.Surface:
-    """
-    Create a 48x48 white square sprite as fallback when no sprites are found.
-    
-    Args:
-        size: Target size tuple (width, height) - used for reference only, always creates 48x48
-        
-    Returns:
-        Pygame Surface with white square
-    """
-    fallback = pygame.Surface((48, 48), pygame.SRCALPHA)
-    fallback.fill((255, 255, 255, 255))  # White square
-    
-    # Scale to target size if needed
-    if size and size != (48, 48):
-        fallback = scale_sprite_proportionally(fallback, size)
-    
-    return fallback
 
 
 def load_sprites_from_directory(sprite_path: str, size: tuple = None, scale: float = 1.0,
@@ -325,6 +406,180 @@ def load_sprites_from_zip(zip_path: str, size: tuple = None, scale: float = 1.0,
     return sprites
 
 
+#: HD art draws a Digimon at its own size in the frame (a Child stands about
+#: three quarters of it, a Baby half), where Dot and Color art fill their 16 px
+#: grid from the Child up; side by side the HD ones looked too small (owner,
+#: 2026-11-24). An HD set is grown so that its standing frames (IDLE1, IDLE2)
+#: fill the frame's height, by HD_FIT_MAX at most: over the 665 HD sets that
+#: have a Color set too, the Color art stands 1.04x the HD art's height
+#: (median), 1.33x for a Child, 1.44-1.5x for a Baby; the fit is within 0.08
+#: of the Color art's height on average (0.15 before). The grown art keeps its
+#: feet on the frame's bottom and is never cut: no frame of the set (an attack
+#: or a jump that rises higher than standing) may pass the frame's top.
+HD_FIT_MAX = 1.5
+#: Alpha from which a pixel counts as drawn (the art's soft edges are lighter)
+_INK_ALPHA = 9
+
+
+def _hd_growth(frames, native):
+    """How much the HD set *frames* (raw, the same *native* size) is grown
+    (1.0 when it already fills its frame), and the half-width its drawing
+    reaches from the frame's middle."""
+    w, h = native
+    rects = {k: f.get_bounding_rect(_INK_ALPHA) for k, f in frames.items()}
+    drawn = [r for r in rects.values() if r.height]
+    standing = [rects[k] for k in (0, 1) if k in rects and rects[k].height]
+    if not drawn or not standing:
+        return 1.0, w / 2
+    stand = max(r.bottom for r in standing) - min(r.top for r in standing)
+    top = min(r.top for r in drawn)
+    growth = min(HD_FIT_MAX, h / max(1, stand), h / max(1, h - top))
+    half = max(max(w / 2 - r.left, r.right - w / 2) for r in drawn)
+    return max(1.0, growth), half
+
+
+def _hd_grown(sprite, factor, out_size):
+    """*sprite* (raw HD art) scaled by *factor* and set in a frame of
+    *out_size*, its bottom on the frame's bottom and its middle on the
+    frame's middle (what is outside is empty canvas). A whole factor by
+    nearest neighbour; any other a whole multiple above, then smoothly down."""
+    w, h = sprite.get_size()
+    size = (max(1, int(round(w * factor))), max(1, int(round(h * factor))))
+    if abs(factor - round(factor)) < 1e-9:
+        scaled = pygame.transform.scale(sprite, size)
+    else:
+        art = sprite if sprite.get_bitsize() in (24, 32) else sprite.convert_alpha()
+        if factor > 1:
+            whole = int(factor) + 1
+            art = pygame.transform.scale(art, (w * whole, h * whole))
+        scaled = pygame.transform.smoothscale(art, size)
+    out = pygame.Surface(out_size, pygame.SRCALPHA)
+    out.blit(scaled, ((out_size[0] - size[0]) // 2, out_size[1] - size[1]))
+    return out
+
+
+def _fit_hd_set(sprites, right, size, scale, pixel_perfect):
+    """The raw HD frames of one set (*sprites*, and its right-facing *right*)
+    scaled as _scaled would, grown by _hd_growth first. Frames of another
+    size than IDLE1 (a SPECIAL picture) are scaled as before."""
+    first = sprites.get(0) or next(iter(sprites.values()), None)
+    if first is None:
+        return sprites, right
+    native = first.get_size()
+    if native == CARD_FRAME:
+        # A card's portrait stays as drawn, whatever its poses are fitted to
+        def splashes(frames):
+            return {k: f for k, f in (frames or {}).items() if f.get_size() == CARD_SPLASH}
+        kept, kept_right = splashes(sprites), splashes(right)
+        if kept or kept_right:
+            rest = None if right is None else {k: f for k, f in right.items() if k not in kept_right}
+            fitted, rest = _fit_hd_set({k: f for k, f in sprites.items() if k not in kept},
+                                       rest, size, scale, pixel_perfect)
+            if right is not None:
+                right.update(rest)
+            return {**fitted, **kept}, right
+    if native == CARD_FRAME and (not size or pixel_perfect and card_multiple(int(size[1]))):
+        # A card's: whole dots, never grown
+        def crisp(frame):
+            if frame.get_size() != native:
+                return _scaled(frame, size, scale, pixel_perfect)
+            return card_at(frame, int(size[1])) if size else _scaled(frame, None, scale, False)
+        for k in list(right or ()):
+            right[k] = crisp(right[k])
+        return {k: crisp(f) for k, f in sprites.items()}, right
+    same = {("l", k): f for k, f in sprites.items() if f.get_size() == native}
+    same.update({("r", k): f for k, f in (right or {}).items() if f.get_size() == native})
+    growth, half = _hd_growth({k[1] if k[0] == "l" else 100 + k[1]: f for k, f in same.items()}, native)
+
+    if growth <= 1.0:
+        def fit(frame):
+            return _scaled(frame, size, scale, pixel_perfect)
+    else:
+        w, h = native
+        if size:
+            base = size[1] / h
+        else:
+            base = scale
+        out_h = max(1, int(round(h * base)))
+        out_w = max(int(round(w * base)), int(-(-2 * half * base * growth // 1)))
+
+        def fit(frame):
+            if frame.get_size() != native:
+                return _scaled(frame, size, scale, pixel_perfect)
+            grown = _hd_grown(frame, base * growth, (out_w, out_h))
+            if size and not pixel_perfect:
+                return scale_sprite_proportionally(grown, size)
+            return grown
+
+    fitted = {k: fit(f) for k, f in sprites.items()}
+    if right:
+        for k in list(right):
+            right[k] = fit(right[k])
+    return fitted, right
+
+
+#: Sprite format -> its library folder, in a module or in assets
+FORMAT_FOLDERS = {"Color": "monsters", "Dot": "monsters_dot", "HD": "monsters_hidef"}
+
+
+def _set_names(sprite_type: str, sprite_name: str) -> list:
+    """[(set name, its format or None)] looked for at each place, in order:
+    in the HD library a Digimon's `_vb` set goes before its `_dmc` one
+    (utils.vb_format)."""
+    names = [(sprite_name, None)]
+    if sprite_type == "HD" and sprite_name.endswith("_dmc"):
+        stem = sprite_name[:-len("_dmc")]
+        names = [(stem + fmt.suffix, fmt) for fmt in pet_formats.hd_formats()] + names
+    return names
+
+
+def _load_set(sprite_type: str, module_path: str, sprite_name: str, size: tuple, scale: float,
+              pixel_perfect: bool = False, right: Optional[Dict[int, pygame.Surface]] = None):
+    """(frames as the set numbers them, its format): the first set found in
+    the module's folder, its zip, the shared folder, the shared zip; the
+    format is None for a set named as *sprite_name* says. ({}, None): none."""
+    folder_name = FORMAT_FOLDERS.get(sprite_type, "monsters")
+    # HD sets are loaded as drawn and fitted as a set (_fit_hd_set)
+    hd = sprite_type == "HD"
+    how = (None, 1.0, False) if hd else (size, scale, pixel_perfect)
+    names = _set_names(sprite_type, sprite_name)
+    for root, origin in ((module_path, "module"), ("assets", "assets")):
+        for name, fmt in names:
+            base = os.path.join(root, folder_name, name)
+            for load, path, kind in ((load_sprites_from_directory, base, ""),
+                                     (load_sprites_from_zip, base + ".zip", " (zip)")):
+                sprites = load(path, *how, right)
+                if not sprites:
+                    if right:
+                        right.clear()
+                    continue
+                runtime_globals.game_console.log(
+                    f"[Sprite] Loaded {len(sprites)} frames from {origin} {sprite_type}{kind}")
+                if origin == "assets" and getattr(fmt, "splash", None) is not None:
+                    # A shared card set gives other devices its poses, not the
+                    # bracelets' own special (battle.card_cut_in)
+                    for frames in (sprites, right or {}):
+                        frames.pop(fmt.splash, None)
+                if hd:
+                    sprites, _ = _fit_hd_set(sprites, right, size, scale, pixel_perfect)
+                return sprites, fmt
+    return {}, None
+
+
+def _as_dmc(fmt, sprites, right, own=None):
+    """The `_dmc` frames of a set in format *fmt*; *own* gets the whole set."""
+    full = fmt.complete(sprites)
+    if own is not None:
+        own.update(full)
+        if isinstance(own, pet_formats.OwnSet):
+            own.format = fmt
+    if right:
+        mapped = fmt.dmc_right(right)
+        right.clear()
+        right.update(mapped)
+    return fmt.dmc_view(full, sprites)
+
+
 def try_load_sprite_type(sprite_type: str, module_path: str, sprite_name: str, size: tuple, scale: float,
                          pixel_perfect: bool = False,
                          right: Optional[Dict[int, pygame.Surface]] = None) -> Dict[int, pygame.Surface]:
@@ -340,58 +595,11 @@ def try_load_sprite_type(sprite_type: str, module_path: str, sprite_name: str, s
         right: Receives the right-facing frames of the set that is used
 
     Returns:
-        Dictionary mapping frame number to sprite, or empty dict if not found
+        Dictionary mapping frame number to sprite, or empty dict if not found.
+        A `_vb` set found for a `_dmc` name comes back as its `_dmc` frames.
     """
-    # Map sprite type to folder name
-    folder_map = {
-        "Color": "monsters",
-        "Dot": "monsters_dot",
-        "HD": "monsters_hidef"
-    }
-    
-    folder_name = folder_map.get(sprite_type, "monsters")
-    
-    # Try module folder first
-    module_sprite_dir = os.path.join(module_path, folder_name, sprite_name)
-    sprites = load_sprites_from_directory(module_sprite_dir, size, scale, pixel_perfect, right)
-    if not sprites and right:
-        right.clear()
-    if sprites:
-        log_type = f"module {sprite_type}"
-        runtime_globals.game_console.log(f"[Sprite] Loaded {len(sprites)} frames from {log_type}")
-        return sprites
-    
-    # Try module zip file
-    module_sprite_zip = os.path.join(module_path, folder_name, f"{sprite_name}.zip")
-    sprites = load_sprites_from_zip(module_sprite_zip, size, scale, pixel_perfect, right)
-    if not sprites and right:
-        right.clear()
-    if sprites:
-        log_type = f"module {sprite_type}"
-        runtime_globals.game_console.log(f"[Sprite] Loaded {len(sprites)} frames from {log_type} (zip)")
-        return sprites
-    
-    # Try global assets folder
-    assets_sprite_dir = os.path.join("assets", folder_name, sprite_name)
-    sprites = load_sprites_from_directory(assets_sprite_dir, size, scale, pixel_perfect, right)
-    if not sprites and right:
-        right.clear()
-    if sprites:
-        log_type = f"assets {sprite_type}"
-        runtime_globals.game_console.log(f"[Sprite] Loaded {len(sprites)} frames from {log_type}")
-        return sprites
-    
-    # Try global assets zip file
-    assets_sprite_zip = os.path.join("assets", folder_name, f"{sprite_name}.zip")
-    sprites = load_sprites_from_zip(assets_sprite_zip, size, scale, pixel_perfect, right)
-    if not sprites and right:
-        right.clear()
-    if sprites:
-        log_type = f"assets {sprite_type}"
-        runtime_globals.game_console.log(f"[Sprite] Loaded {len(sprites)} frames from {log_type} (zip)")
-        return sprites
-    
-    return {}
+    sprites, fmt = _load_set(sprite_type, module_path, sprite_name, size, scale, pixel_perfect, right)
+    return _as_dmc(fmt, sprites, right) if fmt else sprites
 
 
 def load_pet_sprites(
@@ -474,13 +682,21 @@ def load_pet_sprites_resolved(
     primary_sprite_format: str = "Color",
     secondary_sprite_format: str = "HD",
     pixel_perfect: bool = False,
-    right: Optional[Dict[int, pygame.Surface]] = None
+    right: Optional[Dict[int, pygame.Surface]] = None,
+    own: Optional[Dict[int, pygame.Surface]] = None
 ) -> Tuple[Dict[int, pygame.Surface], Optional[str]]:
     """Like load_pet_sprites() but also reports which format was actually used.
 
     Returns (sprites, format) where format is "Color" / "Dot" / "HD", or
     (empty dict, None) when nothing was found.  The resolved format lets
     callers pick matching overlays (e.g. HD pets get the *_hd overlay icons).
+
+    A set in a format of its device's own (the DinoKun's `_kun`, a
+    Tamagotchi's `_chi`: utils.pet_formats) comes back as the `_dmc` frames
+    0-15 every scene asks for; *own*, when given, receives the whole set,
+    every one of its frames present (a pet_formats.OwnSet its format too).
+    So does a Digimon's `_vb` set, which the HD library may hold in place of
+    its `_dmc` one, whatever the module (utils.vb_format).
     """
     sprite_name = get_sprite_name(pet_name, name_format)
 
@@ -493,13 +709,26 @@ def load_pet_sprites_resolved(
 
     all_types = ["Color", "Dot", "HD"]
     load_order = _compute_sprite_load_order(primary_sprite_format, secondary_sprite_format)
+    fmt = pet_formats.of(name_format)
+    if fmt:
+        # a `_kun` set is up to 19 dots wide: always whole pixels by height, never squeezed
+        # into a square (the views that ask for 48 x 48 centre what they get)
+        pixel_perfect = True
 
-    for sprite_type in load_order:
-        if sprite_type in all_types:  # Safety check
-            sprites = try_load_sprite_type(sprite_type, module_path, sprite_name, size, scale,
-                                           pixel_perfect, right)
-            if sprites:
-                return sprites, sprite_type
+    # A module from before a rename (module_names.RENAMED_DIGIMON) still says
+    # the old name, and the shared sets are filed under the current one.
+    names = [pet_name] + [name for name in all_digimon_names(os.path.basename(os.path.normpath(module_path)), pet_name)
+                          if name != pet_name] if module_path else [pet_name]
+    for name in names:
+        for sprite_type in load_order:
+            if sprite_type in all_types:  # Safety check
+                sprites, found = _load_set(sprite_type, module_path, get_sprite_name(name, name_format),
+                                           size, scale, pixel_perfect, right)
+                if sprites:
+                    found = found or fmt
+                    if found:
+                        sprites = _as_dmc(found, sprites, right, own)
+                    return sprites, sprite_type
 
     runtime_globals.game_console.log(
         f"[Sprite] No sprites found for {pet_name} ({sprite_name}) - "

@@ -11,19 +11,15 @@ import platform
 import pygame
 import os
 import sys
-import json
 import cProfile
 import pstats
 import io
-
-import sys, os
 
 # Add src directory to Python path so internal imports (core, components, scenes, vpet) resolve
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
 from core import game_globals, runtime_globals
 from utils.document_utils import build_module_documentation
-# sys.stderr = open(os.devnull, 'w')  # Commented out to allow error stack traces
 
 from vpet import VirtualPetGame
 from core.version import VERSION
@@ -166,10 +162,10 @@ def setup_display():
 
     if fullscreen_requested:
         screen_mode = pygame.FULLSCREEN | pygame.DOUBLEBUF
-        print(f"[Display] Running in fullscreen mode")
+        print("[Display] Running in fullscreen mode")
     else:
         screen_mode = 0
-        print(f"[Display] Running in windowed mode")
+        print("[Display] Running in windowed mode")
 
     bit_depth = 32 if IS_PYGAME2 else 16
 
@@ -212,7 +208,7 @@ def setup_display():
 
 def run_game_loop():
     """Main game loop - separated for profiling"""
-    screen, screen_width, screen_height = setup_display()
+    setup_display()
     
     # Initialize game
     game = VirtualPetGame()

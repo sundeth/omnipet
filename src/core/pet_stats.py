@@ -67,6 +67,21 @@ POWER_RULE_ALIASES = {"Strength Hearts": "Strength Hearts +16"}
 #: 54, 58 and 65 (utilities/DMM/protocol.txt, battles 25-28).
 STRENGTH_BANDS_15 = ((12, 15), (8, 8), (4, 4))
 
+#: The Digimon Twin's: +4 for every full arrow of its status screen, an arrow
+#: being 4 points of the 0-15 meter, the third the last that pays (owner,
+#: 2026-11-24: "4 for 1 arrow in the stats screen and that should be
+#: considered the segments where bonus applies"; a Vegiemon fed up from empty
+#: sent 42, 46, 50, 54 and 54 again at the fourth arrow,
+#: utilities/TWIN/TWIN_RESEARCH.md). The same rule as battle.sim.twin_wire's.
+STRENGTH_BANDS_12 = ((12, 12), (8, 8), (4, 4))
+
+#: The Digimon Mini Xros Wars': no bands, +1 a point of the 0-15 meter. A
+#: Black (Twilight) SkullKnightmon sent 5 with no protein, 9 after four, 10
+#: after five, and 20 after training (the Database's XWM captures 281-284,
+#: 2026-12-10); the Mini's bands would have sent 9 at five. 20 is the top of
+#: the 5-20 dmcomm read off a Shoutmon, so the bonus stops at 15.
+STRENGTH_POINTS_MAX = 15
+
 #: Power added at full Strength Hearts, per stage, per power_bonus_rule.
 #: Taken from the Power Bonus tables in each device's manual. The Traited
 #: Egg column is the same figure again, granted independently.
@@ -138,6 +153,82 @@ def strength_hearts(strength, strength_max, hearts=4) -> int:
     return min(hearts, -(-strength * hearts // int(strength_max)))
 
 
+def heart_meter(stat, value, stomach, visible_stats, fixed_four=True, strength_max=0, meter_max=0):
+    """The hearts the status screen draws for *stat* ("hunger", "strength" or
+    "effort"): ``(value, hearts, factor)``, *factor* points filling a heart and
+    half of it a half heart, or None when the device shows no such meter.
+
+    Hunger and Strength: four hearts of 1 point on a module with
+    ``care_fixed_4_hearts``, otherwise one heart per 2 of stomach (1-4) of 2
+    points each, and none for a Digimon without a stomach; a capped Strength
+    (``strength_max``) lights its share of the cap in four hearts. Effort:
+    four hearts of 4 points. Thirst and Happiness (utils.need_meters): up to
+    four hearts sharing the meter's top, *meter_max* (default 4: a point a
+    heart). (The Status board draws the same.)
+    """
+    shown = {str(s).strip().lower() for s in visible_stats or []}
+    value = value or 0
+    if stat == "effort":
+        return (value, 4, 4) if "effort" in shown else None
+    if stat in ("thirst", "happiness"):
+        if stat not in shown:
+            return None
+        top = int(meter_max or 4)
+        hearts = max(1, min(4, top))
+        return (value, hearts, top / hearts)
+    if stat not in ("hunger", "strength") or stat not in shown:
+        return None
+    if stat == "strength" and strength_max:
+        return (strength_hearts(value, strength_max), 4, 1)
+    if (stomach or 0) <= 0:
+        return (value, 0, 1)
+    if fixed_four:
+        return (value, 4, 1)
+    return (value, max(1, min(4, int(stomach) // 2)), 2)
+
+
+def heart_fill(value, hearts, factor) -> list:
+    """Each heart of a meter as "full", "half" or "empty", the value rounded
+    up to the next half heart as the Status board does."""
+    step = factor * 0.5
+    shown = -(-value // step) * step if step > 0 else value
+    fill = []
+    for i in range(hearts):
+        part = shown / factor - i if factor else 0
+        fill.append("full" if part >= 1.0 else "half" if part >= 0.5 else "empty")
+    return fill
+
+
+#: Hearts past the last one: a stomach shown as a number (the iC, 4-15 behind
+#: four hearts) fills the hearts again, a round in a new colour (owner,
+#: 2026-11-24: "at 5 hunger, the first heart goes yellow and they fill in as
+#: yellow, at 8 all will be yellow, at 9 the first go blue and so on").
+#: A layered heart is "full+N" (N = 1, 2, ...: ui.hearts colours it)
+LAYER_MARK = "full+"
+
+
+def shows_stomach(visible_stats) -> bool:
+    """Whether a device shows its stomach as a number ("Stomach" in
+    visible_stats): its hunger may pass the hearts."""
+    return shows_stat(visible_stats, "Stomach")
+
+
+def layered_heart_fill(value, hearts, factor) -> list:
+    """heart_fill for a meter that may pass its hearts (``shows_stomach``):
+    up to the hearts it is heart_fill; past them each heart *i* is filled as
+    often as the value has gone round to it, "full" the first time, then
+    "full+1", "full+2"... Only for whole points a heart (factor 1); any
+    other meter is heart_fill's."""
+    if hearts <= 0 or factor != 1 or value <= hearts:
+        return heart_fill(value, hearts, factor)
+    v = int(value)
+    out = []
+    for i in range(hearts):
+        rounds = (v - i - 1) // hearts + 1 if v > i else 0
+        out.append("empty" if rounds <= 0 else "full" if rounds == 1 else f"{LAYER_MARK}{rounds - 1}")
+    return out
+
+
 def parse_visible_stats(raw) -> list:
     """module.json's ``visible_stats``, which is a comma list or a list."""
     if isinstance(raw, str):
@@ -164,6 +255,21 @@ def tracks_trophies(visible_stats) -> bool:
     return any(str(s).strip().lower() == "trophies" for s in visible_stats or [])
 
 
+def tracks_experience(visible_stats) -> bool:
+    """Whether a pet earns experience and levels: its module shows
+    "Experience" (owner, 2026-11-05: only the modules that use it, the
+    Digital Monster X and the Pendulum Z). A battle or a quest pays the
+    others none."""
+    return any(str(s).strip().lower() == "experience" for s in visible_stats or [])
+
+
+def shows_stat(visible_stats, name) -> bool:
+    """Whether a device shows the stat *name* ("Hunger", "Strength",
+    "Weight"...) in its module.json ``visible_stats`` (any case)."""
+    name = str(name).strip().lower()
+    return any(str(s).strip().lower() == name for s in visible_stats or [])
+
+
 def tracks_strength(visible_stats) -> bool:
     """Whether a device has a Strength (vitamin) meter at all.
 
@@ -172,6 +278,23 @@ def tracks_strength(visible_stats) -> bool:
     mistake, no drain, no death, and it must not hold back evolution.
     """
     return any(str(s).strip().lower() == "strength" for s in visible_stats or [])
+
+
+#: The units a module may write weight in (module.json ``weight_unit``):
+#: the early devices' g, the later ones' G (giga: a weight is data, not
+#: mass), the DinoKun's kg (2026-12-18) and the English Tamagotchi's oz.
+WEIGHT_UNITS = ("g", "G", "kg", "oz")
+
+
+def weight_unit(raw) -> str:
+    """A module's ``weight_unit``, "g" for none or one not in WEIGHT_UNITS."""
+    raw = str(raw or "").strip()
+    return raw if raw in WEIGHT_UNITS else "g"
+
+
+def weight_text(weight, module) -> str:
+    """*weight* in its module's unit: "12g", "12G", "26kg"."""
+    return f"{int(weight or 0)}{weight_unit(getattr(module, 'weight_unit', None))}"
 
 
 def weight_floor(min_weight, allow_below_min) -> int:
@@ -201,7 +324,7 @@ def strength_bonus_blocked(weight, hunger) -> bool:
     An overfed pet at the weight ceiling, or a starving one with no
     Hunger Hearts left, reverts to its base power however full its
     Strength meter is. From the Ver.20th manual, so it applies to the
-    `Strength Hearts` rule -- which DM20, DMRV and PEN20 all declare.
+    `Strength Hearts` rule -- which DM20, DMVR and PEN20 all declare.
     """
     return weight >= STRENGTH_BONUS_WEIGHT_CEILING or hunger <= 0
 
@@ -288,7 +411,11 @@ def power_with_bonus_rule(rule, power, *, stage, strength, stomach, hunger,
                              old "Strength Hearts" is this rule
       Strength Hearts +15    the Digimon Mini's bands: +0 / +4 / +8 / +15
                              at Strength 0-3 / 4-7 / 8-11 / 12+
-      Effort                 the hidden effort stat
+      Strength Hearts +12    the Digimon Twin's arrows: +0 / +4 / +8 / +12
+                             at Strength 0-3 / 4-7 / 8-11 / 12+
+      Strength Points +15    the Digimon Mini Xros Wars': +1 a point of
+                             Strength, to +15
+      Effort                the hidden effort stat
       Effort Tiers           the module's *effort_tiers* table
                              (``effort_power_tiers``, `effort_tier_bonus`):
                              Digimon World's training, past 16
@@ -334,6 +461,21 @@ def power_with_bonus_rule(rule, power, *, stage, strength, stomach, hunger,
             if strength >= lowest:
                 return power + bonus
         return power
+
+    if rule == "Strength Hearts +12":
+        # The Twin's: a full arrow of 4 points pays 4, three at most, on the
+        # raw 0-15 meter (care_strength_max 15). Nothing is withheld: the
+        # Twin's wire sends 0 on an empty Hunger meter (an inference,
+        # twin_wire.battle_power), which is the protocol's, not this rule's.
+        for lowest, bonus in STRENGTH_BANDS_12:
+            if strength >= lowest:
+                return power + bonus
+        return power
+
+    if rule == "Strength Points +15":
+        # The Xros Mini's: every point of the raw meter pays one
+        # (care_strength_max 15). Nothing is withheld: no source says so.
+        return power + max(0, min(STRENGTH_POINTS_MAX, int(strength or 0)))
 
     if rule == "Strength and Level":
         # The X manual ties this to a full strength meter, and gives +16

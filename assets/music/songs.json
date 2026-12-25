@@ -1,0 +1,68 @@
+{
+  "_about": "The game's songs, files <key>.ogg/.wav beside this list (ui/evolution/audio.py; built by utilities/claude/evolution/make_songs.py). hit: seconds into the file the white-out falls on (null: from the top). defaults: the song of each kind of evolution, and of a style (before the kind's), when the module names none.",
+  "defaults": {
+    "evolution": "dw3_evolution",
+    "jogress": "dw3_jogress",
+    "item": "dw2_digivolve",
+    "death": "dark_evolution",
+    "gcell": "godzilla"
+  },
+  "songs": {
+    "dw3_evolution": {
+      "title": "Evolution (Digimon World 3)",
+      "hit": null
+    },
+    "dw3_jogress": {
+      "title": "Jogress (Digimon World 3)",
+      "hit": null
+    },
+    "dw2_digivolve": {
+      "title": "Digivolve (Digimon World 2)",
+      "hit": null
+    },
+    "brave_heart": {
+      "title": "brave heart (Digimon Adventure)",
+      "hit": null
+    },
+    "break_up": {
+      "title": "Break Up! (Digimon Adventure 02)",
+      "hit": null
+    },
+    "evo": {
+      "title": "EVO (Digimon Tamers)",
+      "hit": null
+    },
+    "with_the_will": {
+      "title": "With The Will (Digimon Frontier)",
+      "hit": null
+    },
+    "believer": {
+      "title": "Believer (Digimon Savers)",
+      "hit": null
+    },
+    "xros_heart": {
+      "title": "We Are Xros Heart! (Digimon Xros Wars)",
+      "hit": null
+    },
+    "be_my_light": {
+      "title": "Be My Light (Digimon Universe: Appli Monsters)",
+      "hit": null
+    },
+    "digimon_theme": {
+      "title": "Digimon Theme (Digimon: Digital Monsters)",
+      "hit": null
+    },
+    "butterfly": {
+      "title": "Butter-Fly (Digimon Adventure)",
+      "hit": null
+    },
+    "dark_evolution": {
+      "title": "Dark Evolution (Digimon Adventure)",
+      "hit": null
+    },
+    "godzilla": {
+      "title": "Godzilla Main Theme (Godzilla, 1954)",
+      "hit": 15.76
+    }
+  }
+}

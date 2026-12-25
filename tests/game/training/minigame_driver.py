@@ -171,18 +171,25 @@ def expected_training(module, before, grade, won, phase2=False, anguirus=False):
 
 # ---------------------------------------------------------------- a run
 
+#: The training scene's classes: the old one (the tutorial's) and the
+#: reworked one the game opens (UI rework 3.0).
+TRAINING_SCENES = ("SceneTraining",)
+
+
 class MinigameRun:
     """One minigame, started from the training menu and played to its end."""
 
     def __init__(self, env, key, bonus=False):
-        from scenes.scene_training import BONUS_MODES, TRAINING_MODES
+        from training.training_modes import BONUS_MODES, TRAINING_MODES
         self.env = env
         self.key = key
         env.gg.configuration.sound_volume = 0      # READY timed on the fake clock
         self.game = env.game("training")
         env.frames(self.game, 2)
         self.scene = self.game.scene
-        if bonus:
+        if bonus and hasattr(self.scene, "show_view"):
+            # The old scene's Bonus list (the reworked one has the iC's
+            # games among its tiles).
             with quiet():
                 self.scene.show_view("bonus")
         self.spec = (BONUS_MODES if bonus else TRAINING_MODES)[key]
@@ -217,7 +224,7 @@ class MinigameRun:
         """A run for a minigame the caller starts itself on *game* (by
         tapping its button, say): the party is pictured now, and
         ``attach()`` hooks the minigame once it has started."""
-        from scenes.scene_training import BONUS_MODES, TRAINING_MODES
+        from training.training_modes import BONUS_MODES, TRAINING_MODES
         run = cls.__new__(cls)
         run.env, run.key, run.game = env, key, game
         run.scene = game.scene
@@ -254,7 +261,12 @@ class MinigameRun:
 
     def left(self):
         """Whether the scene has left the training (back to the game)."""
-        return type(self.game.scene).__name__ != "SceneTraining"
+        return type(self.game.scene).__name__ not in TRAINING_SCENES
+
+    def at_menu(self):
+        """Whether the minigame was left for the training menu (B or EXIT
+        during the play: Training.cancel)."""
+        return not self.left() and getattr(self.game.scene, "mode", None) is None
 
     def frames(self, n=1):
         self.env.frames(self.game, n)

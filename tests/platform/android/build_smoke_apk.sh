@@ -32,7 +32,26 @@ rsync -a --delete --exclude='__pycache__' --exclude='*.pyc' "$SRC/src/" "$D/src/
 rsync -a --delete "$SRC/assets/" "$D/assets/"
 rsync -a --delete "$SRC/android_src/" "$D/android_src/"
 python3 "$SRC/build/prepare_android_manifest.py" "$D/android_src"
-cp "$SRC/main_android.py" "$D/main.py"
+# The game reads modules from the app's own storage (the Shop puts them there),
+# never from the APK: the test app copies its bundled ones there first.
+cat - "$SRC/main_android.py" > "$D/main.py" <<'SEED'
+def _seed_modules():
+    import os, shutil
+    from android.storage import app_storage_path
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "modules")
+    there = os.path.join(app_storage_path(), "modules")
+    for name in os.listdir(here) if os.path.isdir(here) else ():
+        if not os.path.isdir(os.path.join(there, name)):
+            shutil.copytree(os.path.join(here, name), os.path.join(there, name))
+            print("[smoke] module", name, "copied to the app's storage")
+
+
+try:
+    _seed_modules()
+except Exception as error:
+    print("[smoke] modules not copied:", error)
+
+SEED
 rm -rf "$D/save" "$D/modules"
 mkdir -p "$D/save" "$D/modules"
 for m in "${MODULES[@]}"; do

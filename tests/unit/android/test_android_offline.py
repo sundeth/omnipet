@@ -208,6 +208,50 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(adult._rt_last_minute, 2)
         self.assertEqual(len([e for e in world.effects if e['kind'] == 'evolution']), 1)
 
+    def _apply(self, world, p, mod):
+        """apply_world on a party of *p*, its globals restored after."""
+        patches = [
+            patch.object(game_globals, 'pet_list', [p]),
+            patch.object(game_globals, 'poop_list', []),
+            patch.object(game_globals, 'android_offline', {}),
+            patch.object(runtime_globals, 'game_modules', {'Test': mod}),
+            patch.object(runtime_globals, 'away_evolutions', []),
+            patch.object(GamePet, 'load_sprite'),
+        ]
+        for key in ('unlocks', 'traited', 'gcell_fragments', 'quests', 'friend_event_pending',
+                    'event', 'event_time', 'xai', 'xai_date'):
+            patches.append(patch.object(game_globals, key, copy.deepcopy(getattr(game_globals, key))))
+        for context in patches:
+            context.start()
+            self.addCleanup(context.stop)
+        android_progress.apply_world(world, 9000.0)
+        return list(runtime_globals.away_evolutions)
+
+    def test_the_evolutions_taken_away_are_kept_in_order_for_the_alert(self):
+        # Offered before the main screen (scenes.scene_away_evolutions).
+        forms = {'Baby': species('Baby', stage=3, time=1, evolve=[{'to': 'Adult'}]),
+                 'Adult': species('Adult', stage=4, time=1, evolve=[{'to': 'Perfect'}]),
+                 'Perfect': species('Perfect', stage=5, time=9999)}
+        mod = module(get_monster=lambda name, *_: forms.get(name), find_monster=forms.get)
+        p = pet(mod, time=1, evolve=[{'to': 'Adult'}])
+        state = snapshot([p])
+        world = OfflineWorld(state, {'Test': mod}).advance(state['at'] + 600)
+        self.assertEqual(world.pet_list[0].name, 'Perfect')
+        away = self._apply(world, p, mod)
+        self.assertEqual([(r['kind'], r['from'], r['to'], r['to_stage']) for r in away],
+                         [('evolution', 'Baby', 'Adult', 4), ('evolution', 'Adult', 'Perfect', 5)])
+        self.assertEqual(p.name, 'Perfect')
+
+    def test_a_hatching_while_away_is_not_offered(self):
+        forms = {'Egg': species('Egg', stage=0, time=1, evolve=[{'to': 'Baby'}]),
+                 'Baby': species('Baby', stage=1, time=9999)}
+        mod = module(get_monster=lambda name, *_: forms.get(name), find_monster=forms.get)
+        p = pet(mod, name='Egg', stage=0, time=1, evolve=[{'to': 'Baby'}])
+        state = snapshot([p])
+        world = OfflineWorld(state, {'Test': mod}).advance(state['at'] + 600)
+        self.assertEqual(world.pet_list[0].name, 'Baby')
+        self.assertEqual(self._apply(world, p, mod), [])
+
     def test_poop_countdown_runs_through_evolution_offline(self):
         target = species('Adult', stage=4, time=9999, poop_timer=120)
         mod = module(get_monster=lambda *_: target)
@@ -266,12 +310,16 @@ class OfflineTests(unittest.TestCase):
 
     def test_99g_sleep_and_reliability_module_variations(self):
         for decay in (True, False):
-            mod = module(care_needs_decay_while_sleeping=decay,
-                         reliability_hourly=-1)
+            # A call longer than the hour: the pet stays awake in its
+            # bedtime (an unanswered call ends in sleep, 2026-11-20).
+            mod = module(care_needs_decay_while_sleeping=decay, visible_stats=["Hunger", "Strength"],
+                         reliability_hourly=-1, sleep_care_mistake_timer=120)
             p = pet(mod, sleeps='21:00', wakes='07:00', reliability=10)
             state = snapshot([p], at=datetime(2026, 9, 12, 22).timestamp())
             world = OfflineWorld(state, {'Test': mod}).advance(state['at'] + 3600)
-            self.assertEqual(world.pet_list[0].hunger, 0 if decay else 4)
+            # Strength alone drains overnight: the Twin's Hunger stops.
+            self.assertEqual(world.pet_list[0].strength, 0 if decay else 4)
+            self.assertEqual(world.pet_list[0].hunger, 4)
             self.assertEqual(world.pet_list[0].reliability, 9)
 
     def test_seven_day_forecast_has_no_catchup_limit(self):

@@ -6,30 +6,38 @@ module fixes". Loads the built editor assembly and calls what the Generate
 Documentation button calls (HTMLGenerator.GenerateDocumentation, then
 DeviceGenerator.GenerateDevicesPage), without the dialogs.
 
-The editor writes modules/<MODULE>/documentation/; a module may not keep it
-(owner, 2026-10-24; MOD-18), so each module's pages then move to
-utilities/<MODULE>/documentation/ with their links pointed back into the
-module (utilities/claude/relocate_module_docs.py). Each existing
-utilities/<MODULE>/documentation/ is first copied to
-<BackupRoot>/<MODULE>_<yyyyMMdd_HHmmss>/ (dated, never overwritten).
+The pages stay where the editor writes them, modules/<MODULE>/documentation/,
+and are published with the module (owner, 2026-11-24; MOD-18 accepts exactly
+them). The folder there is first moved to
+<BackupRoot>/<MODULE>/documentation.bak-<yyyyMMdd_HHmmss>/, so nothing of an
+older run stays (a renamed Digimon's picture); it is moved back when the
+module fails to generate.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/editor_docs.ps1 [-Modules DMC,IC] [-Exe path]
+    powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/editor_docs.ps1                    # every module of the release
+    powershell -NoProfile -ExecutionPolicy Bypass -File tests/release/editor_docs.ps1 -Modules DMC,IC   # these
+
+Without -Modules: module_audit.NEXT_RELEASE_MODULES. -Exe, -ModulesRoot and
+-BackupRoot (default utilities/backups/modules) point it elsewhere.
 
 Exit 1 when any module fails to generate.
 #>
 param(
-    [string[]]$Modules = @("D-3","DM20","DMC","DMGZ","DMH","DMM","DMOG","DMRV","DMX","DMXW",
-                           "DW1","IC","PEN20","PENC","PENGZ","PENOG","PENZ","VB","VBE","VH"),
+    [string[]]$Modules = @(),
     [string]$Exe = "E:\Omnipet Module Editor\OmnipetModuleEditor\bin\Release\OmnipetModuleEditor.exe",
     [string]$ModulesRoot = "",
     [string]$BackupRoot = ""
 )
 $ErrorActionPreference = "Stop"
+if (-not $Modules) {
+    # The release's modules, from their one list (module_audit.NEXT_RELEASE_MODULES)
+    $Modules = @(& python -B -c "import sys; sys.path.insert(0, r'$PSScriptRoot'); import module_audit; print(','.join(module_audit.NEXT_RELEASE_MODULES))")
+    if ($LASTEXITCODE -ne 0 -or -not $Modules) { Write-Error "Could not read module_audit.NEXT_RELEASE_MODULES" }
+}
 # -File passes "DMC,IC" as one string
 $Modules = @($Modules | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $ModulesRoot) { $ModulesRoot = Join-Path $root "modules" }
-if (-not $BackupRoot) { $BackupRoot = Join-Path $root "utilities\claude\backups\documentation" }
+if (-not $BackupRoot) { $BackupRoot = Join-Path $root "utilities\backups\modules" }
 if (-not (Test-Path $Exe)) { Write-Error "Editor build not found: $Exe (build it with MSBuild first)" }
 
 # The .exe.config binding redirects do not apply inside PowerShell: resolve
@@ -54,31 +62,37 @@ $devices = $deviceType.GetMethod("GenerateDevicesPage", $static, $null, [type[]]
 
 # The generators read and write relative to the working directory in places.
 $failed = 0
-$relocate = Join-Path $root "utilities\claude\relocate_module_docs.py"
 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
 foreach ($m in $Modules) {
     $dir = Join-Path $ModulesRoot $m
     $docDir = Join-Path $dir "documentation"
-    $keptDir = Join-Path $root "utilities\$m\documentation"
-    if (-not (Test-Path (Join-Path $dir "module.json"))) { "{0,-6} no module.json" -f $m; $failed++; continue }
-    if (Test-Path $keptDir) {
-        $dest = Join-Path $BackupRoot "${m}_$stamp"
-        if (Test-Path $dest) { "{0,-6} backup {1} exists" -f $m, $dest; $failed++; continue }
+    if (-not (Test-Path (Join-Path $dir "module.json"))) { "{0,-7} no module.json" -f $m; $failed++; continue }
+    $dest = $null
+    if (Test-Path $docDir) {
+        $dest = Join-Path $BackupRoot "$m\documentation.bak-$stamp"
+        if (Test-Path $dest) { "{0,-7} backup {1} exists" -f $m, $dest; $failed++; continue }
         New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
-        Copy-Item -Recurse $keptDir $dest
+        Move-Item -LiteralPath $docDir -Destination $dest
     }
     $prev = [Environment]::CurrentDirectory
     try {
         [Environment]::CurrentDirectory = $dir
         [void]$generate.Invoke($null, @([string]$dir))
         [void]$devices.Invoke($null, @([string]$docDir, [string]$dir))
-        $pages = @(Get-ChildItem -Recurse -File $docDir -Filter *.html).Count
-        & python -B $relocate $m --write | Out-Null
-        if ($LASTEXITCODE -ne 0 -or (Test-Path $docDir)) { throw "moving the pages to utilities\$m\documentation failed" }
-        "{0,-6} ok, {1} pages (utilities\{0}\documentation)" -f $m, $pages
+        # A module.json the editor cannot read gives pages of an "Unknown Module"
+        if ([IO.File]::ReadAllText((Join-Path $docDir "index.html")).Contains("Unknown Module")) { throw "module.json could not be read" }
+        $pages = @(Get-ChildItem -File $docDir -Filter *.html).Count
+        $pictures = @(Get-ChildItem -File (Join-Path $docDir "assets") -Filter *.png).Count
+        "{0,-7} ok, {1} pages, {2} pictures" -f $m, $pages, $pictures
     } catch {
-        "{0,-6} FAILED: {1}" -f $m, $_.Exception.GetBaseException().Message
+        "{0,-7} FAILED: {1}" -f $m, $_.Exception.GetBaseException().Message
         $failed++
+        if ($dest) {
+            [Environment]::CurrentDirectory = $prev
+            if (Test-Path $docDir) { Remove-Item -Recurse -Force -LiteralPath $docDir }
+            Move-Item -LiteralPath $dest -Destination $docDir
+            "{0,-7} the documentation it had is back" -f $m
+        }
     } finally {
         [Environment]::CurrentDirectory = $prev
     }

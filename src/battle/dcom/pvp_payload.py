@@ -184,6 +184,9 @@ def build(my_pet, opponent, battle_result, battle_format, simulator,
         "is_oem_mode": is_oem_pet(my_pet, battle_format),
         "battle_format": battle_format,
         "opponent_device_version": getattr(simulator, "opponent_device_version", None),
+        # The other device's own line when it is not the battle's (a Twin's
+        # D-VICE link on the IC line: "TWIN"), for the connection's events.
+        "connection_format": getattr(simulator, "connection_format", None),
         # The toy normally opens the exchange, so it normally strikes
         # first -- but the player can open it instead, and then the order
         # follows. The caller says which.

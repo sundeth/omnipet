@@ -32,8 +32,9 @@ from unittest import mock
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "support"))
 MODULES = os.path.join(REPO_ROOT, "modules")
+from paths import POC_MODULES  # noqa: E402
 #: Being built by another session; nothing here asserts its data.
-SKIP_MODULES = {"DW1"}
+SKIP_MODULES = {"DW1"} | POC_MODULES
 
 
 def module_names():
@@ -252,14 +253,27 @@ class TrainingRewardTests(unittest.TestCase):
 
     # ------------------------------------------------------------ who trains
     def test_the_need_selection_never_breaks_choosing_who_trains(self):
-        """SEL-NEED (the inventory's second strategy) still lists a pet below
-        16 effort, and leaves out one with nothing left to gain."""
+        """NEED (the strip's ONLY) lists a pet with an empty Strength heart and
+        leaves out one whose hearts are full, whatever its effort (owner,
+        2026-11-07: training's need is empty hearts or Reliability below its
+        maximum)."""
         from utils.pet_utils import get_training_targets
-        pet = self.fresh("DMC", effort=3, strength=4)
+        pet = self.fresh("DMC", effort=16, strength=2)
         with self.need_selection(pet):
             self.assertEqual(get_training_targets(), [pet])
-            pet.effort, pet.strength = 16, 4
+            pet.effort, pet.strength = 3, 4
             self.assertEqual(get_training_targets(), [])
+
+    def test_the_need_selection_reads_reliability_where_strength_is_not_shown(self):
+        """The iC shows no Strength: NEED reads its Reliability, below the
+        maximum (constants.RELIABILITY_MAX) to need training."""
+        from core import constants
+        from utils.pet_utils import needs_training
+        pet = self.fresh("IC")
+        pet.reliability = constants.RELIABILITY_MAX - 1
+        self.assertTrue(needs_training(pet))
+        pet.reliability = constants.RELIABILITY_MAX
+        self.assertFalse(needs_training(pet))
 
     def need_selection(self, pet):
         """SEL-NEED on, *pet* the whole party and selected, awake."""
@@ -267,7 +281,7 @@ class TrainingRewardTests(unittest.TestCase):
         from models.game_pet import GamePet
         stack = contextlib.ExitStack()
         stack.enter_context(mock.patch.object(GamePet, "should_sleep", return_value=False))
-        stack.enter_context(mock.patch.object(self.env.rg, "strategy_index", 1))
+        stack.enter_context(mock.patch.dict(self.env.rg.strategy_by_scene, {"training": 1}))
         stack.enter_context(mock.patch.object(self.env.gg, "pet_list", [pet]))
         stack.enter_context(mock.patch.object(self.env.rg, "selected_pets", [pet]))
         return stack

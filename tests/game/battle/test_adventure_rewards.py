@@ -119,9 +119,12 @@ class AdventureRewards(unittest.TestCase):
                       for c in (getattr(module, "currencies", None) or [])}
         unlocked = {u.get("name") for u in getattr(module, "unlocks", None) or []
                     if u.get("type") == "adventure" and is_unlocked(module_name, "adventure", u.get("name"))}
+        from utils import journey_progress
+        journey = module.default_journey()
+        area, round_num = journey_progress.position(journey) if journey else (1, 1)
         return {"battles": getattr(pet, "battles", None), "win": getattr(pet, "win", None),
                 "dp": pet.dp, "hunger": pet.hunger, "sick": pet.sick, "injury": pet.injury,
-                "area": gg.battle_area.get(module_name, 1), "round": gg.battle_round.get(module_name, 1),
+                "area": area, "round": round_num,
                 "victories": gg.total_victories.get(module_name, 0),
                 "inventory": dict(gg.inventory), "currencies": currencies, "unlocked": unlocked}
 
@@ -142,78 +145,85 @@ class AdventureRewards(unittest.TestCase):
         else:
             self.assertEqual((after["dp"], after["hunger"]), (before["dp"], before["hunger"]))
 
-    def assert_prize(self, snapshot, roll, before, after):
-        """The prize a won round pays, read off the round's own enemies."""
-        enemies = [e for e in snapshot["enemies"] if e is not None]
-        items = [e for e in enemies if getattr(e, "prize", None)]
-        packs = [e for e in enemies if getattr(e, "prize_card_pack", None)]
-        if len(items) + len(packs) > 1:
-            return      # one prize is drawn at random among several: no fixed expectation
-        for enemy in items + packs:
-            chance = getattr(enemy, "prize_chance", None)
-            chance = 100 if chance is None else chance
-            drops = roll * 100 < chance
-            if enemy in packs:
-                self.assertEqual(bool(snapshot["prize_pack"]), drops,
-                                 f"card pack at {chance}% with a roll of {roll}")
-                continue
-            prize = snapshot["prize_item"]
-            if not drops:
-                self.assertIsNone(prize, f"{enemy.prize} dropped at {chance}%")
-                self.assertEqual(after["inventory"], before["inventory"])
-                continue
-            self.assertIsNotNone(prize, f"{enemy.prize} ({chance}%) did not drop")
-            self.assertEqual(prize.name, enemy.prize)
-            self.assertEqual(after["inventory"].get(prize.id, 0), before["inventory"].get(prize.id, 0) + 1)
-        if not items:
-            self.assertIsNone(snapshot["prize_item"], "an item came from an enemy that carries none")
-            self.assertEqual(after["inventory"], before["inventory"])
+    @staticmethod
+    def round_of(module, area, round_num):
+        """The default adventure journey's round (battle.json)."""
+        return module.default_journey().round_at(area, round_num)
 
-    def assert_currency(self, snapshot, before, after, won):
-        enemies = [e for e in snapshot["enemies"] if e is not None]
+    def assert_prize(self, snapshot, roll, before, after, module_name, rnd):
+        """The prizes a won round pays: each of the round's own (battle.json
+        journeys) on its own roll, every roll here *roll*."""
+        from utils.inventory_utils import get_item_by_name
+        dropped = [p for p in rnd.prizes if roll * 100 < p.chance]
+        items = [p for p in dropped if p.type == "item"]
+        packs = [p for p in dropped if p.type == "card_pack"]
+        self.assertEqual(bool(snapshot["prize_pack"]), bool(packs),
+                         f"card packs {[p.chance for p in rnd.prizes if p.type == 'card_pack']}% "
+                         f"with a roll of {roll}")
+        if items:
+            self.assertIsNotNone(snapshot["prize_item"], f"{items[0].name} did not drop")
+            self.assertEqual(snapshot["prize_item"].name, items[0].name)
+        else:
+            self.assertIsNone(snapshot["prize_item"], "an item came from a round that drops none")
+        expected = dict(before["inventory"])
+        for p in items:
+            item_id = get_item_by_name(module_name, p.name).id
+            expected[item_id] = expected.get(item_id, 0) + p.amount
+        self.assertEqual(after["inventory"], expected)
+
+    def assert_currency(self, snapshot, before, after, won, rnd=None, roll=1.0):
         paid = {}
-        if won and enemies:
-            best = max(enemies, key=lambda e: int(getattr(e, "currency_reward", 0) or 0))
-            amount = int(getattr(best, "currency_reward", 0) or 0)
-            if amount and getattr(best, "currency", ""):
-                paid[best.currency] = amount
+        if won and rnd is not None:
+            for p in rnd.prizes:
+                if p.type == "currency" and roll * 100 < p.chance:
+                    paid[p.name] = paid.get(p.name, 0) + p.amount
         for name, balance in before["currencies"].items():
             self.assertEqual(after["currencies"][name], balance + paid.get(name, 0),
                              f"{name}: expected +{paid.get(name, 0)}")
 
     def expected_next(self, module_name, area, round_num, version):
-        """(area, round) the player is on after winning *area*/*round_num*."""
+        """(area, round) the player is on after winning *area*/*round_num*:
+        the next battle of the area (past a feeding stop), else the next open
+        area's first round."""
         module = self.module(module_name)
-        rounds = module.get_area_round_counts()[area]
-        if round_num < rounds:
-            return area, round_num + 1
+        journey = module.default_journey()
+        nxt = journey.next_round(area, round_num)
+        while nxt is not None and journey.round_at(area, nxt).feeding:
+            nxt = journey.next_round(area, nxt)
+        if nxt is not None:
+            return area, nxt
         # A locked area is skipped while a later one exists (DW1's Factorial
         # Town and Beetle Land); a locked last area is not moved into.
-        nxt = area + 1
-        while module.area_exists(nxt) and not module.is_area_unlocked(nxt, version):
-            nxt += 1
-        if module.area_exists(nxt):
-            return nxt, 1
+        a = journey.next_area(area)
+        while a is not None and not module.is_area_unlocked(a, version, journey):
+            a = journey.next_area(a)
+        if a is not None:
+            return a, journey.area_at(a).rounds[0].round
         return area, round_num
 
     # ------------------------------------------------------------ the rules
     def win_pays_and_progresses(self, module_name):
         """a win pays its experience, prize and currency and moves the player on"""
         module = self.module(module_name)
+        rnd = self.round_of(module, 1, 1)
         result, pet, before, after = self.fight(module_name, 1, 1, True, NEVER)
         snapshot = result["snapshot"]
         self.assertEqual(after["win"], before["win"] + 1)
-        self.assertGreater(snapshot["xp"], 0, "a win paid no experience")
+        # Only the modules that use experience earn it (DMX, PENZ).
+        if pet.tracks_experience():
+            self.assertGreater(snapshot["xp"], 0, "a win paid no experience")
+        else:
+            self.assertEqual(snapshot["xp"], 0, "a module without experience earned it")
         self.assert_cost_charged_once(module_name, before, after)
-        self.assert_prize(snapshot, NEVER, before, after)
-        self.assert_currency(snapshot, before, after, won=True)
+        self.assert_prize(snapshot, NEVER, before, after, module_name, rnd)
+        self.assert_currency(snapshot, before, after, True, rnd, NEVER)
         self.assertEqual((after["sick"], after["injury"]), (0, 0), "hurt by a roll above every chance")
 
         area, round_num = self.expected_next(module_name, 1, 1, pet.version)
         self.assertEqual((after["area"], after["round"]), (area, round_num), "progress after the win")
-        if round_num > 1 and module.battle_sequential_rounds:
+        if area == 1 and round_num != 1 and module.battle_sequential_rounds:
             self.assertEqual(result["outcome"], "level", "a sequential module did not go on")
-            self.assertEqual(result["encounter"].round, 2)
+            self.assertEqual(result["encounter"].round, round_num)
         else:
             self.assertEqual(result["outcome"], "scene")
             self.assertEqual(after["victories"], before["victories"] + 1)
@@ -221,16 +231,18 @@ class AdventureRewards(unittest.TestCase):
     def boss_win_opens_the_next_area(self, module_name):
         """beating area 1's last round opens area 2 and grants its own version's unlocks"""
         module = self.module(module_name)
-        last = module.get_area_round_counts()[1]
+        last = module.default_journey().boss_round(1)
+        self.assertIsNotNone(last, "area 1 has no boss round")
+        rnd = self.round_of(module, 1, last)
         result, pet, before, after = self.fight(module_name, 1, last, True, ALWAYS)
         snapshot = result["snapshot"]
         self.assertTrue(snapshot["boss"], f"area 1 round {last} is not a boss")
         self.assertEqual(result["outcome"], "scene")
         self.assertEqual((after["area"], after["round"]), self.expected_next(module_name, 1, last, pet.version))
         self.assertEqual(after["victories"], before["victories"] + 1)
-        self.assert_prize(snapshot, ALWAYS, before, after)
-        self.assert_currency(snapshot, before, after, won=True)
-        keys = {getattr(e, "unlock", None) for e in snapshot["enemies"] if e is not None}
+        self.assert_prize(snapshot, ALWAYS, before, after, module_name, rnd)
+        self.assert_currency(snapshot, before, after, True, rnd, ALWAYS)
+        keys = {p.name for p in rnd.prizes if p.type == "unlock"}
         versions = {m.get("version") for m in module.get_all_monsters()}
         for unlock in getattr(module, "unlocks", None) or []:
             name = unlock.get("name")
@@ -302,31 +314,30 @@ class AdventureRewards(unittest.TestCase):
             self.skipTest("no Vital Bracelet module installed")
 
     def test_a_prize_chance_below_certain_can_miss(self):
-        """An enemy whose ``prize_chance`` is under 100 drops its prize on a
-        roll under the chance and not on one over it (the first such enemy
-        among the release modules' adventure rounds: the iC's 10% card pack)."""
+        """A prize whose ``chance`` is under 100 drops on a roll under the
+        chance and not on one over it (the first such round with one pet
+        among the release modules' adventures: the iC's 10% card pack)."""
         found = None
         for module_name in MODULE_NAMES:
-            module = self.module(module_name)
-            for entry in module._parse_battle_json(os.path.join(module.folder_path, "battle.json")):
-                chance = entry.get("prize_chance")
-                if (not entry.get("special_encounter") and chance is not None and 0 < chance < 100
-                        and (entry.get("prize") or entry.get("prize_card_pack"))
-                        and module.get_enemy_versions(entry["area"], entry["round"]) == [entry["version"]]):
-                    found = (module_name, entry)
+            journey = self.module(module_name).default_journey()
+            for area in journey.areas:
+                for rnd in area.rounds:
+                    if len(rnd.pets) == 1 and any(0 < p.chance < 100 for p in rnd.prizes
+                                                  if p.type in ("item", "card_pack")):
+                        found = (module_name, area.area, rnd)
+                        break
+                if found:
                     break
             if found:
                 break
         if not found:
-            self.skipTest("no adventure enemy has a prize_chance under 100")
-        module_name, entry = found
+            self.skipTest("no adventure round has a prize under 100%")
+        module_name, area, rnd = found
         for roll in (NEVER, ALWAYS):
-            with self.subTest(module=module_name, enemy=entry["name"], chance=entry["prize_chance"], roll=roll):
-                result, pet, before, after = self.fight(
-                    module_name, entry["area"], entry["round"], True, roll,
-                    make_pet=lambda: bf.battle_pet(module_name, version=entry["version"]))
-                self.assertEqual([e.name for e in result["snapshot"]["enemies"]], [entry["name"]])
-                self.assert_prize(result["snapshot"], roll, before, after)
+            with self.subTest(module=module_name, area=area, round=rnd.round, roll=roll):
+                result, pet, before, after = self.fight(module_name, area, rnd.round, True, roll)
+                self.assertEqual([e.name for e in result["snapshot"]["enemies"]], [rnd.pets[0].name])
+                self.assert_prize(result["snapshot"], roll, before, after, module_name, rnd)
 
     # Fixed 2026-10-13; kept as a regression test.
     def test_the_species_injury_chance_is_honoured(self):
@@ -425,8 +436,11 @@ def _make(rule, module_name):
 
 
 def _area_selection(module_name):
-    with open(os.path.join(bf.MODULES, module_name, "module.json"), encoding="utf-8-sig") as fh:
-        return json.load(fh).get("adventure_style", "Area Selection") == "Area Selection"
+    """Whether the module's first adventure journey is fought by Area
+    Selection (battle.json journeys)."""
+    with open(os.path.join(bf.MODULES, module_name, "battle.json"), encoding="utf-8-sig") as fh:
+        journey = next(j for j in json.load(fh)["journeys"] if j.get("type") == "adventure")
+    return journey.get("style", "Area Selection") == "Area Selection"
 
 
 # One test per module and rule, so one module's failure does not hide another's.

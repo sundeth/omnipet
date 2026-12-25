@@ -4,8 +4,8 @@ from typing import List, Optional
 
 from core import runtime_globals, game_globals
 from models.game_quest import GameQuest, QuestType, QuestStatus, RewardType
-from models.game_event import GameEvent, EventType
-from models.quest_event_data import QuestData, EventData
+from models.game_event import GameEvent
+from models.quest_event_data import QuestData
 from utils.inventory_utils import add_to_inventory, get_item_by_name
 
 
@@ -21,20 +21,6 @@ def get_all_available_quest_data() -> List[QuestData]:
         quest_data = module.load_quests_json()
         all_quest_data.extend(quest_data)
     return all_quest_data
-
-
-def get_all_available_event_data() -> List[EventData]:
-    """
-    Get all available event data from all loaded modules.
-    
-    Returns:
-        List of all available event templates across all modules
-    """
-    all_event_data = []
-    for module_name, module in runtime_globals.game_modules.items():
-        event_data = module.load_events_json()
-        all_event_data.extend(event_data)
-    return all_event_data
 
 
 def target_from_range(target_range) -> int:
@@ -145,31 +131,6 @@ def create_quest_instance_from_data(quest_data: QuestData, module_name: str) -> 
         # Nothing to do: it is claimable from the start.
         quest.update_progress(1)
     return quest
-
-
-def create_event_instance_from_data(event_data: EventData, module_name: str) -> GameEvent:
-    """
-    Create a GameEvent instance from EventData template.
-    
-    Args:
-        event_data: The event template data
-        module_name: Name of the module this event belongs to
-        
-    Returns:
-        GameEvent instance ready for triggering
-    """
-    return GameEvent(
-        event_id=event_data.id,
-        name=event_data.name,
-        module=module_name,
-        global_event=event_data.global_event,
-        event_type=EventType(event_data.type),
-        chance_percent=event_data.chance_percent,
-        area=event_data.area,
-        round_num=event_data.round,
-        item=event_data.item,
-        item_quantity=event_data.item_quantity
-    )
 
 
 def generate_daily_quests() -> List[GameQuest]:
@@ -403,34 +364,6 @@ def claim_all_completed_quests() -> List[dict]:
             rewards.append(reward)
     
     return rewards
-
-
-def trigger_event(event: GameEvent) -> dict:
-    """
-    Trigger an event and return its result.
-    
-    Args:
-        event: The GameEvent to trigger
-        
-    Returns:
-        Dictionary with event result information
-    """
-    runtime_globals.game_console.log(f"Event triggered: {event.name}")
-    
-    result = {
-        "event_name": event.name,
-        "event_type": event.type.name,
-        "success": True
-    }
-    
-    if event.type.name == "ITEM_PACKAGE":
-        result["item_received"] = event.item
-        result["item_quantity"] = event.item_quantity
-    elif event.type.name == "ENEMY_BATTLE":
-        result["battle_area"] = event.area
-        result["battle_round"] = event.round
-    
-    return result
 
 
 def force_complete_quest(quest_id: str) -> bool:

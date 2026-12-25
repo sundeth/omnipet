@@ -2,7 +2,7 @@
 
 Checklist TRN-02 (every minigame can be played to its end and won) and
 TRN-03 (every minigame applies its rewards by outcome); tracker ICX-09 for
-RPM. Each of the ten minigames in scenes.scene_training.TRAINING_MODES is
+RPM. Each of the ten minigames in training.training_modes.TRAINING_MODES is
 started from the training menu with a party of real module pets and played
 headless, the way the player plays it (the actions its handle_event reads,
 on the harness's fake clock):
@@ -50,6 +50,11 @@ import minigame_driver as md  # noqa: E402
 PARTIES = {
     "dummy": ["DM20", "PEN20", "DMGZ", "IC"],
     "head": ["DMC", "PENC", "PENGZ", "IC"],
+    "tag": ["DM20", "PEN20", "DMGZ", "IC"],
+    # Their outcome tests are their own files (test_classic_shuffle_outcomes.py,
+    # test_twin_outcomes.py)
+    "classic_shuffle": ["DMC", "DM20", "DMGZ", "IC"],
+    "twin": ["TWIN", "DMC", "DMGZ", "IC"],
     "count": ["PENC", "DMC", "DMGZ", "IC"],
     "count_bar": ["DMM", "VB", "PENOG", "IC"],
     "rpm": ["IC", "DMM", "PENGZ", "DMGZ"],
@@ -58,6 +63,15 @@ PARTIES = {
     "excite": ["DMX", "PENZ", "DMC", "IC"],
     "punch": ["DMC", "PENC", "VB", "IC"],
     "mogera": ["DMGZ", "PENGZ", "DMC", "IC"],
+    # Its outcome tests are their own file (test_kun_training_outcomes.py,
+    # which plays it with these Digimon and with DinoKun pets)
+    "jokenpo": ["DMC", "PEN20", "DMGZ", "IC"],
+    # Its outcome tests are their own file (test_look_training_outcomes.py,
+    # which plays it with these Digimon and with Tamagotchis)
+    "look": ["DMC", "PEN20", "DMGZ", "IC"],
+    # Its outcome tests are their own file (test_higher_lower_training_outcomes.py,
+    # which plays it with these Digimon and with Tamagotchis)
+    "higher_lower": ["DMC", "PEN20", "DMGZ", "IC"],
 }
 NEEDED = sorted({m for party in PARTIES.values() for m in party})
 
@@ -185,11 +199,93 @@ class MinigameOutcomeTests(unittest.TestCase):
                 self.check(run, grade=grade, won=True)
 
     def test_dummy_an_empty_bar_is_bad_and_still_ends(self):
-        """Ten presses or fewer fire no shot; it used to wait for one forever."""
+        """Ten presses or fewer leave the wall standing (the Ver.20th's five
+        attacks still fly, 2026-11-10); it used to wait for a shot forever."""
         for presses in (0, 10):
             with self.subTest(presses=presses):
                 run = self.play("dummy", charge=lambda r: r.send("A", presses))
                 self.check(run, grade=0, won=False)
+
+    def test_dummy_throws_the_ver20ths_pattern_at_the_wall(self):
+        """The bar's presses pick the Ver.20th's own five attacks (measured
+        on the device), every Digimon throws them at its wall, and there is
+        no impact screen: the wall is what shows the result."""
+        from battle.sim.battle_utils import get_dm20_single_battle_attack_pattern
+        for presses, state in ((5, 0), (11, 1), (13, 2), (14, 2)):
+            with self.subTest(presses=presses):
+                run = self.start("dummy")
+                run.until_charge()
+                run.send("A", presses)
+                phases = set()
+                run.finish(step=lambda: phases.add(run.phase))
+                mode = run.mode
+                self.assertEqual(mode.wall_pattern, get_dm20_single_battle_attack_pattern(presses))
+                self.assertEqual(mode.wall_state, state)
+                self.assertEqual([len(wave) for wave in mode.wall_waves], [len(run.pets)] * 5)
+                self.assertEqual(sorted(mode.wall_first_hit), list(range(len(run.pets))))
+                self.assertNotIn("impact", phases)
+
+    # ========================================================= Tag Training
+    def tag_charge(self, arrows, presses):
+        """Stop the first meter (on *arrows*: the level is set once it has
+        stopped, the clock decides it otherwise), then press the bar."""
+        def charge(run):
+            run.send("A", 1)
+            self.assertTrue(run.mode.meter.frozen)
+            run.mode.meter.level = arrows
+            run.send("A", presses)
+        return charge
+
+    def test_tag_training_grades_by_the_bar_and_the_patterns_criticals(self):
+        """The Dummy's grade for the presses, a step up for each critical
+        the tag table gives the two meters (TagTraining's docstring)."""
+        from battle.sim.battle_utils import get_dm20_tag_pattern
+        for arrows, presses, grade in ((1, 14, 3), (3, 12, 3), (2, 13, 3), (3, 9, 2), (3, 11, 2),
+                                       (1, 10, 1), (4, 12, 1), (2, 11, 1)):
+            with self.subTest(arrows=arrows, presses=presses):
+                run = self.play("tag", charge=self.tag_charge(arrows, presses))
+                self.assertEqual(run.mode.wall_pattern, get_dm20_tag_pattern(arrows, presses))
+                self.check(run, grade=grade, won=True, trophies=1 if grade == 3 else 0)
+
+    def test_tag_training_a_weak_charge_is_bad_and_still_ends(self):
+        for arrows, presses in ((2, 10), (4, 9), (1, 0)):
+            with self.subTest(arrows=arrows, presses=presses):
+                run = self.play("tag", charge=self.tag_charge(arrows, presses))
+                self.check(run, grade=0, won=False)
+
+    def test_tag_training_with_no_press_stops_its_meter_and_ends(self):
+        """Nobody presses: the first meter stops itself, the bar runs out
+        empty, the walls stand."""
+        run = self.play("tag")
+        self.assertTrue(run.mode.meter.frozen)
+        self.check(run, grade=0, won=False)
+
+    def test_tag_training_the_digimon_take_turns(self):
+        """Every Digimon throws the first attack together (owner,
+        2026-11-24); on the walls' screen each of the five comes from the
+        next Digimon in turn."""
+        run = self.start("tag")
+        run.until_charge()
+        self.tag_charge(3, 12)(run)
+        run.until(lambda: run.phase == "attack_move", what="the attack")
+        mode = run.mode
+        self.assertEqual(len(mode.attack_positions), len(run.pets))
+        self.assertEqual([[lane for _sprite, lane in wave] for wave in mode.wall_waves],
+                         [[j % len(run.pets)] for j in range(5)])
+        run.finish()
+        self.check(run, grade=3, won=True, trophies=1)
+
+    def test_tag_training_by_touch(self):
+        """A tap stops the meter and taps fill the bar."""
+        self.input_mode = self.env.rg.TOUCH_MODE
+
+        def tap(run):
+            self.env.tap(run.game, (120, 120))
+            run.mode.meter.level = 1
+            for _ in range(14):
+                self.env.tap(run.game, (120, 120))
+        run = self.play("tag", charge=tap)
+        self.check(run, grade=3, won=True, trophies=1)
 
     def test_a_pp_multiplier_triples_the_trophy(self):
         """A running PP x3 item (the VBE's, utils.card_battle) triples the
@@ -282,7 +378,7 @@ class MinigameOutcomeTests(unittest.TestCase):
     def shake_to(self, shakes):
         def charge(run):
             run.until(lambda: run.mode.count_match.phase == "count", what="the count")
-            run.send("Y", shakes)
+            run.send("A", shakes)
         return charge
 
     def test_count_match_color_the_attributes_own_colour_is_a_megahit(self):
@@ -426,13 +522,13 @@ class MinigameOutcomeTests(unittest.TestCase):
     # Graded on the battle charge's 0-40 bands since 2026-10-17 (owner: one
     # meter, one grading; training used 0-14 and called 20 shakes EXCELLENT).
     def test_count_match_classic_a_full_meter_is_excellent_with_a_trophy(self):
-        run = self.play("count_classic", charge=lambda r: (r.frames(1), r.send("Y", 40)))
+        run = self.play("count_classic", charge=lambda r: (r.frames(1), r.send("A", 40)))
         self.check(run, grade=3, won=True, trophies=1)
 
     def test_count_match_classic_each_band_pays_its_own_grade(self):
         for shakes, grade in ((30, 1), (37, 2)):
             with self.subTest(shakes=shakes):
-                run = self.play("count_classic", charge=lambda r: (r.frames(1), r.send("Y", shakes)))
+                run = self.play("count_classic", charge=lambda r: (r.frames(1), r.send("A", shakes)))
                 self.check(run, grade=grade, won=True)
 
     def test_count_match_classic_no_shakes_is_bad_and_still_ends(self):
@@ -443,7 +539,7 @@ class MinigameOutcomeTests(unittest.TestCase):
     def test_count_match_classic_grades_as_a_battle_charge_does(self):
         """Twenty shakes are BAD in a battle (minigame_result), so in training too."""
         from ui.minigames.minigame_session import minigame_result
-        run = self.play("count_classic", charge=lambda r: (r.frames(1), r.send("Y", 20)))
+        run = self.play("count_classic", charge=lambda r: (r.frames(1), r.send("A", 20)))
         self.assertEqual(minigame_result("Count Match Classic", strength=20), 0)
         self.check(run, grade=0, won=False)
 
@@ -452,7 +548,7 @@ class MinigameOutcomeTests(unittest.TestCase):
         def charge(run):
             run.until(lambda: run.mode.count_match_z.phase == "count", what="the count")
             first = run.mode.pets[0]
-            run.send("Y", ARROWS_ASKED_STAGE_3[first.attribute or ""])
+            run.send("A", ARROWS_ASKED_STAGE_3[first.attribute or ""])
         run = self.play("count_z", charge=charge)
         self.check(run, grade=3, won=True, trophies=1)
 
@@ -502,21 +598,21 @@ class MinigameOutcomeTests(unittest.TestCase):
 
     # ================================================================ Punch
     def test_punch_twenty_is_excellent_with_two_trophies(self):
-        run = self.play("punch", charge=lambda r: (r.frames(2), r.send("Y", 20)))
+        run = self.play("punch", charge=lambda r: (r.frames(2), r.send("A", 20)))
         self.check(run, grade=3, won=True, trophies=2)
 
     def test_punch_each_band_pays_its_own_grade(self):
         """10-14 Good, 15-19 Great (and a trophy)."""
         for shakes, grade, trophies in ((10, 1, 0), (14, 1, 0), (15, 2, 1), (19, 2, 1)):
             with self.subTest(shakes=shakes):
-                run = self.play("punch", charge=lambda r: (r.frames(2), r.send("Y", shakes)))
+                run = self.play("punch", charge=lambda r: (r.frames(2), r.send("A", shakes)))
                 self.check(run, grade=grade, won=True, trophies=trophies)
 
     def test_punch_no_shakes_is_bad_and_still_ends(self):
         """Eighteen seconds of nothing, then no shot; it used to wait forever."""
         for shakes in (0, 9):
             with self.subTest(shakes=shakes):
-                run = self.play("punch", charge=lambda r: (r.frames(2), r.send("Y", shakes)))
+                run = self.play("punch", charge=lambda r: (r.frames(2), r.send("A", shakes)))
                 self.check(run, grade=0, won=False)
 
     # =============================================================== Mogera
@@ -569,7 +665,7 @@ class MinigameOutcomeTests(unittest.TestCase):
     # ======================================================== every minigame
     def test_every_minigame_has_an_outcome_test(self):
         """A minigame added to the menu needs its win and loss here too."""
-        from scenes.scene_training import TRAINING_MODES
+        from training.training_modes import TRAINING_MODES
         self.assertEqual(sorted(TRAINING_MODES), sorted(PARTIES))
 
 

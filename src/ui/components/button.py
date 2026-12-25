@@ -5,7 +5,7 @@ import pygame
 from ui.components.component import UIComponent
 from core import runtime_globals
 from utils.pygame_utils import blit_with_shadow, blit_with_cache
-from utils.asset_utils import image_load
+from utils.asset_utils import image_load, ui_sprite_path
 
 
 class Button(UIComponent):
@@ -23,10 +23,14 @@ class Button(UIComponent):
         # decorators: list of decorator names (e.g., ["Dummy", "Xai_4"])
         self.decorators = decorators or []
         self.decorator_sprites = {}  # Cache for loaded decorator sprites
-        # Visual feedback timing
-        self.click_hold_frames = 8  # Number of frames to hold clicked state
-        self.click_frame_counter = 0
-        self.was_activated = False
+        #: ui.press: the button asks for its own press (activate), the
+        #: callback comes when it is over unless ``instant``; ``press_sound``
+        #: is played as it starts (None: "cancel" for a button that steps
+        #: back, else "menu") and the callback's own "menu"/"cancel" left out
+        self.own_press = True
+        self.instant = False
+        self.press_sound = None
+        self._waiting = False
         
         # Set shadow mode for this button
         self.shadow_mode = shadow_mode
@@ -38,7 +42,7 @@ class Button(UIComponent):
         """Called when UI manager is set - load icon and decorators if specified"""
         if self.icon_name and self.manager:
             # NEW SYSTEM: Always load _1 sprites and scale them
-            icon_path = f"assets/ui/{self.icon_prefix}_{self.icon_name}_1.png"
+            icon_path = ui_sprite_path(f"{self.icon_prefix}_{self.icon_name}")
             self.icon_sprite = image_load(icon_path).convert_alpha()
             
             # Apply integer scaling if UI scale > 1
@@ -80,7 +84,7 @@ class Button(UIComponent):
                         decorator_path = decorator
                     
                     # Load standard decorator sprite (_1 version)
-                    standard_path = f"assets/ui/{prefix}{decorator_path}_1.png"
+                    standard_path = ui_sprite_path(f"{prefix}{decorator_path}")
                     standard_sprite = image_load(standard_path).convert_alpha()
                     
                     # Apply integer scaling if needed
@@ -92,7 +96,7 @@ class Button(UIComponent):
                     # Try to load highlight decorator sprite, fall back to standard if not found
                     highlight_sprite = standard_sprite  # Default fallback
                     try:
-                        highlight_path = f"assets/ui/{prefix}{decorator_path}_Highlight_1.png"
+                        highlight_path = ui_sprite_path(f"{prefix}{decorator_path}_Highlight")
                         highlight_sprite = image_load(highlight_path).convert_alpha()
                         
                         # Apply integer scaling if needed
@@ -117,14 +121,6 @@ class Button(UIComponent):
                 except pygame.error as e:
                     runtime_globals.game_console.log(f"[Button] Could not load decorator {decorator} (sprites may not exist yet): {e}")
                     # Continue without this decorator instead of crashing
-    
-    def set_decorators(self, decorators):
-        """Update the decorators for this button and reload sprites"""
-        self.decorators = decorators
-        self.decorator_sprites = {}
-        if self.manager:
-            self.on_manager_set()  # Reload decorator sprites
-            self.needs_redraw = True
     
     def set_text(self, text):
         """Update button text and trigger redraw"""
@@ -157,100 +153,15 @@ class Button(UIComponent):
             self.focusable = enabled  # Disabled buttons are not focusable
             self.needs_redraw = True
     
-    def get_highlight_shape(self):
-        """Return custom highlight shape for buttons with cut corners"""
-        # Check if we need cut corners
-        has_cuts = any(self.cut_corners.values())
-        
-        if not has_cuts:
-            # Use default rectangular highlight
-            return None
-            
-        # Calculate cut corner polygon points for highlight that exactly match the button's border polygon
-        # The button renders its border polygon using these exact calculations, so we need to match them
-        
-        # Get the button's dimensions and border calculations (same as render method)
-        w, h = self.rect.width, self.rect.height
-        border_size = self.manager.get_border_size() if self.manager else 2
-        cut = int(12 * self.manager.ui_scale) if self.manager else 12
-        
-        # The button's border polygon uses border_inset = border_size from the edges
-        # We want the highlight to be slightly outside this border polygon
-        highlight_outset = border_size // 2  # Expand outward by half border size
-        
-        # Calculate the button's actual border polygon points (in button surface coordinates)
-        border_inset = border_size
-        button_border_points = []
-        
-        # Top-left corner (same logic as button's render method)
-        if self.cut_corners.get('tl'):
-            button_border_points.extend([(cut, border_inset), (border_inset, cut)])
-        else:
-            button_border_points.append((border_inset, border_inset))
-        
-        # Bottom-left corner  
-        if self.cut_corners.get('bl'):
-            button_border_points.extend([(border_inset, h - cut - border_inset), (cut, h - border_inset)])
-        else:
-            button_border_points.append((border_inset, h - border_inset))
-        
-        # Bottom-right corner
-        if self.cut_corners.get('br'):
-            button_border_points.extend([(w - cut - border_inset, h - border_inset), (w - border_inset, h - cut - border_inset)])
-        else:
-            button_border_points.append((w - border_inset, h - border_inset))
-        
-        # Top-right corner
-        if self.cut_corners.get('tr'):
-            button_border_points.extend([(w - border_inset, cut), (w - cut - border_inset, border_inset)])
-        else:
-            button_border_points.append((w - border_inset, border_inset))
-        
-        # Convert button surface coordinates to screen coordinates and expand outward
-        screen_points = []
-        for point in button_border_points:
-            # Convert from button surface coords to screen coords
-            screen_x = self.rect.x + point[0]
-            screen_y = self.rect.y + point[1]
-            
-            # Expand outward from button center
-            button_center_x = self.rect.x + w // 2
-            button_center_y = self.rect.y + h // 2
-            
-            # Calculate direction from center to point
-            dx = screen_x - button_center_x
-            dy = screen_y - button_center_y
-            
-            # Normalize and expand
-            if dx != 0 or dy != 0:
-                length = (dx*dx + dy*dy) ** 0.5
-                if length > 0:
-                    dx_norm = dx / length
-                    dy_norm = dy / length
-                    screen_x += dx_norm * highlight_outset
-                    screen_y += dy_norm * highlight_outset
-            
-            screen_points.append((screen_x, screen_y))
-        
-        return screen_points
-    
     def update(self):
         """Update button state, including visual click feedback"""
         # Handle mouse hover detection if input manager is available
         self.handle_mouse_hover()
         
-        # Handle visual click feedback timing (custom behavior instead of base class)
-        if self.was_activated and self.click_frame_counter > 0:
-            self.click_frame_counter -= 1
-            if self.click_frame_counter <= 0:
-                self.was_activated = False
-                self.clicked = False
-                self.needs_redraw = True
-        else:
-            # Only reset click state from base class behavior if we're not in custom animation
-            if self.clicked and not self.was_activated and pygame.time.get_ticks() - self.click_time > 200:
-                self.clicked = False
-                self.needs_redraw = True
+        # Reset the click state after a brief period
+        if self.clicked and pygame.time.get_ticks() - self.click_time > 200:
+            self.clicked = False
+            self.needs_redraw = True
         
     def render(self):
         # Reuse a cached render surface to avoid per-frame allocations
@@ -272,13 +183,8 @@ class Button(UIComponent):
             has_cuts = any(self.cut_corners.values())
             
             if has_cuts:
-                # Use centralized cut corner polygon method
-                # We need to convert to base coordinates for the method
-                button_rect = (0, 0, self.rect.width // self.manager.ui_scale, self.rect.height // self.manager.ui_scale)
-                cut_size = 12  # Base cut size
-                
-                # For the button surface, we need to draw at already-scaled coordinates
-                # So we bypass the centralized method and draw directly
+                # The button surface is at screen scale: draw the cut corner
+                # polygons directly
                 cut = int(12 * self.manager.ui_scale)  # Diagonal cut size
                 w, h = self.rect.width, self.rect.height
                 border_size = self.manager.get_border_size()
@@ -348,10 +254,6 @@ class Button(UIComponent):
                     pygame.draw.polygon(surface, bg_color, bg_points)
                     
             else:
-                # Use centralized rounded rectangle method
-                # Convert to base coordinates
-                button_rect = (0, 0, self.rect.width // self.manager.ui_scale, self.rect.height // self.manager.ui_scale)
-                
                 # For button surface, we need to draw at screen coordinates, so draw directly
                 border_size = self.manager.get_border_size()
                 
@@ -529,19 +431,45 @@ class Button(UIComponent):
 
         return False
     
+    #: Labels whose button steps back: their press sounds "cancel"
+    BACK_WORDS = ("BACK", "EXIT", "CANCEL", "CLOSE", "NO", "RETURN", "QUIT")
+
+    def _press_sound(self):
+        if self.press_sound is not None:
+            return self.press_sound
+        return "cancel" if str(self.text or "").strip().upper() in self.BACK_WORDS else "menu"
+
     def activate(self):
-        """Activate the button (call callback)"""
+        """A, a click or a tap: the press (ui.press: the button flashes and
+        swells), then the callback, when the press is over. ``instant``: the
+        callback at once, the press still shown. A disabled button shakes."""
+        from ui import press
         if not self.enabled:
+            press.refuse(self.manager, self.rect)
             return False
-            
-        # Set visual feedback state
-        self.clicked = True
-        self.was_activated = True
-        self.click_frame_counter = self.click_hold_frames
-        self.click_time = pygame.time.get_ticks()  # Set click time to prevent premature reset
-        self.needs_redraw = True
-        
+        if self._waiting:
+            return True                # its press is still showing
+        callback = self.on_click_callback
+        if self.instant or not press.running(self.manager):
+            press.play(self.manager, self.rect) if self.manager else None
+            if callback:
+                callback()
+                return True
+            return False
+        if callback is None:
+            press.play(self.manager, self.rect)
+            return False
+        self._waiting = True
+        if not press.play(self.manager, self.rect, callback=self._press_done, sound=self._press_sound()):
+            self._waiting = False
+        return True
+
+    def _press_done(self):
+        self._waiting = False
         if self.on_click_callback:
             self.on_click_callback()
-            return True
-        return False
+
+    def show_press(self):
+        """The press alone (a key did what the button does)."""
+        from ui import press
+        press.play(self.manager, self.rect)

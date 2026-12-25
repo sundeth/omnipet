@@ -17,16 +17,34 @@ Rules, each finding (level, path inside the module, reason):
   and holds only frame images (<n>.png, <n>R.png);
 * atk, atk_crit: `<id>.png` / `<id>_dot.png` (the loader keys sprites by file
   stem and is asked for numeric ids);
+* overrides: the module's own versions of the game's basic art (the default
+  Food and Vitamin, the poop, the marks over a Digimon, the grave;
+  utils.art_overrides), a file a frame, named
+  <kind>[_d<device>][_dot|_hd]_<n>.png for a kind the game draws
+  (OVERRIDE_KINDS) and a frame it has (1 to its count);
+* props: the device's care props (the Care scene, ui.spa_art.props_for):
+  props.json and <prop>[_dot]_<n>.png for a prop its "poses" name, a frame
+  for each place it gives (utilities/DINOKUN/tools/build_props.py), and the
+  frames its "hatching" (ui.evolution.kun_burst) and "ending" (a farewell's
+  stars, ui.evolution.chi_farewell) name;
+* music: the module's songs (ui/evolution/audio.song: played before the
+  game's assets/music/ song of the same name), .ogg, .wav or .mp3, named in
+  the module's JSON (evolution_music..., a journey's music) or replacing a
+  game song;
 * backgrounds, items, devices, cards, icons, animations: the file's name is
   mentioned in the module's JSON, after the game's own naming (the bg_
   prefix, day/dusk/night slices and _high, an item's _anim, the _1.._5
   frames of a DigiXros animation, an egg's name for legacy device art), or
-  the code asks for it by name (CODE_NAMES). Any mention counts, so a file
-  this reports is one nothing names;
-* documentation: never (owner, 2026-10-24: "modules should only contain data
-  used in game/module editor, no backups, documentation"). The editor's
-  generated pages live in utilities/<MODULE>/documentation/
-  (utilities/claude/relocate_module_docs.py moves them there).
+  the code asks for it by name (CODE_NAMES; the Event's event_drop_<item
+  sprite>, event_hit_<item sprite> and event_slip_<item sprite>,
+  EVENT_ITEM_ART). Any mention counts,
+  so a file this reports is one nothing names;
+* documentation: what the Module Editor's Generate Documentation writes and
+  nothing else (owner, 2026-11-24: "the docs stay in the module"): its pages
+  and module.css (DOC_FILES), the module's logo, and in assets/ the pictures
+  the pages show. A picture no page shows is another file's, or left from an
+  older run (a renamed Digimon): tests/release/editor_docs.ps1 writes the
+  folder anew. Its age against the data is DOC-01's (build_checks.py).
 
 A background named ver<N> after one of the module's versions that the module
 does not declare is a warning, not an error: before 2026-10-14 the first pet's
@@ -35,6 +53,7 @@ background was always `ver<version>`, so an old save may still draw it.
     python -B tests/release/module_files.py [MODULE ...] [--all] [--json PATH]
 """
 import argparse
+import html
 import json
 import os
 import re
@@ -47,13 +66,48 @@ from paths import ROOT  # noqa: E402
 
 MODULES = os.path.join(ROOT, "modules")
 
+#: Flag.png is not one: the game stopped reading it on 2026-12-15 (its device
+#: is device_icon.png).
 TOP_FILES = {"module.json", "monster.json", "battle.json", "devices.json", "item.json", "codes.json",
-             "shop.json", "quests.json", "events.json", "cards.json", "Flag.png", "logo.png",
-             "BattleIcon.png"}
+             "shop.json", "quests.json", "events.json", "cards.json", "logo.png",
+             "BattleIcon.png", "device_icon.png"}
 SPRITE_DIRS = {"monsters", "monsters_dot", "monsters_hidef"}
 ATTACK_DIRS = {"atk", "atk_crit"}
 NAMED_DIRS = {"backgrounds", "items", "devices", "cards", "icons", "animations"}
-TOP_DIRS = SPRITE_DIRS | ATTACK_DIRS | NAMED_DIRS
+OVERRIDES_DIR = "overrides"
+#: The kinds of art a module may override and their frames
+#: (utils.art_overrides.KIND_FRAMES)
+OVERRIDE_KINDS = {
+    "food": 4, "vitamin": 4, "poop": 2, "jumbo_poop": 2, "sleep": 2, "mad": 2,
+    "cheer": 2, "sick": 2, "injury": 2, "dead": 1, "hunger": 3, "thirst": 3,
+}
+OVERRIDE = re.compile(r"(%s)(_d\d+)?(_dot|_hd)?_(\d)\.png"
+                      % "|".join(sorted(OVERRIDE_KINDS, key=len, reverse=True)))
+MUSIC_DIR = "music"
+MUSIC_EXTENSIONS = (".ogg", ".wav", ".mp3")
+#: The device's care props (the Care scene, 2026-12-18): props.json and the
+#: frames it names
+PROPS_DIR = "props"
+PROP = re.compile(r"([a-z0-9]+?)(_dot)?_(\d+)\.png")
+#: What the Module Editor generates in documentation/ (docgenerators/*.cs and
+#: template/): its pages, their style and the module's logo; assets/ holds the
+#: pictures they show.
+DOCS_DIR = "documentation"
+DOC_PAGES = {"index.html", "home.html", "charts.html", "enemies.html", "items.html", "collection.html",
+             "unlocks.html", "backgrounds.html", "questevents.html", "devices.html"}
+DOC_FILES = DOC_PAGES | {"module.css", "logo.png"}
+DOC_ASSETS = "assets"
+TOP_DIRS = SPRITE_DIRS | ATTACK_DIRS | NAMED_DIRS | {OVERRIDES_DIR, MUSIC_DIR, PROPS_DIR}
+
+
+def game_songs():
+    """The game's song names (assets/music/), which a module song replaces."""
+    folder = os.path.join(ROOT, "assets", "music")
+    try:
+        return {os.path.splitext(n)[0] for n in os.listdir(folder)
+                if n.lower().endswith(MUSIC_EXTENSIONS)}
+    except OSError:
+        return set()
 
 #: Never part of a module (or a build): backups, temporary files, OS files,
 #: editor sources, scripts, spreadsheets and notes.
@@ -70,7 +124,16 @@ DUPLICATE = re.compile(r"( - (copy|copia|cópia)( \(\d+\))?| \(\d+\))(\.[^.]+)?$
 #: Names the code asks a module folder for directly (not named in any JSON).
 CODE_NAMES = {
     "icons": {"minigames"},          # specials_utils: the iC's Minigames special
+    # event_communication_view: the Event's art (frames _1.._5 or alone);
+    # ui.item_scenes: the Burpmon change's smoke (BURPMON_SMOKE)
+    "animations": {"event_access", "event_ok", "event_food", "event_train", "event_special_egg",
+                   "burpmon_smoke"},
 }
+#: The Event's art for a Random Feed item, by the item's sprite name:
+#: event_drop_<sprite> (what comes down in its place), event_hit_<sprite>
+#: (what plays where it lands), event_slip_<sprite> (what the Digimon
+#: slipping on it shows: ui.item_scenes).
+EVENT_ITEM_ART = re.compile(r"event_(drop|hit|slip)_(.+)")
 FRAME = re.compile(r"\d+R?\.png")
 ATTACK = re.compile(r"\d+(_dot)?\.png")
 SUFFIXES = re.compile(r"(_high|_day|_dusk|_night|_anim|_dot|_[1-5])$")
@@ -148,6 +211,9 @@ def check_module(module_dir):
     name_format = meta.get("name_format") or "$_dmc"
     strings = json_strings(module_dir)
     sprite_names = {name_format.replace("$", s).replace(":", "_") for s in strings}
+    # A Vital Bracelet card's own sets, HD only (utils.vb_format)
+    card_names = {s.replace(":", "_") + tail for s in strings for tail in ("_vb", "_vbegg")} \
+        if name_format == "$_dmc" else set()
     versions = set()
     try:
         with open(os.path.join(module_dir, "monster.json"), encoding="utf-8-sig") as fh:
@@ -175,9 +241,9 @@ def check_module(module_dir):
             if entry not in TOP_FILES and not junk_reason(entry, False):
                 add("error", entry, "not a file the game reads from a module")
             continue
-        if entry == "documentation":
-            add("error", entry + "/", "generated documentation: move it to utilities/<MODULE>/documentation/ "
-                                      "(utilities/claude/relocate_module_docs.py)")
+        if entry == DOCS_DIR:
+            for rel, reason in documentation_problems(path):
+                add("error", f"{entry}/{rel}", reason)
             continue
         if entry not in TOP_DIRS:
             if not junk_reason(entry, True):
@@ -190,12 +256,33 @@ def check_module(module_dir):
                 continue                                     # already reported
             if entry in SPRITE_DIRS:
                 base = child[:-4] if child.lower().endswith(".zip") and os.path.isfile(child_path) else child
-                if base not in sprite_names:
+                if base not in (sprite_names | card_names if entry == "monsters_hidef" else sprite_names):
                     add("error", rel, "sprite set for no Digimon or enemy of the module")
                     continue
                 for member in _sprite_members(child_path):
                     if not FRAME.fullmatch(os.path.basename(member)):
                         add("error", f"{rel}/{member}", "not a frame image (<n>.png)")
+            elif entry == MUSIC_DIR:
+                stem, ext = os.path.splitext(child)
+                if os.path.isdir(child_path) or ext.lower() not in MUSIC_EXTENSIONS:
+                    add("error", rel, "music/ holds songs: .ogg, .wav or .mp3")
+                elif stem not in strings and stem not in game_songs():
+                    add("error", rel, "a song named nowhere in the module's JSON and replacing no game song: "
+                                      "the game never plays it")
+            elif entry == OVERRIDES_DIR:
+                m = None if os.path.isdir(child_path) else OVERRIDE.fullmatch(child)
+                if m is None or not 1 <= int(m.group(4)) <= OVERRIDE_KINDS[m.group(1)]:
+                    add("error", rel, "an override is <kind>[_d<device>][_dot|_hd]_<frame>.png, kind one of "
+                                      + ", ".join("%s (%d)" % kv for kv in OVERRIDE_KINDS.items())
+                                      + " frames; this one is never asked for")
+            elif entry == PROPS_DIR:
+                if child == "props.json":
+                    continue
+                m = None if os.path.isdir(child_path) else PROP.fullmatch(child)
+                if m is None or m.group(1) not in props_frames(path) or \
+                        not 1 <= int(m.group(3)) <= props_frames(path)[m.group(1)]:
+                    add("error", rel, "a prop is <prop>[_dot]_<frame>.png for a prop props.json uses, "
+                                      "a frame for each of its places; this one is never asked for")
             elif entry in ATTACK_DIRS:
                 if os.path.isdir(child_path) or not ATTACK.fullmatch(child):
                     add("error", rel, "attack sprites are <id>.png or <id>_dot.png; this one is never asked for")
@@ -207,12 +294,72 @@ def check_module(module_dir):
                 keys = name_keys(entry, child)
                 if keys & (strings | CODE_NAMES.get(entry, set())):
                     continue
+                if entry == "animations" and any(
+                        m and m.group(2) in strings for m in map(EVENT_ITEM_ART.fullmatch, keys)):
+                    continue
                 if entry == "backgrounds" and keys & legacy_bg:
                     add("warn", rel, "background not declared in module.json: only an old save "
                                      "(first background ver<version>) draws it")
                     continue
                 add("error", rel, "named nowhere in the module's JSON: the game never loads it")
     return findings
+
+
+def documentation_problems(folder):
+    """[(path in documentation/, reason)] for whatever there the Module
+    Editor's Generate Documentation did not write."""
+    out, text = [], ""
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if junk_reason(name, os.path.isdir(path)):
+            continue                                         # already reported
+        if os.path.isdir(path):
+            if name != DOC_ASSETS:
+                out.append((name + "/", "not a folder the Module Editor's documentation has"))
+        elif name not in DOC_FILES:
+            out.append((name, "not a file the Module Editor's documentation has"))
+        elif name in DOC_PAGES:
+            with open(path, encoding="utf-8-sig", errors="replace") as fh:
+                text += fh.read()
+    assets = os.path.join(folder, DOC_ASSETS)
+    # the pages write a picture's name plain, HTML-escaped or as a script's string
+    text = html.unescape(text).replace("\\u0027", "'").replace("\\'", "'")
+    for name in sorted(os.listdir(assets)) if os.path.isdir(assets) else []:
+        path = os.path.join(assets, name)
+        if junk_reason(name, os.path.isdir(path)):
+            continue
+        if os.path.isdir(path) or not name.lower().endswith(".png"):
+            out.append((f"{DOC_ASSETS}/{name}", "the documentation's assets/ holds only pictures (.png)"))
+        elif name != "missing.png" and f"{DOC_ASSETS}/{name}" not in text:
+            out.append((f"{DOC_ASSETS}/{name}", "no page shows it: not the documentation's, or left from an older one "
+                                                "(tests/release/editor_docs.ps1 writes the folder anew)"))
+    return out
+
+
+def props_frames(folder):
+    """{prop: frames} a module's props/props.json asks for: each prop its
+    "poses" name, as many frames as the most places a form gives it; its
+    "hatching"'s and "ending"'s props, up to the highest frame a step names."""
+    try:
+        with open(os.path.join(folder, "props.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    poses = data.get("poses") or {}
+    out = {}
+    for spots in (data.get("place") or {}).values():
+        for pose, places in (spots or {}).items():
+            prop = poses.get(pose)
+            if prop:
+                out[prop] = max(out.get(prop, 0), len(places or ()))
+    # The hatching's screens (ui.evolution.kun_burst): its steps' frames;
+    # a farewell's stars (ui.evolution.chi_farewell): its "twinkle"'s
+    for section in ("hatching", "ending"):
+        steps = dict(data.get(section) or {})
+        prop = steps.pop("prop", "")
+        if prop:
+            out[prop] = max([out.get(prop, 0)] + [int(n) for frames in steps.values() for n in frames])
+    return out
 
 
 def _sprite_members(path):
@@ -233,8 +380,8 @@ def main():
     ap.add_argument("--root", default=MODULES, help="the modules folder (default: the repo's)")
     ap.add_argument("--json")
     args = ap.parse_args()
-    from module_audit import RELEASE_MODULES
-    names = args.modules or (sorted(os.listdir(args.root)) if args.all else RELEASE_MODULES)
+    from module_audit import NEXT_RELEASE_MODULES
+    names = args.modules or (sorted(os.listdir(args.root)) if args.all else NEXT_RELEASE_MODULES)
     report, errors = {}, 0
     for name in names:
         folder = os.path.join(args.root, name)

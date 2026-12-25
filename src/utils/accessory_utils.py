@@ -10,7 +10,8 @@ the sprite's ink:
 
     head   a hat: centred over the top of the sprite, sitting a third into it;
     face   glasses: across the upper part of the head;
-    aura   a glow around the sprite's outline, drawn behind it and pulsing.
+    aura   the devices' own Aura picture round the sprite, behind it
+           (utils.aura_art: the outline filmed on the Burst, coloured).
 
 The C'mon Switch brings the Digimon up to the screen: its sprite grows in
 three steps until its face fills the screen, as the 20X booklet shows (p.14).
@@ -96,16 +97,15 @@ def worn(pet):
 
 def draw_behind(surface, pet, frame, pos):
     """An aura, under the pet's sprite."""
+    if wears_aura(pet):
+        from utils import aura_art
+        aura_art.draw(surface, frame.get_size(), pos, flipped=getattr(pet, "direction", 0) == 1)
+
+
+def wears_aura(pet):
+    """Whether *pet* wears an Aura item it can wear now."""
     item = worn(pet)
-    if item is None or item.status != "aura":
-        return
-    phase = (time.monotonic() * 2.0) % 2.0
-    alpha = int(110 + 90 * (phase if phase < 1 else 2 - phase))
-    glow = pygame.mask.from_surface(frame).to_surface(setcolor=(255, 200, 60, alpha), unsetcolor=(0, 0, 0, 0))
-    step = max(1, int(2 * runtime_globals.UI_SCALE))
-    for dx, dy in ((-step, 0), (step, 0), (0, -step), (0, step),
-                   (-step, -step), (step, -step), (-step, step), (step, step)):
-        surface.blit(glow, (pos[0] + dx, pos[1] + dy))
+    return item is not None and item.status == "aura"
 
 
 def draw_over(surface, pet, frame, pos):

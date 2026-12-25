@@ -11,7 +11,9 @@ One menu evolves a pet with an item, whatever kind of item it is:
     a random one      effect "random_evolve" (the iC's R-Shinka): one of the
                       pet's next-stage forms.
 
-The inventory still uses evolve and random items as before.
+The inventory uses them: evolving items by their own target, DigiMentals by
+the pet's routes (2026-12-24; the Battle scene's ARMOR screen has no entry
+since the scene's rework).
 """
 from utils import item_effects
 
@@ -29,6 +31,9 @@ def route_items(pet):
 def is_evolution_item(item, pets=()):
     """Whether *item* belongs in the menu: an armor or evolving item, or one
     a route of a party pet names."""
+    # Counted when it was received: there is nothing to use it for here.
+    if getattr(item, "counts_on_receive", False):
+        return False
     effect = getattr(item, "effect", "")
     if effect == DIGIMENTAL or effect in ITEM_EVOLUTIONS:
         return True
@@ -39,11 +44,28 @@ def is_evolution_item(item, pets=()):
 def can_use(pet, item):
     """Whether using *item* on *pet* does something: its own target or a
     next-stage form for an evolving item, a route naming it otherwise."""
-    if pet is None or item is None:
+    if pet is None or item is None or getattr(item, "counts_on_receive", False):
         return False
     if getattr(item, "effect", "") in ITEM_EVOLUTIONS:
         return getattr(item, "module", getattr(pet, "module", None)) == pet.module and item_effects.fits(item, pet)
     return getattr(item, "name", None) in route_items(pet)
+
+
+def has_open_route(pet, item):
+    """Whether a route of *pet* names *item* and its form can be taken: it
+    exists on the pet's version and, a special one, is unlocked (the same
+    routes GamePet.use_evolution_item passes over)."""
+    from utils.module_utils import get_module
+    from utils.utils_unlocks import is_unlocked
+    module = get_module(pet.module)
+    for evo in getattr(pet, "evolve", None) or []:
+        if module is None or evo.get("item") != getattr(item, "name", None):
+            continue
+        target = module.get_monster(evo["to"], evo.get("version", pet.version))
+        key = target.get("special_key") if target else None
+        if target and not (target.get("special") and key and not is_unlocked(pet.module, None, key)):
+            return True
+    return False
 
 
 def use(pet, item):

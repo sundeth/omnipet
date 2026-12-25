@@ -29,7 +29,7 @@ from core import game_globals, runtime_globals  # noqa: E402
 from training import digi_mash, digi_whack, ic_minigame, training  # noqa: E402
 from training.digi_mash import DigiMash, FORMS, MASH_MS  # noqa: E402
 from training.digi_whack import (  # noqa: E402
-    HIT_MS, HOLES, OUT, OUT_MS, PEEK, TARGETS, DigiWhack)
+    EMPTY, EMPTY_MS, HIT_MS, HOLES, OUT, OUT_MS, PACE, PEEK, PEEK_MS, TARGETS, DigiWhack)
 from training.ic_minigame import (  # noqa: E402
     CLEAR_20X_MS, READY_20X_MS, START_20X_MS)
 
@@ -264,6 +264,37 @@ class DigiWhackTests(Base):
         self.assertEqual(digi_whack.PRIZES, (0, 10, 30, 50))
         self.assertEqual(TARGETS, (3, 5, 7))
 
+    def test_stage_3_is_very_fast(self):
+        """Owner, 2026-11-06: stage 3 is "very fast" (not filmed): its
+        Digimon are out 0.6 s, its holes empty and peek in 0.6 of the time;
+        stages 1 and 2 keep the filmed times."""
+        self.assertEqual(OUT_MS, (1300, 1000, 600))
+        self.assertEqual(PACE, (1.0, 1.0, 0.6))
+        self.start()
+        for stage, pace in enumerate(PACE):
+            self.game.stage = stage
+            for _ in range(50):
+                self.game.holes[0] = EMPTY
+                self.game.advance_hole(0)               # to a peek
+                peek = self.game.until[0] - self.now
+                self.assertLessEqual(round(PEEK_MS[0] * pace), peek, stage)
+                self.assertLessEqual(peek, round(PEEK_MS[1] * pace), stage)
+                self.game.holes[0] = OUT
+                self.game.advance_hole(0)               # sinking
+                self.game.advance_hole(0)               # empty again
+                empty = self.game.until[0] - self.now
+                self.assertLessEqual(round(EMPTY_MS[0] * pace), empty, stage)
+                self.assertLessEqual(empty, round(EMPTY_MS[1] * pace), stage)
+
+    def test_a_stage_3_digimon_is_out_for_its_shorter_time(self):
+        self.start()
+        self.game.stage = 2
+        digi_whack.random.seed(1)
+        with mock.patch.object(digi_whack.random, "random", return_value=0.0):
+            self.game.holes[1] = PEEK
+            self.game.advance_hole(1)
+        self.assertEqual((self.game.holes[1], self.game.until[1] - self.now), (OUT, OUT_MS[2]))
+
 
 class DigiMashTests(Base):
     GAME = DigiMash
@@ -286,7 +317,8 @@ class DigiMashTests(Base):
     def test_the_count_is_the_form(self):
         self.start()
         for presses, name in ((15, "Puwamon"), (16, "Falcomon"), (20, "Falcomon"), (21, "Peckmon"),
-                              (26, "LoaderLeomon"), (31, "top")):
+                              (25, "Peckmon"), (26, "Chirinmon"), (30, "Chirinmon"), (31, "MetalGarurumon"),
+                              (99, "MetalGarurumon")):
             self.game.count = presses
             self.assertEqual(FORMS[self.game.form()][1], name, presses)
             self.tick()
@@ -319,18 +351,22 @@ class DigiMashTests(Base):
 
 class ArtTests(unittest.TestCase):
     def test_every_sprite_is_in_the_game_and_kept_as_an_original(self):
-        files = {"digi_whack": ["hole", "peek", "out", "hit", "cursor"],
-                 "digi_mash": ["digits", "puwamon", "falcomon", "peckmon", "loaderleomon"]}
+        # assets/minigames/<game>/ since the 2026-11-21 asset folders; the
+        # whack cursor is drawn in code (only its original is kept)
+        files = {"digi_whack": ["hole", "peek", "out", "hit"],
+                 "digi_mash": ["digits", "puwamon", "falcomon", "peckmon", "chirinmon",
+                               "metalgarurumon"]}
         for game, names in files.items():
             for name in names:
-                self.assertTrue(os.path.exists(os.path.join(ASSETS, f"{game}_{name}.png")), name)
+                self.assertTrue(os.path.exists(os.path.join(ASSETS, "minigames", game, f"{game}_{name}.png")), name)
                 self.assertTrue(os.path.exists(os.path.join(ORIGINALS, game, f"{game}_{name}.png")), name)
+        self.assertTrue(os.path.exists(os.path.join(ORIGINALS, "digi_whack", "digi_whack_cursor.png")))
         for name in ("ready", "start", "clear"):
             self.assertTrue(os.path.exists(os.path.join(ORIGINALS, "ic20", f"ic20_{name}.png")), name)
-            self.assertTrue(os.path.exists(os.path.join(ASSETS, "ui", f"Combat_IC20{name.title()}_1.png")), name)
+            self.assertTrue(os.path.exists(os.path.join(ASSETS, "ui", "combat", f"ic20_{name}.png")), name)
 
     def test_the_bonus_list_plays_them(self):
-        from scenes.scene_training import BONUS_MODES
+        from training.training_modes import BONUS_MODES
         self.assertIs(BONUS_MODES["digi_whack"]["cls"], DigiWhack)
         self.assertIs(BONUS_MODES["digi_mash"]["cls"], DigiMash)
 

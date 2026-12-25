@@ -10,7 +10,12 @@ sequential rounds) and reverts when the battle ends.
 Requirements checked at selection time:
     strength  — [min, max] range on the pet's strength stat (999999 = no cap)
     unlock    — a module unlock name the player must have obtained
-    friend    — pet names that must be registered in the player's digidex
+    friend    — pet names that must be the module's Friends; a raisable
+                Digimon of the module (not availability Friend or
+                Unobtainable) also counts once it is in the player's digidex
+                for the module, any version (owner, 2026-11-24: DMXW's
+                OmniShoutmon, ZeigGreymon and Shoutmon, "considered when they
+                register to the digidex")
     friend_count — [min, max] Friends on the module's list (DMXW's Shoutmon X7:
                 Superior Mode, "only available when there are 13 or more
                 Digimon in the Friend list"; 999999 = no cap)
@@ -23,17 +28,18 @@ Requirements checked at selection time:
                 holding that much, and spent when the form is taken
                 (DMXW's DigiXros, humulos "Required DP: 1" to "7")
     megahit   — battle-time condition; does NOT gate the pre-battle selection
+    air_signal — [min, max] the Air Signal results (0-15 blocks) that give a Burst
+                form (type "Burst"; utils.burst_utils). Burst forms are never
+                in the pre-battle chooser: the Air Signal before the battle
+                picks one, the first whose range holds its result
+                (`burst_evolution_for`); without a range none does
 
 While transformed the pet uses the target form's sprites and power, plus its
 attack / hp when the target defines non-default (non-zero) values.
 """
 
-import os
-import pygame
-
 from core import runtime_globals
 from utils import ailments
-from utils.asset_utils import image_load, resolve_path
 from utils.data_compat import availability as read_availability
 from utils.module_utils import get_module
 from utils.utils_unlocks import is_unlocked
@@ -132,6 +138,49 @@ def friend_record(module, name):
     if recruits is not None and name in recruits():
         return next((m for m in module.get_all_monsters() if m.get("name") == name), None)
     return None
+
+
+def friend_monster(module, name):
+    """The record that shows a Friend: its Friend record, else any monster
+    of that name (a Friend made from an Unobtainable or raisable Digimon)."""
+    entry = friend_record(module, name)
+    if entry is not None or not module or not name:
+        return entry
+    return next((m for m in module.get_all_monsters() if m.get("name") == name), None)
+
+
+def friends_won(module, enemy, rng=None):
+    """The Friends beating *enemy* makes, or None when it is no Friend
+    encounter at all.
+
+    Its round pet's ``friends`` when it names some; else the enemy itself
+    when it is a Friend (availability "Friend"), or friend-marked (a
+    Digimon World recruit, or an Unobtainable one such as DMXW's Deadly
+    Axemon). A raisable Digimon joins only from its own friend-marked
+    encounter. ``friend_chance`` is rolled once for them all: a miss is []
+    (the encounter can come again)."""
+    import random as _random
+    named = [n for n in (getattr(enemy, "friends", None) or []) if n]
+    name = getattr(enemy, "name", None)
+    marked = bool(getattr(enemy, "friend", False))
+    if named:
+        names = named
+    elif not name:
+        return None
+    elif friend_record(module, name) is not None:
+        if not marked and name in module.get_recruit_friends():
+            return None
+        names = [name]
+    elif marked and any(m.get("name") == name for m in module.get_all_monsters()):
+        names = [name]
+    else:
+        return None
+    chance = getattr(enemy, "friend_chance", 100)
+    chance = 100 if chance is None else int(chance)
+    if chance < 100 and (rng or _random).random() * 100 >= chance:
+        runtime_globals.game_console.log(f"[Friend] {name} won, no Friend joined ({chance}%)")
+        return []
+    return names
 
 
 def get_pet_friend_names(pet) -> list:
@@ -254,18 +303,60 @@ def _build_friend_event(module_name, pet_name):
         event_id=f"friend:{module_name}:{name}", name=name,
         module=module_name, global_event=False,
         event_type=EventType.ENEMY_BATTLE, chance_percent=100,
-        area=enc["area"], round_num=enc["round"],
+        area=enc["area"], round_num=enc["round"], journey=enc.get("journey", ""),
     )
 
 
 def find_friend_encounter(module, name):
-    """The special encounter that awards ``name``, as {name, area, round}."""
+    """The round that awards ``name``, as {name, area, round, journey}."""
     if not module or not name:
         return None
     for enc in module.get_friend_encounters():
         if enc.get("name") == name:
             return enc
     return None
+
+
+def raised_names(module_name) -> set:
+    """The module's raisable Digimon (not availability Friend or
+    Unobtainable) in the player's digidex, by name: a DigiXros Friend
+    requirement naming one is met by raising it once. Empty for a module
+    that is not loaded (get_module raises for it)."""
+    try:
+        module = get_module(module_name)
+    except KeyError:
+        return set()
+    if module is None:
+        return set()
+    from models.game_digidex import known_pet_keys
+    known = {name for name, mod, _version in known_pet_keys() if mod == module_name}
+    return {m.get("name") for m in module.get_all_monsters()
+            if m.get("name") in known and read_availability(m) not in ("Friend", "Unobtainable")}
+
+
+def grantable_friends(module) -> set:
+    """Every Friend some battle of *module* can make (`friends_won` on each
+    round pet of each journey, a 0% one left out): "obtain every friend"
+    (the unlock `every_friend`) counts these."""
+    names = set()
+    for journey in getattr(module, "journeys", None) or []:
+        for area in journey.areas:
+            for rnd in area.rounds:
+                for rp in rnd.pets:
+                    if rp.friend_chance == 0:
+                        continue
+                    names.update(friends_won(module, rp, _ALWAYS) or [])
+    return names
+
+
+class _Always:
+    """A roll that always hits."""
+    @staticmethod
+    def random():
+        return 0.0
+
+
+_ALWAYS = _Always()
 
 
 def _friends_ok(evo, pet) -> bool:
@@ -278,7 +369,8 @@ def _friends_ok(evo, pet) -> bool:
         lo, hi = _range(count)
         if not lo <= len(module_friends) <= hi:
             return False
-    return all(fname in module_friends for fname in friends)
+    missing = [f for f in friends if f not in module_friends]
+    return not missing or set(missing) <= raised_names(pet.module)
 
 
 def _range(rng, low=0):
@@ -328,20 +420,55 @@ def pay_xros_cost(pet, evo) -> int:
     return cost
 
 
+#: The Digivice Burst's temporary evolution: given by the Air Signal
+#: (utils.burst_utils), never offered in the chooser
+BURST = "Burst"
+
+
+def is_burst(evo) -> bool:
+    """Whether *evo* is a Burst Evolution (type "Burst")."""
+    return str((evo or {}).get("type") or "").strip().casefold() == BURST.casefold()
+
+
+def _met(evo, pet, area) -> bool:
+    """Every requirement the selection checks (all but `megahit`)."""
+    return (bool(evo.get("to")) and _strength_ok(evo, pet) and _unlock_ok(evo, pet)
+            and _friends_ok(evo, pet) and _area_ok(evo, area) and _cost_ok(evo, pet))
+
+
 def get_available_temp_evolutions(pet, area=0):
     """Return the pet's temporary evolutions whose requirements are met now.
 
     ``area`` is the battle's adventure area in the pet's own module, 0 for
-    any other battle (a connection, an event): see `battle_area`.
+    any other battle (a connection, an event): see `battle_area`. Burst
+    forms are left out: the Air Signal gives them (`burst_evolution_for`).
     """
-    result = []
-    for evo in (getattr(pet, "temp_evolve", None) or []):
-        if not evo.get("to"):
-            continue
-        if _strength_ok(evo, pet) and _unlock_ok(evo, pet) and _friends_ok(evo, pet) \
-                and _area_ok(evo, area) and _cost_ok(evo, pet):
-            result.append(evo)
-    return result
+    return [evo for evo in (getattr(pet, "temp_evolve", None) or [])
+            if not is_burst(evo) and _met(evo, pet, area)]
+
+
+def air_signal_range(evo):
+    """(lo, hi) of a Burst form's `air_signal`, or None without one."""
+    rng = (evo or {}).get("air_signal")
+    if not rng:
+        return None
+    return _range(rng)
+
+
+def burst_evolutions(pet):
+    """The pet's Burst forms (type "Burst"), in the module's order."""
+    return [evo for evo in (getattr(pet, "temp_evolve", None) or []) if is_burst(evo)]
+
+
+def burst_evolution_for(pet, result, area=0):
+    """The Burst form an Air Signal *result* gives *pet*: the first of its
+    Burst Evolutions whose `air_signal` range holds the result and whose
+    other requirements are met now, or None."""
+    for evo in burst_evolutions(pet):
+        rng = air_signal_range(evo)
+        if rng and rng[0] <= int(result) <= rng[1] and _met(evo, pet, area):
+            return evo
+    return None
 
 
 # =====================================================================
@@ -502,60 +629,6 @@ def record_form(module, name, version):
 # =====================================================================
 # Asset loading for the xros animation
 # =====================================================================
-
-def _scale_to_fit(surface, max_w, max_h):
-    w, h = surface.get_size()
-    if w <= 0 or h <= 0:
-        return surface
-    scale = min(max_w / w, max_h / h)
-    if scale == 1:
-        return surface
-    return pygame.transform.scale(surface, (max(1, int(w * scale)), max(1, int(h * scale))))
-
-
-def load_xros_background(module, bg_name, cell_size):
-    """Background image from the module's backgrounds folder, scaled to the cell."""
-    if not module or not bg_name:
-        return None
-    for ext in (".png", ".jpg", ".jpeg", ".bmp"):
-        path = os.path.join(module.folder_path, "backgrounds", bg_name + ext)
-        try:
-            if os.path.exists(resolve_path(path)):
-                img = image_load(path).convert()
-                return pygame.transform.scale(img, cell_size)
-        except Exception as exc:
-            runtime_globals.game_console.log(f"[Xros] bg load failed {path}: {exc}")
-    return None
-
-
-def load_xros_animation_frames(module, anim_name, sprite_size, fit_width=None):
-    """The 5 animation frames ("name_1".."name_5").
-
-    With ``fit_width`` the frames are scaled to exactly that width, keeping
-    their aspect ratio — the X sweep is meant to span the screen, and is
-    allowed to fall short of the top and bottom. Otherwise they are fitted
-    inside a sprite_size box as before.
-    """
-    frames = []
-    if not module or not anim_name:
-        return frames
-    for i in range(1, 6):
-        path = os.path.join(module.folder_path, "animations", f"{anim_name}_{i}.png")
-        try:
-            if os.path.exists(resolve_path(path)):
-                img = image_load(path).convert_alpha()
-                if fit_width:
-                    w, h = img.get_size()
-                    if w > 0:
-                        img = pygame.transform.scale(
-                            img, (int(fit_width), max(1, int(h * fit_width / w))))
-                    frames.append(img)
-                else:
-                    frames.append(_scale_to_fit(img, sprite_size, sprite_size))
-        except Exception as exc:
-            runtime_globals.game_console.log(f"[Xros] anim load failed {path}: {exc}")
-    return frames
-
 
 def load_form_sprite(module, pet_name, frame_id, sprite_size):
     """One frame of a monster's sprite set, scaled to sprite_size (or None)."""

@@ -645,7 +645,8 @@ class Simulation:
             r = res.get("result") or {}
             rep["game"][g.nickname].append({"results": _trim(r)})
             team = getattr(g, "final_team", {}) or {}
-            self.checks.check("UI: SEASON RESULTS offered", r.get("hub_button") == "SEASON RESULTS", r)
+            # The ARENA tab's BATTLE reads RESULTS (the Connect hub's SEASON RESULTS until 2026-11-21)
+            self.checks.check("UI: RESULTS offered", r.get("hub_button") == "RESULTS", r)
             self.checks.check("UI: results claim the coins",
                               r.get("ok") and r.get("coins_after") == r.get("coins_before", 0)
                               + int(team.get("rewarded_coins") or 0), r)
@@ -658,7 +659,7 @@ class Simulation:
                               and all(v[0] == total and v[1] == team.get("wins") for v in added.values()),
                               {"added": added, "team": [team.get("wins"), total]})
             self.checks.check("UI: results leave the hub ready for a new season",
-                              r.get("ok") and r.get("hub_after") != "SEASON RESULTS", r)
+                              r.get("ok") and r.get("hub_after") != "RESULTS", r)
             self.checks.check("UI: no error logs", not res.get("error_logs"), res.get("error_logs"))
             g.team = None
 

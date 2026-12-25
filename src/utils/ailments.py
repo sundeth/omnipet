@@ -1,6 +1,6 @@
 """
 Sickness and injury, counted apart (owner, 2026-10-21; the plan in
-utilities/claude/docs/sickness-injury-split-plan.md). Shared by the game
+utilities/claude/docs/archive/sickness-injury-split-plan.md). Shared by the game
 (GamePet) and the Android offline copy (services/android_pet_rules), as
 evolution_rules and lifespan_rules are.
 
@@ -36,6 +36,12 @@ evolution_rules and lifespan_rules are.
     death_injury_timer     minutes injured and awake, untreated, that kill
     care_can_battle_while_sick / _injured, care_can_train_while_sick /
     _injured           what each ailment still allows
+    death_route_keeps_ailments  a death route (at_death) keeps the ailment
+                       (the Mini Xros Wars' release; `keep`)
+  monster.json
+    sickness_time          awake minutes this form stays well: then it falls
+                           sick by itself, and again as long after each cure
+                           (the original Tamagotchi's; 0: never)
   A module from before the split lacks the new four: the loader gives each
   its old counterpart's value (models.game_module), and rules code reads
   them through the functions here, which do the same for test stand-ins.
@@ -179,6 +185,23 @@ def tick_timers(pet, sleeping):
             setattr(pet, timer, 0)
 
 
+def tick_sickness(pet, sleeping):
+    """One minute of the form's own health (``sickness_time``): whether it
+    falls sick now. Awake and well only; its clock starts again from the
+    top with each sickness, whatever made it."""
+    limit = int(getattr(pet, "sickness_time", 0) or 0)
+    if limit <= 0 or int(getattr(pet, "stage", 0) or 0) <= 0:
+        return False
+    if ailing(pet):
+        pet._cd_sickness = limit
+        return False
+    if sleeping:
+        return False
+    left = int(getattr(pet, "_cd_sickness", limit) or limit) - 1
+    pet._cd_sickness = left if left > 0 else limit
+    return left <= 0
+
+
 def death_cause(pet, module):
     """What the ailments kill *pet* of now, or "": a count reached
     ("injuries", "sicknesses") or an ailment left untreated too long
@@ -211,16 +234,46 @@ def undo(pet, cause):
 
 
 def reset(pet):
-    """A new form: no ailment, no counts, no timers."""
+    """A new form: no ailment, no counts, no timers, and its own health."""
+    pet._cd_sickness = int(getattr(pet, "sickness_time", 0) or 0)
     for kind in KINDS:
         setattr(pet, kind, 0)
         setattr(pet, TOTALS[kind], 0)
         setattr(pet, TIMERS[kind], 0)
 
 
+def held(pet):
+    """*pet*'s ailment doses by kind, to carry through an evolution (keep)."""
+    return {kind: doses(pet, kind) for kind in KINDS}
+
+
+def keep(pet, before, module):
+    """After a death route, give *pet* back the ailment it had (*before*,
+    from held) when the module's ``death_route_keeps_ailments`` says so: the
+    Mini Xros Wars' starter "stays sick or injured" after the release
+    (nhoko). The new form's counts and untreated clock start at 0, as any
+    form's do; a form that cannot take an ailment (heal_doses 0) takes none.
+    True when it kept one."""
+    if not getattr(module, "death_route_keeps_ailments", False) or not before:
+        return False
+    if int(getattr(pet, "heal_doses", 0) or 0) <= 0:
+        return False
+    for kind in KINDS:
+        if int(before.get(kind, 0) or 0) > 0:
+            setattr(pet, kind, int(before[kind]))
+            return True
+    return False
+
+
 # ----------------------------------------------------------------------------
 # Saves from before the split
 # ----------------------------------------------------------------------------
+
+def migrate_health(state):
+    """A save from before ``sickness_time`` (a pet's ``__dict__``)."""
+    state.setdefault("sickness_time", 0)
+    state.setdefault("_cd_sickness", state["sickness_time"] or 0)
+
 
 def migrate(state):
     """Bring a pet's state (its __dict__, or a saved dict) from the one

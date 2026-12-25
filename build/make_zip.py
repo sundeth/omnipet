@@ -1,7 +1,10 @@
 #!/usr/bin/env python
 """Zip a release folder so every platform extracts it correctly.
 
-    python make_zip.py <folder> <zip>
+    python make_zip.py <folder> <zip> [<platform> <version>]
+
+With a platform and a version it first writes release_manifest.json into the
+folder (release_manifest.py): the game's updates need it.
 
 The build scripts used .NET's ZipFile.CreateFromDirectory, which under
 Windows PowerShell 5.1 writes entry names with backslashes and no Unix
@@ -64,11 +67,14 @@ def make_zip(folder, target):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 5):
         sys.exit(__doc__)
     folder, target = sys.argv[1], sys.argv[2]
     if not os.path.isdir(folder):
         sys.exit("not a folder: %s" % folder)
+    if len(sys.argv) == 5:
+        import release_manifest
+        release_manifest.write(folder, sys.argv[3], sys.argv[4])
     if os.path.exists(target):
         os.remove(target)
     count = make_zip(folder, target)
